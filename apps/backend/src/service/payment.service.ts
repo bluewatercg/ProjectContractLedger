@@ -113,7 +113,7 @@ export class PaymentService {
 
     return await this.dataSource.transaction(async manager => {
       // 锁定发票并校验终态
-      await this.lockInvoiceOrThrow(
+      const invoice = await this.lockInvoiceOrThrow(
         manager,
         createPaymentDto.invoice_id,
         kitId
@@ -148,17 +148,7 @@ export class PaymentService {
       });
       const savedPayment = await manager.save(payment);
 
-      // 更新发票状态
-      await this.updateInvoiceStatusWithManager(
-        manager,
-        createPaymentDto.invoice_id
-      );
-
-      // 检查并更新合同状态
-      await this.checkAndUpdateContractStatusWithManager(
-        manager,
-        createPaymentDto.invoice_id
-      );
+      await this.recalculatePaymentStatus(manager, invoice);
 
       // 清除相关缓存
       if (this.statisticsService?.invalidatePaymentCache) {
@@ -274,7 +264,11 @@ export class PaymentService {
       }
 
       // 锁定发票并校验终态
-      await this.lockInvoiceOrThrow(manager, payment.invoice_id, kitId);
+      const invoice = await this.lockInvoiceOrThrow(
+        manager,
+        payment.invoice_id,
+        kitId
+      );
 
       // 锁后重新读取 payment，避免并发 delete 后旧 payment save 复活
       const currentPayment = await manager.findOne(Payment, {
@@ -327,12 +321,7 @@ export class PaymentService {
         updatePaymentDto.amount !== undefined ||
         updatePaymentDto.status !== undefined
       ) {
-        await this.updateInvoiceStatusWithManager(manager, payment.invoice_id);
-        // 检查并更新合同状态
-        await this.checkAndUpdateContractStatusWithManager(
-          manager,
-          payment.invoice_id
-        );
+        await this.recalculatePaymentStatus(manager, invoice);
       }
 
       // 清除相关缓存
@@ -365,7 +354,11 @@ export class PaymentService {
       }
 
       // 锁定发票并校验终态
-      await this.lockInvoiceOrThrow(manager, payment.invoice_id, kitId);
+      const invoice = await this.lockInvoiceOrThrow(
+        manager,
+        payment.invoice_id,
+        kitId
+      );
 
       // 锁后重新读取 payment，避免并发操作后使用过期数据
       const currentPayment = await manager.findOne(Payment, {
@@ -380,12 +373,7 @@ export class PaymentService {
 
       // 更新发票状态
       if (result.affected > 0) {
-        await this.updateInvoiceStatusWithManager(manager, payment.invoice_id);
-        // 检查并更新合同状态
-        await this.checkAndUpdateContractStatusWithManager(
-          manager,
-          payment.invoice_id
-        );
+        await this.recalculatePaymentStatus(manager, invoice);
 
         // 清除相关缓存
         if (this.statisticsService?.invalidatePaymentCache) {
@@ -407,124 +395,66 @@ export class PaymentService {
     });
   }
 
-  /**
-   * 更新发票支付状态（带事务管理器）
-   */
-  private async updateInvoiceStatusWithManager(
+  private async recalculatePaymentStatus(
     manager: EntityManager,
-    invoiceId: number
+    invoice: Invoice
   ): Promise<void> {
-    const invoice = await manager.findOne(Invoice, {
-      where: { id: invoiceId },
-    });
+    const totalPaid =
+      (await manager.sum(Payment, 'amount', {
+        invoice_id: invoice.id,
+        kit_id: invoice.kit_id,
+        status: 'completed',
+      })) ?? 0;
 
-    if (!invoice) {
-      return;
-    }
-
-    // 作废发票状态不可变
-    if (invoice.status === 'cancelled') {
-      return;
-    }
-
-    // 计算已支付总额
-    const paymentsResult = await manager
-      .createQueryBuilder(Payment, 'payment')
-      .select('SUM(payment.amount)', 'total')
-      .where('payment.invoice_id = :invoiceId', { invoiceId })
-      .andWhere('payment.status = :status', { status: 'completed' })
-      .getRawOne();
-
-    const totalPaid = parseFloat(paymentsResult.total) || 0;
-
-    // 更新发票状态逻辑
     let newStatus = invoice.status;
     if (totalPaid >= invoice.total_amount) {
-      // 全额支付，状态变为已付款
       newStatus = 'paid';
-    } else if (totalPaid > 0) {
-      // 部分支付，状态保持为已发送
+    } else if (
+      totalPaid > 0 ||
+      invoice.status === 'paid' ||
+      invoice.status === 'draft'
+    ) {
       newStatus = 'sent';
-    } else {
-      // 无支付记录，如果当前是草稿状态则保持，否则保持为已发送
-      // 注意：正常情况下发票创建时就应该是sent状态，这里主要处理历史数据
-      if (invoice.status === 'draft') {
-        newStatus = 'sent'; // 将草稿状态的发票更新为已发送
-      }
     }
 
     if (newStatus !== invoice.status) {
-      await manager.update(Invoice, invoiceId, { status: newStatus });
+      await manager.update(
+        Invoice,
+        { id: invoice.id, kit_id: invoice.kit_id },
+        { status: newStatus }
+      );
     }
-  }
 
-  /**
-   * 检查并更新合同状态（带事务管理器）
-   */
-  private async checkAndUpdateContractStatusWithManager(
-    manager: EntityManager,
-    invoiceId: number
-  ): Promise<void> {
-    // 获取发票信息
-    const invoice = await manager.findOne(Invoice, {
-      where: { id: invoiceId },
-      relations: ['contract'],
+    const contractKey = { id: invoice.contract_id, kit_id: invoice.kit_id };
+    const contract = await manager.findOne(Contract, {
+      where: contractKey,
+      relations: ['invoices'],
     });
-
-    if (!invoice || !invoice.contract) {
+    if (!contract) {
       return;
     }
 
-    const contractId = invoice.contract.id;
-    const currentStatus = invoice.contract.status;
-
-    // 如果合同状态为草稿但有发票，先将其更新为执行中
-    if (currentStatus === 'draft') {
-      await manager.update(Contract, contractId, { status: 'active' });
-      // 重新获取更新后的合同信息
-      const updatedContract = await manager.findOne(Contract, {
-        where: { id: contractId },
-      });
-      if (updatedContract) {
-        invoice.contract.status = updatedContract.status;
-      }
+    let status = contract.status;
+    if (contract.status === 'active' || contract.status === 'draft') {
+      status = this.shouldCompleteContract(contract) ? 'completed' : 'active';
+    } else if (
+      contract.status === 'completed' &&
+      invoice.status === 'paid' &&
+      newStatus === 'sent'
+    ) {
+      status = 'active';
     }
 
-    // 检查合同是否应该完成
-    const shouldComplete = await this.shouldCompleteContractWithManager(
-      manager,
-      contractId
-    );
-
-    if (
-      shouldComplete &&
-      (invoice.contract.status === 'active' || currentStatus === 'draft')
-    ) {
-      await manager.update(Contract, contractId, { status: 'completed' });
+    if (status !== contract.status) {
+      await manager.update(
+        Contract,
+        { ...contractKey, status: contract.status },
+        { status }
+      );
     }
   }
 
-  /**
-   * 判断合同是否应该完成（带事务管理器）
-   * 完成条件：
-   * 1. 合同到期日已过
-   * 2. 合同下所有发票都为paid状态
-   * 3. 发票总额达到或超过合同金额
-   */
-  private async shouldCompleteContractWithManager(
-    manager: EntityManager,
-    contractId: number
-  ): Promise<boolean> {
-    // 获取合同信息
-    const contract = await manager.findOne(Contract, {
-      where: { id: contractId },
-      relations: ['invoices'],
-    });
-
-    if (!contract || !contract.invoices || contract.invoices.length === 0) {
-      return false;
-    }
-
+  private shouldCompleteContract(contract: Contract): boolean {
     // 检查合同是否已到期（新增条件）
     if (contract.end_date) {
       const today = new Date();
@@ -540,8 +470,12 @@ export class PaymentService {
 
     // 排除已作废的发票
     const activeInvoices = contract.invoices.filter(
-      invoice => invoice.status !== 'cancelled'
+      invoice =>
+        invoice.kit_id === contract.kit_id && invoice.status !== 'cancelled'
     );
+    if (activeInvoices.length === 0) {
+      return false;
+    }
 
     // 检查所有有效发票是否都已付款
     const allInvoicesPaid = activeInvoices.every(

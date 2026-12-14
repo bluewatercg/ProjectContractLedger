@@ -815,8 +815,16 @@ export class ContractService {
 
     const queryBuilder = this.contractRepository
       .createQueryBuilder('contract')
-      .leftJoinAndSelect('contract.invoices', 'invoice')
-      .leftJoinAndSelect('invoice.payments', 'payment')
+      .leftJoinAndSelect(
+        'contract.invoices',
+        'invoice',
+        'invoice.kit_id = contract.kit_id'
+      )
+      .leftJoinAndSelect(
+        'invoice.payments',
+        'payment',
+        'payment.kit_id = invoice.kit_id'
+      )
       .where('contract.status = :status', { status: 'active' })
       .andWhere('contract.end_date <= :today', { today })
       .andWhere('contract.renewal_confirmed_at IS NULL');
@@ -829,6 +837,13 @@ export class ContractService {
     let completedCount = 0;
 
     for (const contract of contracts) {
+      if (
+        contract.invoices.some(
+          invoice => invoice.status !== 'cancelled' && invoice.status !== 'paid'
+        )
+      ) {
+        continue;
+      }
       const stats = this.calculateFinancialStats(contract);
 
       // 有坏账的合同不能自动完成

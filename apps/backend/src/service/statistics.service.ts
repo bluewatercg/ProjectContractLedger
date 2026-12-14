@@ -195,6 +195,7 @@ export class StatisticsService {
    */
   invalidatePaymentCache(): void {
     this.invalidateDashboardCache();
+    this.reportService.clearCache();
     console.log('Payment-related cache invalidated');
   }
 
