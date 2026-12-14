@@ -6,8 +6,11 @@
   >
     <div class="card-header">
       <div class="header-left">
-        <div class="contract-number">{{ contract.contract_number }}</div>
-        <div class="contract-title">{{ contract.title }}</div>
+        <router-link :to="`/contracts/${contract.id}`" class="contract-link" @click.stop>
+          <div class="contract-number">{{ contract.contract_number }}</div>
+          <div class="contract-title">{{ contract.title }}</div>
+        </router-link>
+        <el-tag v-if="kitName" size="small" type="info">{{ kitName }}</el-tag>
       </div>
       <div class="header-tags">
         <el-tag :type="getStatusType(contract.status)" size="small">
@@ -208,6 +211,7 @@ import {
 } from "@element-plus/icons-vue";
 
 const props = defineProps<{
+  kitName?: string;
   contract: any;
 }>();
 
@@ -280,6 +284,12 @@ const handleDelete = () => {
 </script>
 
 <style scoped>
+.contract-link {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+}
+
 .contract-card {
   background: var(--color-bg-container);
   border-radius: 12px;

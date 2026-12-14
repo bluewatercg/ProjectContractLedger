@@ -7,13 +7,16 @@
 
       <el-table
         :data="data"
-        :loading="loading"
+        v-loading="loading"
         stripe
         border
         :show-summary="showSummary"
         :summary-method="getSummaries"
         style="width: 100%"
       >
+        <template #empty>
+          <el-empty v-if="!loading" description="暂无数据" />
+        </template>
         <el-table-column
           v-for="column in columns"
           :key="column.prop"
@@ -42,8 +45,6 @@
           </template>
         </el-table-column>
       </el-table>
-
-      <el-empty v-if="!loading && (!data || data.length === 0)" description="暂无数据" />
     </el-card>
   </div>
 </template>

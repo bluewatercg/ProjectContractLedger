@@ -93,7 +93,12 @@
 
       <!-- 支付情况 -->
       <div v-if="invoice" class="mt-6">
-        <h3 class="text-lg font-semibold mb-4">支付情况</h3>
+        <div class="flex items-center justify-between mb-4">
+          <h3 class="text-lg font-semibold">支付情况</h3>
+          <el-button v-if="!isVoided" type="primary" @click="createPayment">
+            添加支付记录
+          </el-button>
+        </div>
 
         <!-- 支付统计 -->
         <div class="payment-summary mb-4">
@@ -183,13 +188,6 @@
         <!-- 无支付记录时的提示 -->
         <div v-else class="text-center py-8 text-gray-500">
           <p>该发票暂无支付记录</p>
-          <el-button
-            v-if="!isVoided"
-            type="primary"
-            class="mt-4"
-            @click="createPayment"
-            >添加支付记录</el-button
-          >
         </div>
       </div>
 

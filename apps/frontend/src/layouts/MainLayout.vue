@@ -135,7 +135,7 @@ const authStore = useAuthStore();
 const kitStore = useKitStore();
 
 // 计算属性
-const activeMenu = computed(() => route.path);
+const activeMenu = computed(() => route.path.split("/").slice(0, 2).join("/") || route.path);
 const userAvatar = computed(
   () =>
     `https://api.dicebear.com/7.x/avataaars/svg?seed=${authStore.user?.username}`,

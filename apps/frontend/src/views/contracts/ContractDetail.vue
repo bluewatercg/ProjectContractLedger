@@ -65,7 +65,7 @@
       />
 
       <!-- 发票和收款信息 -->
-      <div v-if="contract" class="mt-6">
+      <div v-if="contract" id="payments" ref="paymentsSection" class="mt-6">
         <el-tabs v-model="activeTab">
           <el-tab-pane label="发票与收款" name="invoices">
             <div v-if="contract.invoices && contract.invoices.length > 0">
@@ -319,7 +319,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, computed, watch } from "vue";
+import { ref, onMounted, computed, watch, nextTick } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { ElMessage } from "element-plus";
 import { contractApi } from "@/api";
@@ -341,6 +341,14 @@ const contract = ref<Contract>();
 const attachments = ref<Attachment[]>([]);
 const attachmentsLoading = ref(false);
 const activeTab = ref<"invoices" | "plans">("invoices");
+const paymentsSection = ref<HTMLElement>();
+
+watch([() => route.hash, () => contract.value?.id], async () => {
+  if (contract.value?.id !== Number(route.params.id) || route.hash !== "#payments") return;
+  activeTab.value = "invoices";
+  await nextTick();
+  paymentsSection.value?.scrollIntoView({ block: "start", inline: "nearest" });
+}, { flush: "post" });
 
 // 续签/不续签相关状态
 const showNonRenewDialog = ref(false);

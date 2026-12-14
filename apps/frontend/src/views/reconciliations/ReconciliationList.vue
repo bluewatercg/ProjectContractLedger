@@ -225,7 +225,7 @@
       title="手动对账"
       width="60%"
     >
-      <el-form :model="manualForm" label-width="100px">
+      <el-form :model="manualForm" label-width="100px" :disabled="manualSubmitting">
         <el-form-item label="选择发票">
           <InvoiceSelect
             v-model="manualForm.invoiceId"
@@ -233,8 +233,36 @@
             @change="handleInvoiceChange"
           />
         </el-form-item>
-        <el-form-item label="选择支付" v-if="availablePayments.length > 0">
-          <el-checkbox-group v-model="manualForm.paymentIds">
+        <el-form-item label="选择支付">
+          <el-alert
+            v-if="!manualForm.invoiceId"
+            title="请先选择发票，再选择已完成的支付记录"
+            type="info"
+            :closable="false"
+            show-icon
+          />
+          <el-alert
+            v-else-if="paymentsLoading"
+            title="正在加载该发票的支付记录..."
+            type="info"
+            :closable="false"
+            show-icon
+          />
+          <el-alert
+            v-else-if="paymentsError"
+            :title="paymentsError"
+            type="error"
+            :closable="false"
+            show-icon
+          />
+          <el-alert
+            v-else-if="availablePayments.length === 0"
+            title="该发票暂无已完成的支付记录"
+            type="info"
+            :closable="false"
+            show-icon
+          />
+          <el-checkbox-group v-else v-model="manualForm.paymentIds">
             <div
               v-for="payment in availablePayments"
               :key="payment.id"
@@ -268,10 +296,11 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="manualDialogVisible = false">取消</el-button>
+        <el-button :disabled="manualSubmitting" @click="manualDialogVisible = false">取消</el-button>
         <el-button
           type="primary"
-          :disabled="!manualForm.invoiceId || manualForm.paymentIds.length === 0"
+          :disabled="!canSubmitManual"
+          :loading="manualSubmitting"
           @click="submitManualReconcile"
         >
           确认对账
@@ -287,11 +316,11 @@
     >
       <el-form :model="differenceForm" label-width="100px">
         <el-form-item label="对账单号">
-          <el-input :value="currentReconciliation?.reconciliation_number" disabled />
+          <el-input :model-value="currentReconciliation?.reconciliation_number" disabled />
         </el-form-item>
         <el-form-item label="差异金额">
           <el-input
-            :value="'¥' + formatCurrency(currentReconciliation?.difference_amount || 0)"
+            :model-value="'¥' + formatCurrency(currentReconciliation?.difference_amount || 0)"
             disabled
           />
         </el-form-item>
@@ -332,7 +361,7 @@
     >
       <el-form :model="approvalForm" label-width="100px">
         <el-form-item label="对账单号">
-          <el-input :value="currentReconciliation?.reconciliation_number" disabled />
+          <el-input :model-value="currentReconciliation?.reconciliation_number" disabled />
         </el-form-item>
         <el-form-item label="审批结果">
           <el-radio-group v-model="approvalForm.approved">
@@ -403,6 +432,17 @@ const manualForm = ref({
   notes: '',
 })
 const availablePayments = ref<Payment[]>([])
+const paymentsLoading = ref(false)
+const paymentsError = ref('')
+const manualSubmitting = ref(false)
+let paymentsRequestId = 0
+const canSubmitManual = computed(() =>
+  !!manualForm.value.invoiceId &&
+  !paymentsLoading.value &&
+  !paymentsError.value &&
+  manualForm.value.paymentIds.length > 0 &&
+  !manualSubmitting.value
+)
 
 // 处理差异
 const differenceDialogVisible = ref(false)
@@ -592,6 +632,9 @@ const batchAutoReconcile = async () => {
 
 // 显示手动对账
 const showManualReconcile = () => {
+  paymentsRequestId++
+  paymentsLoading.value = false
+  paymentsError.value = ''
   manualDialogVisible.value = true
   manualForm.value = {
     invoiceId: null,
@@ -603,28 +646,39 @@ const showManualReconcile = () => {
 }
 
 // 发票变更
-const handleInvoiceChange = async (invoiceId: number) => {
-  if (!invoiceId) {
-    availablePayments.value = []
-    return
-  }
+const handleInvoiceChange = async (invoiceId: number | null) => {
+  const requestId = ++paymentsRequestId
+  manualForm.value.invoiceId = invoiceId
+  manualForm.value.paymentIds = []
+  availablePayments.value = []
+  paymentsError.value = ''
+  paymentsLoading.value = !!invoiceId
+  if (!invoiceId) return
 
   try {
     const response = await invoiceApi.getInvoiceById(invoiceId, {
       viewAll: kitStore.viewAllKits,
     })
-    if (response.success && response.data) {
-      availablePayments.value = response.data.payments?.filter(
-        p => p.status === 'completed'
-      ) || []
+    if (requestId !== paymentsRequestId || !manualDialogVisible.value) return
+    if (!response.success || !response.data) {
+      throw new Error(response.message || '获取支付记录失败，请重新选择发票后重试')
     }
+    availablePayments.value = response.data.payments?.filter(
+      p => p.status === 'completed'
+    ) || []
   } catch (error: any) {
-    ElMessage.error('获取支付记录失败')
+    if (requestId !== paymentsRequestId || !manualDialogVisible.value) return
+    paymentsError.value = error.message || '获取支付记录失败，请重新选择发票后重试'
+    ElMessage.error(paymentsError.value)
+  } finally {
+    if (requestId === paymentsRequestId) paymentsLoading.value = false
   }
 }
 
 // 提交手动对账
 const submitManualReconcile = async () => {
+  if (!canSubmitManual.value) return
+  manualSubmitting.value = true
   try {
     const response = await reconciliationApi.manualReconcile({
       invoiceId: manualForm.value.invoiceId!,
@@ -640,6 +694,8 @@ const submitManualReconcile = async () => {
     }
   } catch (error: any) {
     ElMessage.error(error.message || '手动对账失败')
+  } finally {
+    manualSubmitting.value = false
   }
 }
 

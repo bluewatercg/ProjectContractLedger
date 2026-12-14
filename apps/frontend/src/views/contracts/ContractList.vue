@@ -74,6 +74,7 @@
             v-for="contract in contracts"
             :key="contract.id"
             :contract="contract"
+            :kit-name="kitStore.viewAllKits ? getKitName(contract.kit_id) : undefined"
             @view="viewContract"
             @edit="editContract"
             @invoice="goToInvoice"
@@ -86,8 +87,12 @@
             class="card-empty-state"
           >
             <div class="empty-icon">📦📝💰</div>
-            <div class="empty-text">还没有创建任何合同</div>
+            <div class="empty-text">{{ hasFilters ? '没有符合筛选条件的合同' : '还没有创建任何合同' }}</div>
+            <el-button v-if="hasFilters" type="primary" size="large" @click="resetFilters">
+              清空筛选
+            </el-button>
             <el-button
+              v-else
               type="primary"
               size="large"
               @click="$router.push('/contracts/create')"
@@ -315,6 +320,9 @@ const noMore = ref(false);
 const viewMode = ref<"table" | "card">(savedViewMode || "table");
 
 const disabled = computed(() => loading.value || noMore.value);
+const hasFilters = computed(() =>
+  Boolean(searchQuery.value || customerFilter.value || statusFilter.value || billingStatusFilter.value),
+);
 
 // 监听 kitStore 的 viewAllKits 和 currentKitId 变化，自动刷新数据
 watch([() => kitStore.viewAllKits, () => kitStore.currentKitId], () => {
@@ -516,6 +524,15 @@ const handleFilter = () => {
   fetchContracts(false);
 };
 
+const resetFilters = () => {
+  if (searchTimeout) clearTimeout(searchTimeout);
+  searchQuery.value = "";
+  customerFilter.value = null;
+  statusFilter.value = "";
+  billingStatusFilter.value = "";
+  handleFilter();
+};
+
 // 查看合同
 const viewContract = (id: number) => {
   router.push(`/contracts/${id}`);
@@ -534,7 +551,7 @@ const goToInvoice = (contractId: number) => {
 // 去收款
 const goToPayment = (contractId: number) => {
   // 先跳转到合同详情页的发票列表，用户可以选择对应发票进行收款
-  router.push(`/contracts/${contractId}`);
+  router.push({ path: `/contracts/${contractId}`, hash: "#payments" });
 };
 
 // 删除合同

@@ -11,9 +11,10 @@
         :model="loginForm"
         :rules="loginRules"
         class="login-form"
+        label-position="top"
         @submit.prevent="handleLogin"
       >
-        <el-form-item prop="username">
+        <el-form-item label="用户名" prop="username">
           <el-input
             v-model="loginForm.username"
             placeholder="用户名"
@@ -22,7 +23,7 @@
           />
         </el-form-item>
         
-        <el-form-item prop="password">
+        <el-form-item label="密码" prop="password">
           <el-input
             v-model="loginForm.password"
             type="password"

@@ -1,8 +1,11 @@
 <template>
   <div class="pdf-preview-page">
     <div class="deprecated-notice">
-      <h3>此页面已弃用</h3>
-      <p>请使用新的PDF预览功能，将自动重定向...</p>
+      <h3>PDF 预览链接无效</h3>
+      <p>请从合同或发票附件中重新打开预览。</p>
+      <el-button type="primary" @click="router.replace('/dashboard')">
+        返回工作台
+      </el-button>
     </div>
   </div>
 </template>
@@ -18,11 +21,14 @@ const router = useRouter()
 onMounted(() => {
   // 如果有附件ID参数，转换并重定向
   const urlParam = route.query.url
-  if (typeof urlParam === 'string' && urlParam.includes('attachmentId=')) {
-    const match = urlParam.match(/attachmentId=(\d+)/)
-    if (match) {
-      const attachmentId = match[1]
-      router.replace(`/simple-pdf-preview?attachmentId=${attachmentId}`)
+  if (typeof urlParam === 'string') {
+    const match = urlParam.match(/(?:^|[?&])attachmentId=(\d+)(?:&|$)/)
+    if (match && Number(match[1]) > 0) {
+      const typeMatch = urlParam.match(/(?:^|[?&])type=(contract|invoice)(?:&|$)/)
+      router.replace({
+        path: '/simple-pdf-preview',
+        query: { attachmentId: match[1], ...(typeMatch ? { type: typeMatch[1] } : {}) },
+      })
       return
     }
   }
@@ -61,5 +67,8 @@ onMounted(() => {
 .deprecated-notice p {
   color: #666;
   margin: 0;
+}
+.deprecated-notice .el-button {
+  margin-top: 20px;
 }
 </style>

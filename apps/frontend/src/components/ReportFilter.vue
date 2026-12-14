@@ -18,9 +18,10 @@
         </div>
 
         <!-- 时间维度选择 -->
-        <div class="filter-item">
-          <label>时间维度</label>
+        <div class="filter-item group-by-filter">
+          <label :for="groupById">时间维度</label>
           <el-select
+            :id="groupById"
             v-model="groupByValue"
             placeholder="选择时间维度"
             @change="handleGroupByChange"
@@ -81,7 +82,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { getCurrentInstance, ref, watch } from 'vue'
 import { Search, Refresh, Download, Printer, ArrowDown } from '@element-plus/icons-vue'
 
 // Props
@@ -107,6 +108,7 @@ const dateRange = ref<[string, string] | null>(
   props.startDate && props.endDate ? [props.startDate, props.endDate] : null
 )
 const groupByValue = ref(props.groupBy)
+const groupById = `report-group-by-${getCurrentInstance()!.uid}`
 
 // Watch props changes
 watch(() => [props.startDate, props.endDate], ([start, end]) => {
@@ -220,6 +222,15 @@ const handlePrint = () => {
   font-size: 14px;
   color: #606266;
   font-weight: 500;
+}
+
+.group-by-filter {
+  width: 150px;
+  flex-shrink: 0;
+}
+
+.group-by-filter :deep(.el-select) {
+  width: 100%;
 }
 
 .filter-actions {

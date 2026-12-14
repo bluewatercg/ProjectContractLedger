@@ -149,129 +149,6 @@
       </div>
     </div>
 
-    <!-- 图表区域 -->
-    <div class="charts-row" v-loading="loading">
-      <div class="chart-container large">
-        <div class="chart-header">
-          <h3>收入与收款趋势 - {{ selectedYear }}</h3>
-        </div>
-        <div ref="revenueTrendChart" class="chart-box"></div>
-      </div>
-
-      <div class="chart-container small">
-        <div class="chart-header">
-          <h3>发票状态分布 - {{ selectedYear }}</h3>
-        </div>
-        <div ref="invoiceStatusChart" class="chart-box"></div>
-      </div>
-    </div>
-
-    <div class="charts-row" v-loading="loading">
-      <div class="chart-container medium">
-        <div class="chart-header">
-          <h3>核心客户贡献 (Top 5) - {{ selectedYear }}</h3>
-        </div>
-        <div ref="customerContributionChart" class="chart-box"></div>
-      </div>
-
-      <div class="chart-container medium">
-        <div class="chart-header">
-          <h3>合同状态分布 - {{ selectedYear }}</h3>
-        </div>
-        <div ref="contractStatusChart" class="chart-box"></div>
-      </div>
-    </div>
-
-    <!-- 账龄分析区域 - 轻量现代化 -->
-    <div class="aging-section" v-loading="loading">
-      <div class="section-header">
-        <div class="header-left">
-          <el-icon class="section-icon"><TrendCharts /></el-icon>
-          <h3>应收账款账龄分析</h3>
-        </div>
-        <el-tooltip
-          content="按逾期时间分析未收回的款项，帮助识别风险"
-          placement="top"
-        >
-          <el-icon class="info-icon"><InfoFilled /></el-icon>
-        </el-tooltip>
-      </div>
-
-      <div v-if="agingData" class="aging-content">
-        <!-- 汇总统计卡片 - 简化版 -->
-        <div class="aging-summary-row">
-          <div class="summary-card primary">
-            <div class="summary-header">
-              <el-icon class="summary-icon"><Money /></el-icon>
-              <span class="summary-label">总应收账款</span>
-            </div>
-            <div class="summary-value">
-              ¥{{ formatCurrency(agingData.totalUnpaid || 0) }}
-            </div>
-          </div>
-
-          <div class="summary-card">
-            <div class="summary-header">
-              <el-icon class="summary-icon"><Document /></el-icon>
-              <span class="summary-label">未付发票数</span>
-            </div>
-            <div class="summary-value">
-              {{ agingData.totalInvoices || 0 }} <span class="unit">张</span>
-            </div>
-          </div>
-
-          <div class="summary-card">
-            <div class="summary-header">
-              <el-icon class="summary-icon"><User /></el-icon>
-              <span class="summary-label">涉及客户</span>
-            </div>
-            <div class="summary-value">
-              {{ agingData.totalCustomers || 0 }} <span class="unit">个</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- 账龄分布列表 - 简化版 -->
-        <div class="aging-buckets">
-          <div
-            v-for="bucket in agingData.summary"
-            :key="bucket.bucket"
-            class="bucket-row"
-            :class="'risk-' + bucket.riskLevel"
-          >
-            <div class="bucket-header">
-              <div class="bucket-info">
-                <span
-                  class="risk-indicator"
-                  :class="'risk-' + bucket.riskLevel"
-                ></span>
-                <span class="bucket-name">{{ bucket.bucketLabel }}</span>
-                <span class="bucket-count">{{ bucket.invoiceCount }} 张</span>
-              </div>
-              <div class="bucket-amount">
-                <span class="amount">¥{{ formatCurrency(bucket.amount) }}</span>
-                <span class="percentage"
-                  >{{ bucket.percentage.toFixed(1) }}%</span
-                >
-              </div>
-            </div>
-
-            <div class="bucket-progress">
-              <div
-                class="progress-bar"
-                :class="'risk-' + bucket.riskLevel"
-                :style="{ width: bucket.percentage + '%' }"
-              ></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div v-else class="no-aging-data">
-        <el-empty description="暂无应收账款数据" :image-size="100" />
-      </div>
-    </div>
-
     <!-- 快速操作 -->
 
     <div class="quick-actions">
@@ -606,6 +483,130 @@
         <el-empty description="暂无待处理事项" :image-size="100" />
       </div>
     </div>
+
+    <!-- 图表区域 -->
+    <div class="charts-row" v-loading="loading">
+      <div class="chart-container large">
+        <div class="chart-header">
+          <h3>收入与收款趋势 - {{ selectedYear }}</h3>
+        </div>
+        <div ref="revenueTrendChart" class="chart-box"></div>
+      </div>
+
+      <div class="chart-container small">
+        <div class="chart-header">
+          <h3>发票状态分布 - {{ selectedYear }}</h3>
+        </div>
+        <div ref="invoiceStatusChart" class="chart-box"></div>
+      </div>
+    </div>
+
+    <div class="charts-row" v-loading="loading">
+      <div class="chart-container medium">
+        <div class="chart-header">
+          <h3>核心客户贡献 (Top 5) - {{ selectedYear }}</h3>
+        </div>
+        <div ref="customerContributionChart" class="chart-box"></div>
+      </div>
+
+      <div class="chart-container medium">
+        <div class="chart-header">
+          <h3>合同状态分布 - {{ selectedYear }}</h3>
+        </div>
+        <div ref="contractStatusChart" class="chart-box"></div>
+      </div>
+    </div>
+
+    <!-- 账龄分析区域 - 轻量现代化 -->
+    <div class="aging-section" v-loading="loading">
+      <div class="section-header">
+        <div class="header-left">
+          <el-icon class="section-icon"><TrendCharts /></el-icon>
+          <h3>应收账款账龄分析</h3>
+        </div>
+        <el-tooltip
+          content="按逾期时间分析未收回的款项，帮助识别风险"
+          placement="top"
+        >
+          <el-icon class="info-icon"><InfoFilled /></el-icon>
+        </el-tooltip>
+      </div>
+
+      <div v-if="agingData" class="aging-content">
+        <!-- 汇总统计卡片 - 简化版 -->
+        <div class="aging-summary-row">
+          <div class="summary-card primary">
+            <div class="summary-header">
+              <el-icon class="summary-icon"><Money /></el-icon>
+              <span class="summary-label">总应收账款</span>
+            </div>
+            <div class="summary-value">
+              ¥{{ formatCurrency(agingData.totalUnpaid || 0) }}
+            </div>
+          </div>
+
+          <div class="summary-card">
+            <div class="summary-header">
+              <el-icon class="summary-icon"><Document /></el-icon>
+              <span class="summary-label">未付发票数</span>
+            </div>
+            <div class="summary-value">
+              {{ agingData.totalInvoices || 0 }} <span class="unit">张</span>
+            </div>
+          </div>
+
+          <div class="summary-card">
+            <div class="summary-header">
+              <el-icon class="summary-icon"><User /></el-icon>
+              <span class="summary-label">涉及客户</span>
+            </div>
+            <div class="summary-value">
+              {{ agingData.totalCustomers || 0 }} <span class="unit">个</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 账龄分布列表 - 简化版 -->
+        <div class="aging-buckets">
+          <div
+            v-for="bucket in agingData.summary"
+            :key="bucket.bucket"
+            class="bucket-row"
+            :class="'risk-' + bucket.riskLevel"
+          >
+            <div class="bucket-header">
+              <div class="bucket-info">
+                <span
+                  class="risk-indicator"
+                  :class="'risk-' + bucket.riskLevel"
+                ></span>
+                <span class="bucket-name">{{ bucket.bucketLabel }}</span>
+                <span class="bucket-count">{{ bucket.invoiceCount }} 张</span>
+              </div>
+              <div class="bucket-amount">
+                <span class="amount">¥{{ formatCurrency(bucket.amount) }}</span>
+                <span class="percentage"
+                  >{{ bucket.percentage.toFixed(1) }}%</span
+                >
+              </div>
+            </div>
+
+            <div class="bucket-progress">
+              <div
+                class="progress-bar"
+                :class="'risk-' + bucket.riskLevel"
+                :style="{ width: bucket.percentage + '%' }"
+              ></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div v-else class="no-aging-data">
+        <el-empty description="暂无应收账款数据" :image-size="100" />
+      </div>
+    </div>
+
   </div>
 </template>
 

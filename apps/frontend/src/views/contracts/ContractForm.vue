@@ -177,6 +177,7 @@
                 :rules="[
                   {
                     required: true,
+                    validator: () => previousContractId ? true : new Error('请选择需要续签的旧合同'),
                     message: '请选择需要续签的旧合同',
                     trigger: 'change',
                   },
@@ -259,7 +260,7 @@
 
               <!-- 编辑模式下保留旧合同关联入口 -->
               <el-form-item
-                v-if="isEdit"
+                v-if="isEdit && form.contract_type !== 'renewal'"
                 label="关联旧合同"
                 class="form-item-full"
               >
@@ -377,17 +378,17 @@
               v-if="form.description"
               label="合同描述"
               :span="2"
-              >{{ form.description }}</el-descriptions-item
+              ><div class="confirmation-multiline">{{ form.description }}</div></el-descriptions-item
             >
             <el-descriptions-item
               v-if="form.terms"
               label="合同条款"
               :span="2"
-              >{{ form.terms }}</el-descriptions-item
+              ><div class="confirmation-multiline">{{ form.terms }}</div></el-descriptions-item
             >
-            <el-descriptions-item v-if="form.notes" label="备注" :span="2">{{
-              form.notes
-            }}</el-descriptions-item>
+            <el-descriptions-item v-if="form.notes" label="备注" :span="2">
+              <div class="confirmation-multiline">{{ form.notes }}</div>
+            </el-descriptions-item>
           </el-descriptions>
           <div class="step-actions">
             <el-button @click="goBack">取消</el-button>
@@ -1032,6 +1033,11 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.confirmation-multiline {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .contract-form-container {
   max-width: 1100px;
   margin: 0 auto;

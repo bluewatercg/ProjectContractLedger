@@ -10,7 +10,7 @@
       <div class="print-header">
         <span>打印预览</span>
         <div class="print-actions">
-          <el-button :icon="fullscreen ? 'FullScreen' : 'FullScreen'" circle @click="toggleFullscreen" />
+          <el-button :icon="fullscreen ? 'FullScreen' : 'FullScreen'" :aria-label="fullscreen ? '退出全屏' : '全屏显示'" circle @click="toggleFullscreen" />
           <el-button type="primary" :icon="Printer" @click="handlePrint">打印</el-button>
         </div>
       </div>

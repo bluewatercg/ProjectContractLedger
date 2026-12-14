@@ -13,12 +13,12 @@
       </div>
       <div class="node-body">
         <div class="node-topline">
-          <span class="contract-number">{{ item.contract_number }}</span>
+          <router-link :to="`/contracts/${item.id}`" class="contract-number" @click.stop>{{ item.contract_number }}</router-link>
           <el-tag size="small" :type="getStatusType(item.status)">
             {{ getStatusText(item.status) }}
           </el-tag>
         </div>
-        <div class="contract-title">{{ item.title }}</div>
+        <router-link :to="`/contracts/${item.id}`" class="contract-title" @click.stop>{{ item.title }}</router-link>
         <div class="contract-meta">
           <span>¥{{ formatCurrency(item.total_amount) }}</span>
           <span>{{ formatDate(item.start_date) }} 至 {{ formatDate(item.end_date) }}</span>
@@ -77,6 +77,12 @@ const getStatusText = (status: string) => {
 </script>
 
 <style scoped>
+a.contract-number,
+a.contract-title {
+  display: block;
+  text-decoration: none;
+}
+
 .contract-timeline {
   display: grid;
   grid-auto-flow: column;

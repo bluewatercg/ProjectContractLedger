@@ -81,7 +81,7 @@
     </el-dialog>
 
     <!-- 用户授权对话框 -->
-    <el-dialog v-model="userDialogVisible" title="用户授权" width="600">
+    <el-dialog v-model="userDialogVisible" title="用户授权" width="min(720px, calc(100vw - 32px))">
       <div class="user-auth-container">
         <p class="kit-info">当前套账: <strong>{{ selectedKit?.name }}</strong></p>
         
@@ -397,6 +397,20 @@ onMounted(() => {
 
 .user-auth-container {
   padding: 0 20px;
+}
+
+.user-auth-container :deep(.el-transfer) {
+  display: flex;
+  align-items: center;
+}
+
+.user-auth-container :deep(.el-transfer-panel) {
+  flex: 1;
+  min-width: 0;
+}
+
+.user-auth-container :deep(.el-transfer__buttons) {
+  flex-shrink: 0;
 }
 
 .kit-info {

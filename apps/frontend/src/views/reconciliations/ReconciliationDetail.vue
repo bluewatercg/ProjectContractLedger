@@ -164,7 +164,7 @@
       <el-form :model="differenceForm" label-width="100px">
         <el-form-item label="差异金额">
           <el-input
-            :value="'¥' + formatCurrency(reconciliation?.difference_amount || 0)"
+            :model-value="'¥' + formatCurrency(reconciliation?.difference_amount || 0)"
             disabled
           />
         </el-form-item>

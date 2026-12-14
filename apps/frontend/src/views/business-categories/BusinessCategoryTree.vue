@@ -24,7 +24,7 @@
         <template #default="{ node, data }">
           <div class="tree-node">
             <span class="tree-node-label">
-              {{ data.name }}
+              <span class="tree-node-name" :title="data.name">{{ data.name }}</span>
               <el-tag v-if="data.status === 'disabled'" size="small" type="info" class="status-tag">
                 已禁用
               </el-tag>
@@ -312,10 +312,12 @@ onMounted(() => {
   min-height: 400px;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
   border: 1px solid rgba(15, 23, 42, 0.06);
+  overflow-x: auto;
 }
 
 .tree-node {
   flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -324,30 +326,50 @@ onMounted(() => {
 
 .tree-node-label {
   display: flex;
+  flex: 1;
+  min-width: 0;
   align-items: center;
   gap: 8px;
 }
 
+.tree-node-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .status-tag {
+  flex-shrink: 0;
   margin-left: 4px;
 }
 
 .tree-node-actions {
+  flex-shrink: 0;
+  white-space: nowrap;
   margin-left: auto;
   opacity: 0;
   transition: opacity 0.2s ease;
 }
 
-.tree-container :deep(.el-tree-node__content:hover) .tree-node-actions {
+.tree-container :deep(.el-tree-node__content:hover) .tree-node-actions,
+.tree-container :deep(.el-tree-node__content:focus-within) .tree-node-actions,
+.tree-container :deep(.el-tree-node:focus > .el-tree-node__content) .tree-node-actions {
   opacity: 1;
 }
 
 .tree-container :deep(.el-tree-node__content) {
   height: 40px;
+  min-width: 440px;
+  box-sizing: content-box;
 }
 
 .tree-container :deep(.el-tree-node) {
   margin-bottom: 4px;
+}
+
+.tree-container :deep(.el-tree-node__children) {
+  overflow: visible;
 }
 
 .tree-container :deep(.el-tree-node__expand-icon) {

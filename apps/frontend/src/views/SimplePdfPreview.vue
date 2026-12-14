@@ -15,17 +15,19 @@
     />
     
     <div v-else class="error-container">
-      <p>错误：未提供有效的附件ID。</p>
+      <p>未提供有效的附件 ID。</p>
+      <el-button type="primary" @click="closePreview">返回</el-button>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import SimplePdfViewer from '@/components/SimplePdfViewer.vue'
 
 const route = useRoute()
+const router = useRouter()
 const attachmentId = ref<number | null>(null)
 const attachmentType = ref<'contract' | 'invoice'>('contract')
 
@@ -34,8 +36,8 @@ onMounted(() => {
   const typeFromQuery = route.query.type
   
   if (typeof idFromQuery === 'string' && idFromQuery) {
-    const parsedId = parseInt(idFromQuery, 10)
-    if (!isNaN(parsedId)) {
+    const parsedId = Number(idFromQuery)
+    if (Number.isInteger(parsedId) && parsedId > 0) {
       attachmentId.value = parsedId
     }
   }
@@ -46,7 +48,15 @@ onMounted(() => {
 })
 
 const closePreview = () => {
-  window.close()
+  if (window.opener) {
+    window.close()
+    return
+  }
+  if (router.options.history.state.back) {
+    router.back()
+    return
+  }
+  router.replace(attachmentType.value === 'invoice' ? '/invoices' : '/contracts')
 }
 </script>
 
@@ -86,9 +96,11 @@ const closePreview = () => {
 
 .error-container {
   display: flex;
+  flex-direction: column;
   justify-content: center;
   align-items: center;
-  height: 100vh;
+  flex: 1;
+  gap: 16px;
   font-size: 1.2rem;
   color: #888;
 }

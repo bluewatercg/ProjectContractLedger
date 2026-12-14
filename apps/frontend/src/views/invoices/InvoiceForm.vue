@@ -219,14 +219,12 @@
         <div class="form-actions">
           <el-button @click="goBack">取消</el-button>
           <el-button
-            v-if="createdInvoiceId"
             type="primary"
-            @click="router.push('/invoices')"
+            :loading="submitting"
+            :disabled="loading || submitting || isVoided"
+            @click="handleSubmit"
           >
-            完成
-          </el-button>
-          <el-button v-else type="primary" :loading="submitting" @click="handleSubmit">
-            {{ submitting ? "保存中..." : "保存" }}
+            {{ submitting ? "保存中..." : createdInvoiceId ? "完成" : "保存" }}
           </el-button>
         </div>
       </el-form>
@@ -244,7 +242,7 @@
           show-icon
           class="mb-4"
           title="发票已创建，请上传发票文件"
-          description="上传完成后点击上方「完成」返回发票列表。"
+          description="上传完成后点击上方「完成」保存修改并返回发票列表。"
         />
 
         <!-- 文件上传 -->
@@ -537,10 +535,11 @@ const fetchInvoice = async () => {
 
 // 提交表单
 const handleSubmit = async () => {
-  if (!formRef.value || isVoided.value) return;
+  if (!formRef.value || isVoided.value || loading.value || submitting.value) return;
+  submitting.value = true;
 
   try {
-    await formRef.value.validate();
+    if (!(await formRef.value.validate())) return;
 
     if (allocationExceedsInvoice.value) {
       ElMessage.warning(
@@ -548,8 +547,6 @@ const handleSubmit = async () => {
       );
       return;
     }
-
-    submitting.value = true;
 
     // 计划分摊：仅提交启用且金额大于 0 的行
     const plan_allocations = planAllocationRows.value

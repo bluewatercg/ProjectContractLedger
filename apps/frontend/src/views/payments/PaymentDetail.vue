@@ -12,7 +12,8 @@
       <el-descriptions v-if="payment" :column="2" border>
         <el-descriptions-item label="支付ID">{{ payment.id }}</el-descriptions-item>
         <el-descriptions-item label="关联发票">{{ payment.invoice?.invoice_number || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="客户名称">{{ payment.invoice?.contract?.customer?.name || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="合同客户">{{ payment.invoice?.contract?.customer?.name || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="实际付款方">{{ actualPayerName }}</el-descriptions-item>
         <el-descriptions-item label="合同标题">{{ payment.invoice?.contract?.title || '-' }}</el-descriptions-item>
         <el-descriptions-item label="支付金额">¥{{ formatCurrency(payment.amount) }}</el-descriptions-item>
         <el-descriptions-item label="支付日期">{{ formatDate(payment.payment_date) }}</el-descriptions-item>
@@ -55,7 +56,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { paymentApi } from '@/api'
 import { useKitStore } from '@/stores/kit'
-import type { Payment } from '@/api/types'
+import type { Payment, Customer } from '@/api/types'
 
 const router = useRouter()
 const route = useRoute()
@@ -63,10 +64,22 @@ const kitStore = useKitStore()
 
 // 状态
 const loading = ref(false)
-const payment = ref<Payment>()
+const payment = ref<Payment & { payer_customer?: Customer | null }>()
 
 // 计算属性
 const paymentId = computed(() => Number(route.params.id))
+const actualPayerName = computed(() => {
+  const detail = payment.value
+  const payer = detail?.payer_customer || detail?.payerCustomer
+  if (payer?.name) return payer.name
+
+  const contract = detail?.invoice?.contract
+  const contractCustomerId = contract?.customer_id ?? contract?.customer?.id
+  if (!detail?.payer_customer_id || detail.payer_customer_id === contractCustomerId) {
+    return contract?.customer?.name || '-'
+  }
+  return `未返回付款方名称（客户ID：${detail.payer_customer_id}）`
+})
 
 // 格式化货币
 const formatCurrency = (amount: number) => {
