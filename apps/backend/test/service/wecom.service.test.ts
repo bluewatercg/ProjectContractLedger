@@ -1,0 +1,147 @@
+import { DataSource, EntitySchema } from 'typeorm';
+import { ContractInvoicePlan } from '../../src/entity/contract-invoice-plan.entity';
+import { Invoice } from '../../src/entity/invoice.entity';
+import { Payment } from '../../src/entity/payment.entity';
+import { ReminderItem, ReminderService } from '../../src/service/reminder.service';
+import { WecomService } from '../../src/service/wecom.service';
+
+const invoiceSchema = new EntitySchema<Invoice>({
+  name: 'Invoice',
+  target: Invoice,
+  columns: {
+    id: { type: Number, primary: true },
+    kit_id: { type: Number },
+    contract_id: { type: Number },
+    total_amount: { type: 'decimal' },
+    bad_debt_amount: { type: 'decimal', default: 0 },
+    status: { type: String },
+  },
+  relations: {
+    payments: { type: 'one-to-many', target: 'Payment', inverseSide: 'invoice' },
+  },
+});
+
+const paymentSchema = new EntitySchema<Payment>({
+  name: 'Payment',
+  target: Payment,
+  columns: {
+    id: { type: Number, primary: true },
+    kit_id: { type: Number },
+    invoice_id: { type: Number },
+    amount: { type: 'decimal' },
+    status: { type: String },
+  },
+  relations: {
+    invoice: { type: 'many-to-one', target: 'Invoice', joinColumn: { name: 'invoice_id' } },
+  },
+});
+
+const planSchema = new EntitySchema<ContractInvoicePlan>({
+  name: 'ContractInvoicePlan',
+  target: ContractInvoicePlan,
+  columns: {
+    id: { type: Number, primary: true },
+    kit_id: { type: Number },
+    contract_id: { type: Number },
+    planned_amount: { type: 'decimal' },
+    actual_invoiced_amount: { type: 'decimal' },
+    status: { type: String },
+  },
+});
+
+it('reports actual receipts and open invoices separately from the renewal amount', async () => {
+  const db = await new DataSource({
+    type: 'sqlite',
+    database: ':memory:',
+    synchronize: true,
+    entities: [invoiceSchema, paymentSchema, planSchema],
+  }).initialize();
+
+  try {
+    const reminders = new ReminderService();
+    reminders.invoicePlanRepository = db.getRepository(ContractInvoicePlan);
+    reminders.invoiceRepository = db.getRepository(Invoice);
+    await reminders.invoiceRepository.insert([
+      { id: 1, kit_id: 1, contract_id: 1, total_amount: 43000, status: 'paid' },
+      { id: 2, kit_id: 1, contract_id: 1, total_amount: 43000, status: 'sent' },
+      { id: 3, kit_id: 1, contract_id: 1, total_amount: 200, status: 'cancelled' },
+      { id: 4, kit_id: 2, contract_id: 1, total_amount: 300, status: 'sent' },
+      { id: 5, kit_id: 1, contract_id: 2, total_amount: 43000, status: 'paid' },
+      { id: 6, kit_id: 1, contract_id: 4, total_amount: 1.01, bad_debt_amount: 1, status: 'bad_debt' },
+      { id: 7, kit_id: 1, contract_id: 5, total_amount: 43000, status: 'paid' },
+      { id: 8, kit_id: 1, contract_id: 5, total_amount: 34400, status: 'paid' },
+    ]);
+    await db.getRepository(Payment).insert([
+      { id: 1, kit_id: 1, invoice_id: 1, amount: 20000, status: 'completed' },
+      { id: 2, kit_id: 1, invoice_id: 1, amount: 23000, status: 'completed' },
+      { id: 3, kit_id: 1, invoice_id: 2, amount: 43000, status: 'pending' },
+      { id: 4, kit_id: 1, invoice_id: 2, amount: 43000, status: 'failed' },
+      { id: 5, kit_id: 1, invoice_id: 3, amount: 200, status: 'completed' },
+      { id: 6, kit_id: 2, invoice_id: 2, amount: 43000, status: 'completed' },
+      { id: 7, kit_id: 1, invoice_id: 5, amount: 43000, status: 'completed' },
+      { id: 8, kit_id: 1, invoice_id: 7, amount: 43000, status: 'completed' },
+      { id: 9, kit_id: 1, invoice_id: 8, amount: 34400, status: 'completed' },
+    ]);
+    await reminders.invoicePlanRepository.insert([
+      { id: 1, kit_id: 1, contract_id: 5, planned_amount: 43000, actual_invoiced_amount: 43000, status: 'invoiced' },
+      { id: 2, kit_id: 1, contract_id: 5, planned_amount: 34400, actual_invoiced_amount: 34400, status: 'invoiced' },
+      { id: 3, kit_id: 1, contract_id: 5, planned_amount: 8600, actual_invoiced_amount: 0, status: 'pending' },
+      { id: 4, kit_id: 1, contract_id: 5, planned_amount: 150, actual_invoiced_amount: 0, status: 'cancelled' },
+      { id: 5, kit_id: 2, contract_id: 5, planned_amount: 250, actual_invoiced_amount: 0, status: 'pending' },
+      { id: 6, kit_id: 1, contract_id: 6, planned_amount: 500, actual_invoiced_amount: 0, status: 'pending' },
+    ]);
+
+    const items = [86000, 86000, 500, 1.01, 86000, 500].map((amount, index): ReminderItem => ({
+      id: index + 1,
+      type: 'contract_renewal',
+      category: 'fulfillment',
+      targetId: index + 1,
+      targetType: 'contract',
+      title: '合同即将到期，需要续签',
+      description: '请联系客户安排续签事宜',
+      contractNumber: `CT-${index + 1}`,
+      customerName: '测试客户',
+      daysUntilDue: 29,
+      priority: 'low',
+      amount,
+    }));
+    jest.spyOn(reminders, 'getAllReminders').mockResolvedValue({
+      total: items.length,
+      high: 0,
+      medium: 0,
+      low: items.length,
+      items,
+    });
+
+    const wecom = new WecomService();
+    wecom.app = {
+      getApplicationContext: () => ({
+        getAsync: async (name: string) => name === 'reminderService' ? reminders : {},
+      }),
+    } as unknown as typeof wecom.app;
+    wecom.wecomConfig = {
+      enabled: true,
+      kitId: 2,
+      webhookUrl: 'http://127.0.0.1',
+      webhookKey: '',
+      cron: '',
+      sections: [{ key: 'renewals', label: '合同续签提醒', enabled: true }],
+    };
+    const send = jest.spyOn(wecom as unknown as { pushToWeCom: (content: string) => Promise<void> }, 'pushToWeCom')
+      .mockResolvedValue(undefined);
+
+    await expect(wecom.triggerPush(1)).resolves.toMatchObject({ success: true });
+    const [[markdown]] = send.mock.calls;
+    const renewalLines = markdown.split('\n').filter(line => line.startsWith('- CT-'));
+    expect(renewalLines).toEqual([
+      '- CT-1 | 测试客户 | 合同总额 ¥86,000.00 | 已收2笔，待收1张发票（¥43,000.00） | 剩余29天',
+      '- CT-2 | 测试客户 | 合同总额 ¥86,000.00 | 已收1笔，待开票 ¥43,000.00 | 剩余29天',
+      '- CT-3 | 测试客户 | 合同总额 ¥500.00 | 剩余29天',
+      '- CT-4 | 测试客户 | 合同总额 ¥1.01 | 已收0笔，待收1张发票（¥0.01） | 剩余29天',
+      '- CT-5 | 测试客户 | 合同总额 ¥86,000.00 | 已收2笔，待开票1期（¥8,600.00） | 剩余29天',
+      '- CT-6 | 测试客户 | 合同总额 ¥500.00 | 已收0笔，待开票1期（¥500.00） | 剩余29天',
+    ]);
+  } finally {
+    await db.destroy();
+  }
+});

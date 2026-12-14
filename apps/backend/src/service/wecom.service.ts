@@ -1,7 +1,7 @@
 import { Provide, Init, Config, App, Scope, ScopeEnum } from '@midwayjs/core';
 import { IMidwayApplication } from '@midwayjs/core';
 import { StatisticsService } from './statistics.service';
-import { ReminderService } from './reminder.service';
+import { ReminderItem, ReminderService, RenewalCollectionProgress } from './reminder.service';
 import { SubscriptionService, DueSubscription } from './subscription.service';
 import * as https from 'https';
 import * as http from 'http';
@@ -169,10 +169,14 @@ export class WecomService {
     if (sections.includes('renewals') && reminders) {
       const renewals = reminders.items.filter(i => i.type === 'contract_renewal');
       if (renewals.length > 0) {
+        const collectionByContract = await reminderService.getRenewalCollectionProgress(
+          targetKitId,
+          renewals.map(item => item.targetId)
+        );
         lines.push('');
         lines.push('---');
         lines.push('');
-        this.buildRenewalSection(lines, renewals);
+        this.buildRenewalSection(lines, renewals, collectionByContract);
       }
     }
 
@@ -242,13 +246,34 @@ export class WecomService {
     }
   }
 
-  private buildRenewalSection(lines: string[], items: any[]) {
+  private buildRenewalSection(
+    lines: string[],
+    items: ReminderItem[],
+    collectionByContract: ReadonlyMap<number, RenewalCollectionProgress>
+  ) {
     lines.push(`**📌 合同续签提醒（${items.length}项）**`);
     lines.push('');
     for (const item of items) {
       const days = item.daysUntilDue || 0;
       const status = days <= 0 ? `已过期${Math.abs(days)}天 ⚠️` : `剩余${days}天`;
-      lines.push(`- ${item.contractNumber || '-'} | ${item.customerName || '-'} | ${this.fmt(item.amount)} | ${status}`);
+      const contractAmount = Number(item.amount ?? 0);
+      let financialSummary = `合同总额 ${this.fmt(contractAmount)}`;
+      const collection = collectionByContract.get(item.targetId);
+      if (collection) {
+        financialSummary += ` | 已收${collection.receivedCount}笔`;
+        if (collection.outstandingInvoiceCount > 0) {
+          financialSummary += `，待收${collection.outstandingInvoiceCount}张发票（${this.fmt(collection.outstandingCents / 100)}）`;
+        }
+        if (collection.uninvoicedPlanCount > 0) {
+          financialSummary += `，待开票${collection.uninvoicedPlanCount}期（${this.fmt(collection.uninvoicedPlanCents / 100)}）`;
+        }
+        const uninvoicedCents = Math.round(contractAmount * 100) - collection.invoicedCents - collection.uninvoicedPlanCents;
+        if (uninvoicedCents > 0) {
+          const label = collection.uninvoicedPlanCount > 0 ? '其他待开票' : '待开票';
+          financialSummary += `，${label} ${this.fmt(uninvoicedCents / 100)}`;
+        }
+      }
+      lines.push(`- ${item.contractNumber || '-'} | ${item.customerName || '-'} | ${financialSummary} | ${status}`);
     }
     lines.push('');
   }

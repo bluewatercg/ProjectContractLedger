@@ -2,6 +2,7 @@ import { Provide } from '@midwayjs/core';
 import { InjectEntityModel } from '@midwayjs/typeorm';
 import { Repository } from 'typeorm';
 import { Contract } from '../entity/contract.entity';
+import { ContractInvoicePlan } from '../entity/contract-invoice-plan.entity';
 import { Invoice } from '../entity/invoice.entity';
 import { Payment } from '../entity/payment.entity';
 
@@ -36,6 +37,15 @@ export interface ReminderSummary {
   items: ReminderItem[];
 }
 
+export interface RenewalCollectionProgress {
+  receivedCount: number;
+  invoicedCents: number;
+  outstandingInvoiceCount: number;
+  outstandingCents: number;
+  uninvoicedPlanCount: number;
+  uninvoicedPlanCents: number;
+}
+
 @Provide()
 export class ReminderService {
   @InjectEntityModel(Contract)
@@ -43,6 +53,9 @@ export class ReminderService {
 
   @InjectEntityModel(Invoice)
   invoiceRepository: Repository<Invoice>;
+
+  @InjectEntityModel(ContractInvoicePlan)
+  invoicePlanRepository: Repository<ContractInvoicePlan>;
 
   @InjectEntityModel(Payment)
   paymentRepository: Repository<Payment>;
@@ -194,6 +207,100 @@ export class ReminderService {
     }
 
     return reminders;
+  }
+
+  async getRenewalCollectionProgress(
+    kitId: number,
+    contractIds: number[]
+  ): Promise<Map<number, RenewalCollectionProgress>> {
+    const invoices = await this.invoiceRepository
+      .createQueryBuilder('invoice')
+      .select('invoice.contract_id', 'contractId')
+      .addSelect('invoice.total_amount', 'invoiceAmount')
+      .addSelect('COUNT(payment.id)', 'receivedCount')
+      .addSelect(
+        'invoice.total_amount - COALESCE(invoice.bad_debt_amount, 0) - COALESCE(SUM(payment.amount), 0)',
+        'outstandingAmount'
+      )
+      .leftJoin(
+        'invoice.payments',
+        'payment',
+        'payment.status = :completed AND payment.kit_id = invoice.kit_id',
+        { completed: 'completed' }
+      )
+      .where('invoice.kit_id = :kitId', { kitId })
+      .andWhere('invoice.contract_id IN (:...contractIds)', { contractIds })
+      .andWhere('invoice.status <> :cancelled', { cancelled: 'cancelled' })
+      .groupBy('invoice.id')
+      .addGroupBy('invoice.contract_id')
+      .addGroupBy('invoice.total_amount')
+      .addGroupBy('invoice.bad_debt_amount')
+      .getRawMany<{
+        contractId: number;
+        invoiceAmount: number | string;
+        receivedCount: number | string;
+        outstandingAmount: number | string;
+      }>();
+
+    const byContract = new Map<number, RenewalCollectionProgress>();
+    for (const invoice of invoices) {
+      let progress = byContract.get(invoice.contractId);
+      if (!progress) {
+        progress = {
+          receivedCount: 0,
+          invoicedCents: 0,
+          outstandingInvoiceCount: 0,
+          outstandingCents: 0,
+          uninvoicedPlanCount: 0,
+          uninvoicedPlanCents: 0,
+        };
+        byContract.set(invoice.contractId, progress);
+      }
+      progress.receivedCount += Number(invoice.receivedCount);
+      progress.invoicedCents += Math.round(Number(invoice.invoiceAmount) * 100);
+      const outstandingCents = Math.round(Number(invoice.outstandingAmount) * 100);
+      if (outstandingCents > 0) {
+        progress.outstandingInvoiceCount++;
+        progress.outstandingCents += outstandingCents;
+      }
+    }
+
+    const plans = await this.invoicePlanRepository
+      .createQueryBuilder('plan')
+      .select('plan.contract_id', 'contractId')
+      .addSelect('COUNT(*)', 'planCount')
+      .addSelect('SUM(plan.planned_amount - plan.actual_invoiced_amount)', 'remainingAmount')
+      .where('plan.kit_id = :kitId', { kitId })
+      .andWhere('plan.contract_id IN (:...contractIds)', { contractIds })
+      .andWhere('plan.status IN (:...statuses)', { statuses: ['pending', 'partial_invoiced'] })
+      .andWhere('plan.planned_amount > plan.actual_invoiced_amount')
+      .groupBy('plan.contract_id')
+      .getRawMany<{
+        contractId: number;
+        planCount: number | string;
+        remainingAmount: number | string;
+      }>();
+
+    for (const plan of plans) {
+      const progress = byContract.get(plan.contractId);
+      const uninvoicedPlanCount = Number(plan.planCount);
+      const uninvoicedPlanCents = Math.round(Number(plan.remainingAmount) * 100);
+      if (progress) {
+        progress.uninvoicedPlanCount = uninvoicedPlanCount;
+        progress.uninvoicedPlanCents = uninvoicedPlanCents;
+      } else {
+        byContract.set(plan.contractId, {
+          receivedCount: 0,
+          invoicedCents: 0,
+          outstandingInvoiceCount: 0,
+          outstandingCents: 0,
+          uninvoicedPlanCount,
+          uninvoicedPlanCents,
+        });
+      }
+    }
+
+    return byContract;
   }
 
   /**

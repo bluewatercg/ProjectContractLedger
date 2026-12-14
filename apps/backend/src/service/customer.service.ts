@@ -1,6 +1,7 @@
 import { Provide, Inject } from '@midwayjs/core';
 import { InjectEntityModel } from '@midwayjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, SelectQueryBuilder } from 'typeorm';
+import { Contract } from '../entity/contract.entity';
 import { Customer } from '../entity/customer.entity';
 import {
   CreateCustomerDto,
@@ -8,6 +9,13 @@ import {
   PaginationQuery,
   PaginationResult,
 } from '../interface';
+
+const cooperationContracts = ['active', 'completed', 'expired_non_renewed'];
+
+interface CustomerContractSummary {
+  active: string;
+  lastEnd: string;
+}
 
 @Provide()
 export class CustomerService {
@@ -43,6 +51,61 @@ export class CustomerService {
     return savedCustomer;
   }
 
+  private customerContractSummary(
+    query: SelectQueryBuilder<Customer>
+  ): CustomerContractSummary {
+    const contracts = query
+      .subQuery()
+      .from(Contract, 'cooperation_contract')
+      .where('cooperation_contract.customer_id = customer.id')
+      .andWhere('cooperation_contract.kit_id = customer.kit_id');
+
+    const activeContract = contracts
+      .clone()
+      .select('1')
+      .andWhere("cooperation_contract.status = 'active'");
+
+    return {
+      active: `EXISTS ${activeContract.getQuery()}`,
+      lastEnd: contracts
+        .select('MAX(cooperation_contract.end_date)')
+        .andWhere('cooperation_contract.status IN (:...cooperationStatuses)')
+        .getQuery(),
+    };
+  }
+
+  private async readCustomerPage(
+    query: SelectQueryBuilder<Customer>,
+    summary: CustomerContractSummary
+  ): Promise<Customer[]> {
+    const { entities, raw } = await query
+      .addSelect(
+        `CASE WHEN ${summary.active} THEN 'active' ELSE 'inactive' END`,
+        'cooperation_status'
+      )
+      .addSelect(summary.lastEnd, 'cooperation_last_end')
+      .setParameter('cooperationStatuses', cooperationContracts)
+      .getRawAndEntities<{
+        customer_id: number;
+        cooperation_status: string;
+        cooperation_last_end: Date | string | null;
+      }>();
+
+    const byId = new Map<number, (typeof raw)[number]>();
+    for (const row of raw) byId.set(row.customer_id, row);
+    const { driver } = this.customerRepository.manager.connection;
+    const endDateColumn = this.customerRepository.metadata.findColumnWithPropertyName('last_contract_end_date')!;
+    for (const customer of entities) {
+      const row = byId.get(customer.id)!;
+      customer.status = row.cooperation_status;
+      customer.last_contract_end_date = driver.prepareHydratedValue(
+        row.cooperation_last_end,
+        endDateColumn
+      );
+    }
+    return entities;
+  }
+
   /**
    * 获取客户列表（分页）
    */
@@ -73,26 +136,20 @@ export class CustomerService {
       queryBuilder.where('customer.kit_id = :kitId', { kitId });
     }
 
-    // 状态筛选：支持 active / inactive(历史合作) / dormant(停用)
-    // inactive = 1年内有过期合同
-    // dormant = inactive + 有过合同但超1年未续约
-    // last_contract_end_date IS NULL = 从未有过合同（前端显示"未合作"，不参与筛选）
-    if (status) {
+    const summary = this.customerContractSummary(queryBuilder);
+    queryBuilder.setParameter('cooperationStatuses', cooperationContracts);
+    if (status === 'active') {
+      queryBuilder.andWhere(summary.active);
+    } else if (status === 'inactive' || status === 'dormant') {
       const oneYearAgo = new Date();
       oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
-      if (status === 'inactive') {
-        queryBuilder.andWhere(
-          "(customer.status = 'inactive' AND customer.last_contract_end_date IS NOT NULL AND customer.last_contract_end_date >= :oneYearAgo)",
-          { oneYearAgo }
-        );
-      } else if (status === 'dormant') {
-        queryBuilder.andWhere(
-          "(customer.status = 'inactive' AND customer.last_contract_end_date IS NOT NULL AND customer.last_contract_end_date < :oneYearAgo)",
-          { oneYearAgo }
-        );
-      } else {
-        queryBuilder.andWhere('customer.status = :status', { status });
-      }
+      const comparison = status === 'inactive' ? '>=' : '<';
+      queryBuilder.andWhere(`NOT ${summary.active}`);
+      queryBuilder.andWhere(`${summary.lastEnd} ${comparison} :oneYearAgo`, {
+        oneYearAgo,
+      });
+    } else if (status) {
+      queryBuilder.andWhere('customer.status = :status', { status });
     }
 
     // 如果需要筛选有未完全收款发票的客户
@@ -135,13 +192,22 @@ export class CustomerService {
     }
 
     // 排序
-    queryBuilder.orderBy(`customer.${sortBy}`, sortOrder);
+    if (sortBy === 'status') {
+      queryBuilder.orderBy('cooperation_status', sortOrder);
+    } else if (sortBy === 'last_contract_end_date') {
+      queryBuilder.orderBy('cooperation_last_end', sortOrder);
+    } else {
+      queryBuilder.orderBy(`customer.${sortBy}`, sortOrder);
+    }
 
     // 分页
     const offset = (page - 1) * limit;
     queryBuilder.skip(offset).take(limit);
 
-    const [items, total] = await queryBuilder.getManyAndCount();
+    const [items, total] = await Promise.all([
+      this.readCustomerPage(queryBuilder.clone(), summary),
+      queryBuilder.getCount(),
+    ]);
 
     return {
       items,
@@ -171,6 +237,24 @@ export class CustomerService {
     });
 
     if (!customer) return null;
+
+    let lastContractEnd: Date | null = null;
+    customer.status = 'inactive';
+    for (const contract of customer.contracts || []) {
+      if (
+        contract.kit_id !== customer.kit_id ||
+        !cooperationContracts.includes(contract.status)
+      ) {
+        continue;
+      }
+      if (contract.status === 'active') customer.status = 'active';
+      if (
+        contract.end_date && (!lastContractEnd || contract.end_date > lastContractEnd)
+      ) {
+        lastContractEnd = contract.end_date;
+      }
+    }
+    customer.last_contract_end_date = lastContractEnd;
 
     // 丰富合同的财务信息
     if (customer.contracts && customer.contracts.length > 0) {
@@ -242,14 +326,10 @@ export class CustomerService {
    * 获取活跃客户数量
    */
   async getActiveCustomersCount(kitId?: number): Promise<number> {
-    const whereCondition: any = { status: 'active' };
-    if (kitId) {
-      whereCondition.kit_id = kitId;
-    }
-
-    return await this.customerRepository.count({
-      where: whereCondition,
-    });
+    const query = this.customerRepository.createQueryBuilder('customer');
+    query.where(this.customerContractSummary(query).active);
+    if (kitId) query.andWhere('customer.kit_id = :kitId', { kitId });
+    return query.getCount();
   }
 
   /**
@@ -259,39 +339,41 @@ export class CustomerService {
     status: string,
     kitId?: number
   ): Promise<Customer[]> {
-    const whereCondition: any = { status };
-    if (kitId) {
-      whereCondition.kit_id = kitId;
+    const query = this.customerRepository.createQueryBuilder('customer');
+    const summary = this.customerContractSummary(query);
+    if (status === 'active' || status === 'inactive') {
+      query.where(status === 'active' ? summary.active : `NOT ${summary.active}`);
+    } else {
+      query.where('customer.status = :status', { status });
     }
-
-    return await this.customerRepository.find({
-      where: whereCondition,
-      order: { created_at: 'DESC' },
-    });
+    if (kitId) query.andWhere('customer.kit_id = :kitId', { kitId });
+    return this.readCustomerPage(
+      query.orderBy('customer.created_at', 'DESC'),
+      summary
+    );
   }
 
   /**
    * 获取客户统计信息（优化版本）
    */
   async getCustomerStats(kitId?: number): Promise<any> {
-    const queryBuilder = this.customerRepository
-      .createQueryBuilder('customer')
-      .select([
-        'COUNT(*) as total',
-        "SUM(CASE WHEN customer.status = 'active' THEN 1 ELSE 0 END) as active",
-        "SUM(CASE WHEN customer.status = 'inactive' THEN 1 ELSE 0 END) as inactive",
-      ]);
+    const queryBuilder = this.customerRepository.createQueryBuilder('customer');
+    const { active } = this.customerContractSummary(queryBuilder);
+    queryBuilder.select('COUNT(*)', 'total');
+    queryBuilder.addSelect(`SUM(CASE WHEN ${active} THEN 1 ELSE 0 END)`, 'active');
 
     if (kitId) {
       queryBuilder.where('customer.kit_id = :kitId', { kitId });
     }
 
     const result = await queryBuilder.getRawOne();
+    const total = Number(result.total) || 0;
+    const activeCount = Number(result.active) || 0;
 
     return {
-      total: parseInt(result.total) || 0,
-      active: parseInt(result.active) || 0,
-      inactive: parseInt(result.inactive) || 0,
+      total,
+      active: activeCount,
+      inactive: total - activeCount,
     };
   }
 }
