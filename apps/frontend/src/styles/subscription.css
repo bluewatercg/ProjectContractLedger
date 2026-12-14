@@ -1,0 +1,285 @@
+.subscription-page {
+  width: 100%;
+  max-width: 1600px;
+  min-width: 0;
+  margin: 0 auto;
+  display: grid;
+  gap: var(--spacing-6);
+  color: var(--color-text-regular);
+}
+
+.subscription-page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--spacing-4);
+}
+
+.subscription-heading {
+  min-width: 0;
+}
+
+.subscription-eyebrow,
+.subscription-muted {
+  color: var(--color-text-secondary);
+}
+
+.subscription-eyebrow {
+  margin: 0 0 var(--spacing-2);
+  font-size: var(--font-size-xs);
+}
+
+.subscription-title {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-tight);
+  overflow-wrap: anywhere;
+}
+
+.subscription-subtitle {
+  margin: var(--spacing-2) 0 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-normal);
+  overflow-wrap: anywhere;
+}
+
+.subscription-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+}
+
+.subscription-page .subscription-actions .el-button + .el-button {
+  margin-left: 0;
+}
+
+.subscription-page .el-button {
+  border-radius: var(--radius-input);
+}
+
+.subscription-page .el-button.is-link {
+  min-height: 32px;
+  padding: var(--spacing-1) var(--spacing-2);
+}
+
+.subscription-page a:focus-visible,
+.subscription-page button:focus-visible,
+.subscription-dialog button:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 3px;
+}
+
+.subscription-panel {
+  min-width: 0;
+  border: 1px solid var(--color-border-base);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-container);
+  overflow: hidden;
+}
+
+.subscription-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--spacing-3);
+  padding: var(--spacing-5) var(--spacing-6);
+  border-bottom: 1px solid var(--color-border-lighter);
+}
+
+.subscription-section-title {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: 16px;
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-normal);
+}
+
+.subscription-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  min-width: 0;
+  margin: 0;
+}
+
+.subscription-metric {
+  min-width: 0;
+  padding: var(--spacing-5) var(--spacing-6);
+}
+
+.subscription-metric + .subscription-metric {
+  border-left: 1px solid var(--color-border-lighter);
+}
+
+.subscription-metric-label {
+  display: block;
+  margin: 0 0 var(--spacing-2);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.subscription-metric-value {
+  display: block;
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-tight);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.subscription-metric-note {
+  display: block;
+  margin: var(--spacing-2) 0 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-normal);
+}
+
+.subscription-toolbar {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: var(--spacing-3);
+  padding: var(--spacing-5) var(--spacing-6);
+  border-bottom: 1px solid var(--color-border-lighter);
+}
+
+.subscription-info-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-5) var(--spacing-4);
+  margin: 0;
+}
+
+.subscription-info-item {
+  min-width: 0;
+}
+
+.subscription-info-item dt {
+  margin: 0 0 var(--spacing-1);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-normal);
+}
+
+.subscription-info-item dd {
+  margin: 0;
+  color: var(--color-text-regular);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-relaxed);
+  overflow-wrap: anywhere;
+}
+
+.subscription-table {
+  width: 100%;
+  --el-table-header-text-color: var(--color-text-secondary);
+  --el-table-header-bg-color: var(--color-bg-hover);
+  --el-table-border-color: var(--color-border-lighter);
+}
+
+.subscription-table .el-table__cell {
+  padding: var(--spacing-3) 0;
+}
+
+.subscription-table th.el-table__cell {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+}
+
+.subscription-table .cell {
+  padding: 0 var(--spacing-4);
+}
+
+.subscription-number {
+  font-variant-numeric: tabular-nums;
+}
+
+.subscription-empty {
+  display: grid;
+  place-content: center;
+  min-height: 180px;
+  padding: var(--spacing-8) var(--spacing-5);
+  color: var(--color-text-secondary);
+  text-align: center;
+  line-height: var(--line-height-relaxed);
+}
+
+.subscription-dialog {
+  max-width: calc(100vw - 32px);
+  --el-dialog-margin-top: 5vh;
+}
+
+.subscription-dialog .el-dialog__body {
+  max-height: 72vh;
+  overflow-y: auto;
+}
+
+.subscription-dialog .el-form-item__label {
+  color: var(--color-text-regular);
+  font-weight: var(--font-weight-medium);
+}
+
+.subscription-dialog .el-button {
+  border-radius: var(--radius-input);
+}
+
+.subscription-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 var(--spacing-5);
+}
+
+.subscription-form-wide {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 1100px) {
+  .subscription-metric {
+    padding: var(--spacing-4);
+  }
+
+  .subscription-metric-value {
+    font-size: var(--font-size-xl);
+  }
+}
+
+@media (max-width: 680px) {
+  .subscription-page {
+    gap: var(--spacing-4);
+  }
+
+  .subscription-panel-header,
+  .subscription-toolbar {
+    padding: var(--spacing-4);
+  }
+
+  .subscription-metrics,
+  .subscription-form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .subscription-metric + .subscription-metric {
+    border-left: 0;
+    border-top: 1px solid var(--color-border-lighter);
+  }
+
+  .subscription-metric {
+    padding: var(--spacing-4);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .subscription-page *,
+  .subscription-dialog * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

@@ -1,185 +1,107 @@
 <template>
-  <div class="subscription-detail-container">
-    <el-page-header :title="'返回列表'" @back="goBack">
-      <template #content>
-        <h2>订阅详情</h2>
-      </template>
-    </el-page-header>
-
-    <el-card class="detail-card" v-loading="store.loading">
-      <div class="detail-header">
-        <div class="basic-info">
-          <h3>{{ subscription?.name }}</h3>
-          <p><strong>订阅起始日期：</strong>{{ subscription?.start_date || '未设置' }}</p>
-          <p><strong>当前到期日：</strong>{{ subscription?.current_expiry_date || '未设置' }}</p>
-          <p><strong>订阅时长：</strong>{{ durationLabel }}</p>
-          <p><strong>事项类型：</strong>{{ subscription?.type?.name || '-' }}</p>
-          <p><strong>所属主体：</strong>{{ subscription?.subject || '-' }}</p>
-          <p><strong>服务商：</strong>{{ subscription?.provider || '-' }}</p>
-          <p><strong>当前状态：</strong>
-            <el-tag :type="subscription?.status === 'active' ? 'success' : 'info'">
-              {{ subscription?.status === 'active' ? '已启用' : '已停用' }}
-            </el-tag>
-          </p>
+  <div class="subscription-page" v-loading="store.loading">
+    <header class="subscription-page-header">
+      <div class="subscription-heading">
+        <el-button class="back-button" link @click="goBack">← 返回订阅列表</el-button>
+        <div class="detail-title-row">
+          <h2 class="subscription-title">{{ subscription?.name || '订阅详情' }}</h2>
+          <el-tag :type="subscription?.status === 'active' ? 'success' : 'info'">{{ subscription?.status === 'active' ? '已启用' : '已停用' }}</el-tag>
         </div>
-        <div class="actions">
-          <el-button type="primary" @click="showRenewalDialog">+ 登记续费</el-button>
-          <el-button @click="editSubscription">编辑</el-button>
-          <el-popconfirm
-            :title="`确定要${subscription?.status === 'active' ? '停用' : '恢复启用'}此项吗？`"
-            @confirm="toggleStatus"
-          >
-            <template #reference>
-              <el-button :type="subscription?.status === 'active' ? 'warning' : 'success'">
-                {{ subscription?.status === 'active' ? '停用此项' : '恢复启用' }}
-              </el-button>
-            </template>
-          </el-popconfirm>
-        </div>
+        <p class="subscription-subtitle">{{ subscription?.subject || '未设置主体' }} · {{ subscription?.provider || '未设置服务商' }} · {{ subscription?.type?.name || '未设置类型' }}</p>
       </div>
-    </el-card>
+      <div class="subscription-actions">
+        <el-button type="primary" @click="showRenewalDialog">登记续费</el-button>
+        <el-button @click="editSubscription">编辑订阅</el-button>
+        <el-popconfirm :title="`确定要${subscription?.status === 'active' ? '停用' : '恢复启用'}此项吗？`" @confirm="toggleStatus">
+          <template #reference><el-button>{{ subscription?.status === 'active' ? '停用此项' : '恢复启用' }}</el-button></template>
+        </el-popconfirm>
+      </div>
+    </header>
 
-    <!-- 续费记录表格 -->
-    <el-card class="renewal-card">
-      <template #header>
-        <div class="card-header">
-          <span class="card-title">费用统计</span>
-          <el-radio-group v-model="statsViewMode" size="small">
+    <section class="subscription-metrics detail-summary" aria-label="订阅概览">
+      <div class="subscription-panel subscription-metric">
+        <div class="subscription-metric-label">当前到期日</div>
+        <div class="subscription-metric-value subscription-number">{{ formatDate(subscription?.current_expiry_date) }}</div>
+        <div class="subscription-metric-note">订阅时长 {{ durationLabel }}</div>
+      </div>
+      <div class="subscription-panel subscription-metric">
+        <div class="subscription-metric-label">下次提醒开始日</div>
+        <div class="subscription-metric-value subscription-number">{{ formatDate(subscription?.next_reminder_start_date) }}</div>
+        <div class="subscription-metric-note">提前 {{ subscription?.remind_days_before ?? '—' }} 天 · {{ subscription?.reminder_mode === 'daily' ? '每日提醒' : '仅提醒一次' }}</div>
+      </div>
+      <div class="subscription-panel subscription-metric">
+        <div class="subscription-metric-label">本期登记费用</div>
+        <div class="subscription-metric-value subscription-number">{{ subscription?.fee != null ? formatCurrency(Number(subscription.fee)) : '未设置' }}</div>
+        <div class="subscription-metric-note">订阅设置中的费用，非累计支出</div>
+      </div>
+    </section>
+
+    <div class="detail-overview">
+      <section class="subscription-panel expense-panel">
+        <div class="subscription-panel-header">
+          <h3 class="subscription-section-title">费用统计</h3>
+          <el-radio-group v-model="statsViewMode" size="small" aria-label="费用统计时间维度">
             <el-radio-button value="year">按年</el-radio-button>
             <el-radio-button value="month">按月</el-radio-button>
           </el-radio-group>
         </div>
-      </template>
-
-      <div v-if="validRenewals.length === 0" class="stats-empty">暂无统计数据</div>
-      <template v-else>
-        <div class="stats-legend">
-          <span>累计费用：<b>{{ formatCurrency(statsTotalSum) }}</b></span>
-          <span>交易笔数：<b>{{ statsTotalCount }}</b></span>
-          <span>平均每笔：<b>{{ formatCurrency(statsTotalAvg) }}</b></span>
-          <span v-if="statsIncompleteFeeCount > 0" class="stats-warn">
-            ⚠ {{ statsIncompleteFeeCount }} 条记录未填费用，未计入统计
-          </span>
+        <div class="subscription-metrics expense-metrics">
+          <div class="subscription-metric"><div class="subscription-metric-label">累计费用</div><div class="subscription-metric-value subscription-number">{{ formatCurrency(statsTotalSum) }}</div></div>
+          <div class="subscription-metric"><div class="subscription-metric-label">交易笔数</div><div class="subscription-metric-value subscription-number">{{ statsTotalCount }}</div></div>
+          <div class="subscription-metric"><div class="subscription-metric-label">平均每笔</div><div class="subscription-metric-value subscription-number">{{ formatCurrency(statsTotalAvg) }}</div></div>
         </div>
-        <div ref="statsChartRef" class="stats-chart"></div>
-      </template>
-    </el-card>
+        <p v-if="statsIncompleteFeeCount > 0" class="fee-note subscription-muted">{{ statsIncompleteFeeCount }} 条记录未填费用，未计入统计</p>
+        <div v-show="statsByPeriod.length > 0" ref="statsChartRef" class="stats-chart" role="img" aria-label="续费费用按时间统计柱状图"></div>
+        <div v-if="statsByPeriod.length === 0" class="subscription-empty chart-empty">暂无统计数据</div>
+      </section>
+      <section class="subscription-panel">
+        <div class="subscription-panel-header"><h3 class="subscription-section-title">订阅信息</h3></div>
+        <dl class="subscription-info-grid detail-info">
+          <div class="subscription-info-item"><dt>事项类型</dt><dd>{{ subscription?.type?.name || '—' }}</dd></div>
+          <div class="subscription-info-item"><dt>所属主体</dt><dd>{{ subscription?.subject || '—' }}</dd></div>
+          <div class="subscription-info-item"><dt>服务商</dt><dd>{{ subscription?.provider || '—' }}</dd></div>
+          <div class="subscription-info-item"><dt>起始日期</dt><dd>{{ formatDate(subscription?.start_date) }}</dd></div>
+          <div class="subscription-info-item"><dt>订阅时长</dt><dd>{{ durationLabel }}</dd></div>
+          <div class="subscription-info-item"><dt>续费周期</dt><dd>{{ subscription?.renewal_period_value ?? '—' }} {{ ({ day: '天', month: '月', year: '年' })[subscription?.renewal_period_unit || 'month'] }}</dd></div>
+          <div class="subscription-info-item"><dt>主负责人</dt><dd>{{ subscription?.owner_name || '未设置' }}</dd></div>
+          <div class="subscription-info-item"><dt>其他负责人</dt><dd>{{ subscription?.cc_names || '未设置' }}</dd></div>
+          <div class="subscription-info-item"><dt>提醒设置</dt><dd>提前 {{ subscription?.remind_days_before ?? '—' }} 天 · {{ subscription?.reminder_mode === 'daily' ? '每日' : '单次' }}</dd></div>
+          <div class="subscription-info-item info-wide"><dt>备注</dt><dd>{{ subscription?.notes || '无备注' }}</dd></div>
+        </dl>
+      </section>
+    </div>
 
-    <!-- 续费记录表格 -->
-    <el-card class="renewal-card">
-      <template #header>
-        <div class="card-header">
-          <span class="card-title">续费记录</span>
-        </div>
-      </template>
-      <el-table 
-        :data="renewalLogs" 
-        v-loading="store.loading" 
-        style="width: 100%" 
-        stripe
-        :row-class-name="tableRowClassName"
-      >
-        <el-table-column prop="status" label="状态" width="100">
-          <template #default="{ row }">
-            <el-tag :type="getStatusTagType(row.status)">
-              {{ getStatusText(row.status) }}
-            </el-tag>
+    <section class="subscription-panel renewal-panel">
+      <div class="subscription-panel-header"><h3 class="subscription-section-title">续费记录 <span class="subscription-muted">{{ renewalLogs.length }} 条</span></h3><span class="subscription-muted">展开记录查看合同与发票</span></div>
+      <el-table class="subscription-table" :data="renewalLogs" row-key="id" :expand-row-keys="expandedRowId === null ? [] : [expandedRowId]" @expand-change="handleExpandChange" :row-class-name="tableRowClassName" empty-text="暂无续费记录，点击「登记续费」添加" style="width: 100%">
+        <el-table-column type="expand" width="44">
+          <template #default>
+            <div class="attachment-region" v-loading="attachmentsLoading">
+              <h4>合同与发票附件</h4>
+              <el-table :data="expandedAttachments" size="small" empty-text="暂无附件">
+                <el-table-column label="类型" width="80"><template #default="{ row }"><el-tag size="small" :type="row.attachment_type === 'contract' ? 'warning' : 'success'">{{ row.attachment_type === 'contract' ? '合同' : '发票' }}</el-tag></template></el-table-column>
+                <el-table-column prop="file_name" label="文件名" min-width="180" />
+                <el-table-column label="大小" width="100"><template #default="{ row }">{{ formatFileSize(row.file_size) }}</template></el-table-column>
+                <el-table-column label="上传时间" width="120"><template #default="{ row }">{{ formatDate(row.uploaded_at) }}</template></el-table-column>
+                <el-table-column label="操作" width="180"><template #default="{ row }"><el-button size="small" link type="primary" @click="previewAttachment(row)">预览</el-button><el-button size="small" link type="primary" @click="downloadAttachment(row)">下载</el-button><el-button size="small" link type="danger" @click="deleteAttachment(row)">删除</el-button></template></el-table-column>
+              </el-table>
+            </div>
           </template>
         </el-table-column>
-        <el-table-column prop="renewal_date" label="续费日期" width="120">
-          <template #default="{ row }">
-            {{ formatDate(row.renewal_date) }}
-          </template>
-        </el-table-column>
-        <el-table-column prop="next_reminder_date" label="下次提醒时间" width="120">
-          <template #default="{ row }">
-            {{ formatDate(row.next_reminder_date) }}
-          </template>
-        </el-table-column>
-        <el-table-column prop="remind_days_before" label="提前提醒天数" width="120" />
-        <el-table-column prop="reminder_mode" label="提醒方式" width="100">
-          <template #default="{ row }">
-            {{ row.reminder_mode === 'daily' ? '每日提醒' : '仅提醒一次' }}
-          </template>
-        </el-table-column>
-        <el-table-column prop="fee" label="费用" width="100">
-          <template #default="{ row }">
-            {{ row.fee ? `¥${Number(row.fee).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '-' }}
-          </template>
-        </el-table-column>
-        <el-table-column prop="renewal_method" label="续费方式" show-overflow-tooltip>
-          <template #default="{ row }">
-            <el-link v-if="isHttpUrl(row.renewal_method)" type="primary" :href="row.renewal_method || ''" target="_blank">{{ row.renewal_method }}</el-link>
-            <span v-else>{{ row.renewal_method || '-' }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="remarks" label="备注" show-overflow-tooltip />
-        <el-table-column prop="operator.username" label="操作人" width="100" />
-        <el-table-column prop="created_at" label="操作时间" width="160">
-          <template #default="{ row }">
-            {{ formatDate(row.created_at) }}
-          </template>
-        </el-table-column>
-        <el-table-column label="附件" width="150">
-          <template #default="{ row }">
-            <el-button 
-              size="small" 
-              type="primary" 
-              link
-              @click="expandRow(row)"
-            >
-              {{ expandedRowId === row.id ? '收起' : '展开' }} ({{ getAttachmentCount(row) }})
-            </el-button>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="120" fixed="right">
-          <template #default="{ row }">
-            <el-button size="small" link type="primary" @click="editRenewalRecord(row)">编辑</el-button>
-            <el-button size="small" link type="danger" @click="deleteRenewalRecord(row)">删除</el-button>
-          </template>
-        </el-table-column>
+        <el-table-column label="续费日期" width="115"><template #default="{ row }">{{ formatDate(row.renewal_date) }}</template></el-table-column>
+        <el-table-column label="状态" width="95"><template #default="{ row }"><el-tag size="small" :type="getStatusTagType(row.status)">{{ getStatusText(row.status) }}</el-tag></template></el-table-column>
+        <el-table-column label="费用" width="120" align="right"><template #default="{ row }"><span class="subscription-number">{{ row.fee != null ? formatCurrency(Number(row.fee)) : '未填写' }}</span></template></el-table-column>
+        <el-table-column label="提醒安排" min-width="165"><template #default="{ row }"><div>{{ formatDate(row.next_reminder_date) }}</div><div class="record-secondary">提前 {{ row.remind_days_before }} 天 · {{ row.reminder_mode === 'daily' ? '每日提醒' : '仅提醒一次' }}</div></template></el-table-column>
+        <el-table-column label="续费方式 / 备注" min-width="190"><template #default="{ row }"><el-link v-if="isHttpUrl(row.renewal_method)" type="primary" :href="row.renewal_method || ''" target="_blank" rel="noopener noreferrer">{{ row.renewal_method }}</el-link><span v-else>{{ row.renewal_method || '—' }}</span><div v-if="row.remarks" class="record-secondary">{{ row.remarks }}</div></template></el-table-column>
+        <el-table-column label="操作人 / 时间" min-width="125"><template #default="{ row }"><div>{{ row.operator?.username || '—' }}</div><div class="record-secondary">{{ formatDate(row.created_at) }}</div></template></el-table-column>
+        <el-table-column label="附件" width="100"><template #default="{ row }"><el-button size="small" link type="primary" :aria-expanded="expandedRowId === row.id" @click="expandRow(row)">{{ expandedRowId === row.id ? '收起' : '查看' }}{{ row.attachments ? ` (${row.attachments.length})` : '' }}</el-button></template></el-table-column>
+        <el-table-column label="操作" width="110" fixed="right"><template #default="{ row }"><el-button size="small" link type="primary" @click="editRenewalRecord(row)">编辑</el-button><el-button size="small" link type="danger" @click="deleteRenewalRecord(row)">删除</el-button></template></el-table-column>
       </el-table>
-
-      <!-- 展开行 - 附件管理 -->
-      <el-table 
-        v-show="expandedRowId"
-        :data="expandedAttachments" 
-        style="width: 100%; margin-top: 10px;" 
-        :show-header="false"
-        v-loading="attachmentsLoading"
-      >
-        <el-table-column width="50" />
-        <el-table-column label="附件类型" width="100">
-          <template #default="{ row }">
-            <el-tag :type="row.attachment_type === 'contract' ? 'warning' : 'success'">
-              {{ row.attachment_type === 'contract' ? '合同' : '发票' }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="file_name" label="文件名" show-overflow-tooltip />
-        <el-table-column prop="file_size" label="大小" width="100">
-          <template #default="{ row }">
-            {{ formatFileSize(row.file_size) }}
-          </template>
-        </el-table-column>
-        <el-table-column prop="uploaded_at" label="上传时间" width="160">
-          <template #default="{ row }">
-            {{ formatDate(row.uploaded_at) }}
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="180">
-          <template #default="{ row }">
-            <el-button size="small" @click="previewAttachment(row)">预览</el-button>
-            <el-button size="small" @click="downloadAttachment(row)">下载</el-button>
-            <el-button size="small" type="danger" @click="deleteAttachment(row)">删除</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-    </el-card>
+    </section>
 
     <!-- 编辑订阅对话框 -->
-    <el-dialog title="编辑订阅" v-model="subscriptionDialogVisible" width="600px" destroy-on-close>
-      <el-form :model="subscriptionForm" :rules="subscriptionRules" ref="subscriptionFormRef" label-width="100px" :disabled="subscriptionSubmitting">
+    <el-dialog class="subscription-dialog" title="编辑订阅" v-model="subscriptionDialogVisible" width="min(600px, calc(100vw - 32px))" destroy-on-close>
+      <el-form :model="subscriptionForm" :rules="subscriptionRules" ref="subscriptionFormRef" label-position="top" class="subscription-form-grid" :disabled="subscriptionSubmitting">
         <el-form-item label="事项名称" prop="name">
           <el-input v-model="subscriptionForm.name" placeholder="请输入事项名称" />
         </el-form-item>
@@ -201,8 +123,8 @@
           <el-date-picker v-model="subscriptionForm.current_expiry_date" value-format="YYYY-MM-DD" type="date" style="width: 100%" />
         </el-form-item>
         <el-form-item label="续费周期">
-          <el-input-number v-model="subscriptionForm.renewal_period_value" :min="1" style="width: 48%" />
-          <el-select v-model="subscriptionForm.renewal_period_unit" style="width: 48%; margin-left: 4%">
+          <el-input-number v-model="subscriptionForm.renewal_period_value" aria-label="续费周期数值" :min="1" style="width: 48%" />
+          <el-select v-model="subscriptionForm.renewal_period_unit" aria-label="续费周期单位" style="width: 48%; margin-left: 4%">
             <el-option label="天" value="day" />
             <el-option label="月" value="month" />
             <el-option label="年" value="year" />
@@ -223,7 +145,7 @@
         <el-form-item label="费用">
           <el-input-number v-model="subscriptionForm.fee" :precision="2" :step="100" style="width: 100%" />
         </el-form-item>
-        <el-form-item label="备注">
+        <el-form-item label="备注" class="subscription-form-wide">
           <el-input v-model="subscriptionForm.notes" type="textarea" :rows="3" placeholder="请输入备注信息" />
         </el-form-item>
         <el-form-item label="启用状态">
@@ -240,14 +162,16 @@
     <el-dialog 
       :title="editingRenewalRecord ? '编辑续费记录' : '登记续费'" 
       v-model="renewalDialogVisible" 
-      width="700px"
+      width="min(700px, calc(100vw - 32px))"
       destroy-on-close
+      class="subscription-dialog"
     >
       <el-form 
         :model="renewalForm" 
         :rules="renewalRules" 
         ref="renewalFormRef"
         label-width="120px"
+        label-position="top"
         :disabled="renewalSubmitting"
       >
         <el-row :gutter="20">
@@ -325,12 +249,12 @@
         <el-form-item label="合同附件">
           <el-upload
             :auto-upload="false"
-            :show-file-list="true"
+            :show-file-list="false"
             :on-change="(file) => handleFileChange(file, 'contract')"
             :before-remove="() => !renewalSubmitting"
             :disabled="renewalSubmitting"
           >
-            <el-button slot="trigger" size="small" type="primary">选取文件</el-button>
+            <template #trigger><el-button size="small" type="primary">选取文件</el-button></template>
           </el-upload>
           <div v-if="contractFile" class="file-info">
             {{ contractFile.name }} ({{ formatFileSize(contractFile.size) }})
@@ -340,12 +264,12 @@
         <el-form-item label="发票附件">
           <el-upload
             :auto-upload="false"
-            :show-file-list="true"
+            :show-file-list="false"
             :on-change="(file) => handleFileChange(file, 'invoice')"
             :before-remove="() => !renewalSubmitting"
             :disabled="renewalSubmitting"
           >
-            <el-button slot="trigger" size="small" type="primary">选取文件</el-button>
+            <template #trigger><el-button size="small" type="primary">选取文件</el-button></template>
           </el-upload>
           <div v-if="invoiceFile" class="file-info">
             {{ invoiceFile.name }} ({{ formatFileSize(invoiceFile.size) }})
@@ -373,6 +297,7 @@ import { subscriptionApi } from '@/api/subscription'
 import type { Subscription, SubscriptionRenewalRecord, SubscriptionRenewalAttachment } from '@/api/types'
 import { formatSubscriptionDuration } from '@/utils/subscription-duration'
 import { createModernBarChart } from '@/utils/chartTheme'
+import '@/styles/subscription.css'
 
 const router = useRouter()
 const route = useRoute()
@@ -490,14 +415,18 @@ const renderStatsChart = () => {
   const categories = data.map(row => row.label)
   const fees = data.map(row => Number(row.sum.toFixed(2)))
   statsChart.setOption(
-    createModernBarChart({
-      categories,
-      series: [
-        { name: '总费用', data: fees }
-      ]
-    }),
+    {
+      ...createModernBarChart({
+        categories,
+        series: [{ name: '总费用', data: fees }]
+      }),
+      animation: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+      legend: { show: false },
+      grid: { top: 24, right: 24, bottom: 36, left: 24, containLabel: true }
+    },
     true
   )
+  statsChart.resize()
 }
 
 const handleStatsResize = () => statsChart?.resize()
@@ -667,6 +596,10 @@ const deleteRenewalRecord = async (row: SubscriptionRenewalRecord) => {
   const response = await subscriptionApi.deleteRenewalRecord(row.id)
   if (response.success) {
     ElMessage.success('续费记录已删除')
+    if (expandedRowId.value === row.id) {
+      expandedRowId.value = null
+      expandedAttachments.value = []
+    }
     store.fetchRenewalLogs(subscriptionId.value)
   } else {
     ElMessage.error(response.message || '删除失败')
@@ -674,35 +607,36 @@ const deleteRenewalRecord = async (row: SubscriptionRenewalRecord) => {
 }
 
 const loadAttachments = async (recordId: number) => {
-  attachmentsLoading.value = true
+  if (expandedRowId.value === recordId) attachmentsLoading.value = true
   try {
     const response = await subscriptionApi.getRenewalRecordAttachments(recordId)
-    expandedAttachments.value = response.data || []
+    const attachments = response.data || []
     const row = store.renewalLogs.find(log => log.id === recordId)
-    if (row) {
-      row.attachments = expandedAttachments.value
-    }
+    if (row) row.attachments = attachments
+    if (expandedRowId.value === recordId) expandedAttachments.value = attachments
   } catch (error) {
     console.error('获取附件失败:', error)
-    expandedAttachments.value = []
+    if (expandedRowId.value === recordId) {
+      expandedAttachments.value = []
+      ElMessage.error('获取附件失败，请收起后重试')
+    }
   } finally {
-    attachmentsLoading.value = false
+    if (expandedRowId.value === recordId) attachmentsLoading.value = false
   }
 }
 
-const expandRow = async (row: SubscriptionRenewalRecord) => {
-  if (expandedRowId.value === row.id) {
-    expandedRowId.value = null
-    expandedAttachments.value = []
-    return
-  }
-
-  expandedRowId.value = row.id
-  await loadAttachments(row.id)
+const setExpandedRow = async (row: SubscriptionRenewalRecord, expanded: boolean) => {
+  expandedRowId.value = expanded ? row.id : null
+  expandedAttachments.value = expanded ? row.attachments || [] : []
+  attachmentsLoading.value = false
+  if (expanded) await loadAttachments(row.id)
 }
 
-const getAttachmentCount = (row: SubscriptionRenewalRecord) => {
-  return (row.attachments?.length || 0)
+const expandRow = (row: SubscriptionRenewalRecord) => setExpandedRow(row, expandedRowId.value !== row.id)
+
+const handleExpandChange = (row: SubscriptionRenewalRecord, expandedRows: SubscriptionRenewalRecord[]) => {
+  const expanded = expandedRows.some(item => item.id === row.id)
+  if (expanded || expandedRowId.value === row.id) void setExpandedRow(row, expanded)
 }
 
 const tableRowClassName = ({ row }: { row: SubscriptionRenewalRecord }) => {
@@ -730,7 +664,7 @@ const getStatusText = (status: string) => {
   }
 }
 
-const formatDate = (value?: string) => value ? String(value).split('T')[0] : '-'
+const formatDate = (value?: string | null) => value ? String(value).split('T')[0] : '—'
 const isHttpUrl = (value?: string | null) => /^https?:\/\/.+/.test(value || '')
 const formatFileSize = (bytes?: number) => {
   if (bytes === undefined || bytes === null) return '-'
@@ -820,92 +754,34 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.subscription-detail-container {
-  padding: 20px;
+.back-button { margin-bottom: 8px; }
+.detail-title-row { display: flex; align-items: center; gap: 12px; }
+.detail-title-row .subscription-title { overflow-wrap: anywhere; }
+.detail-title-row .el-tag { flex-shrink: 0; }
+.detail-summary { gap: var(--spacing-4); }
+.detail-overview { display: grid; grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr); gap: var(--spacing-5); align-items: start; }
+.detail-overview > * { min-width: 0; }
+.expense-metrics .subscription-metric { padding: var(--spacing-4) var(--spacing-5); }
+.expense-metrics .subscription-metric-value { font-size: var(--font-size-xl); }
+.fee-note { padding: 0 20px; margin: 0; font-size: 12px; }
+.stats-chart { width: 100%; height: 270px; }
+.chart-empty { min-height: 270px; display: grid; place-items: center; }
+.detail-info { padding: var(--spacing-5) var(--spacing-6); margin: 0; gap: var(--spacing-4); }
+.info-wide { grid-column: 1 / -1; }
+.detail-info dd, .record-secondary, :deep(.el-table .cell), :deep(.el-link__inner) { overflow-wrap: anywhere; }
+.record-secondary { margin-top: 4px; font-size: 12px; color: var(--color-text-secondary); line-height: 1.5; }
+.attachment-region { padding: 16px 24px; background: var(--color-bg-hover); min-height: 90px; }
+.attachment-region h4 { margin: 0 0 12px; font-size: 14px; }
+.file-info { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 12px; background: var(--color-bg-hover); border-radius: 6px; overflow-wrap: anywhere; }
+:deep(.active-row) { --el-table-tr-bg-color: var(--color-bg-active); }
+@media (max-width: 1100px) {
+  .detail-overview { grid-template-columns: minmax(0, 1fr); }
 }
-
-.detail-card {
-  margin-bottom: 20px;
-}
-
-.detail-header {
-  display: flex;
-  justify-content: space-between;
-}
-
-.basic-info h3 {
-  margin-top: 0;
-  margin-bottom: 15px;
-}
-
-.basic-info p {
-  margin: 5px 0;
-}
-
-.actions {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  align-items: flex-end;
-}
-
-.card-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.card-title {
-  font-size: 16px;
-  font-weight: bold;
-}
-
-.renewal-card {
-  margin-bottom: 20px;
-}
-
-.stats-empty {
-  padding: 12px 0;
-  color: #999;
-  font-size: 13px;
-}
-
-.stats-legend {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 24px;
-  padding: 4px 0 12px;
-  font-size: 13px;
-  color: #606266;
-}
-
-.stats-legend b {
-  font-size: 15px;
-  color: #303133;
-}
-
-.stats-warn {
-  color: #e6a23c;
-}
-
-.stats-chart {
-  width: 100%;
-  height: 260px;
-  margin-bottom: 4px;
-}
-
-.file-info {
-  margin-top: 10px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 5px 10px;
-  background-color: #f5f5f5;
-  border-radius: 4px;
-}
-
-:deep(.active-row) {
-  background-color: #f0f9ff;
+@media (max-width: 640px) {
+  .detail-title-row { align-items: flex-start; }
+  .detail-summary { grid-template-columns: 1fr; }
+  .expense-metrics { gap: 8px; }
+  .expense-metrics .subscription-metric-value { font-size: 17px; }
+  .renewal-panel .subscription-panel-header { align-items: flex-start; gap: 8px; flex-direction: column; }
 }
 </style>
