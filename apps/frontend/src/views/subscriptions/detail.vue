@@ -456,6 +456,7 @@ const statsByPeriod = computed(() => {
     map.set(key, entry)
   }
   return Array.from(map.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
     .map(([key, val]) => ({
       label: statsViewMode.value === 'year'
         ? key
@@ -464,7 +465,6 @@ const statsByPeriod = computed(() => {
       sum: val.sum,
       avg: val.sum / val.count
     }))
-    .sort((a, b) => a.label.localeCompare(b.label))
 })
 
 const statsTotalCount = computed(() =>
