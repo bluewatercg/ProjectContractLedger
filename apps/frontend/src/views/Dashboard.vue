@@ -623,9 +623,6 @@ import {
   Calendar,
   Clock,
   TrendCharts,
-  SuccessFilled,
-  WarningFilled,
-  CircleCloseFilled,
 } from "@element-plus/icons-vue";
 import { statisticsApi } from "@/api";
 import {
@@ -640,7 +637,6 @@ import {
   createModernBarChart,
   createModernPieChart,
   chartColors,
-  formatCurrency as formatChartCurrency,
 } from "@/utils/chartTheme";
 
 const router = useRouter();
@@ -710,7 +706,7 @@ const fetchStats = async (useCache: boolean = true) => {
     const startTime = Date.now();
 
     // 添加10秒超时，确保移动端不会一直loading
-    const timeoutPromise = new Promise((_, reject) => {
+    const timeoutPromise = new Promise<never>((_, reject) => {
       setTimeout(() => reject(new Error("请求超时")), 10000);
     });
 
@@ -735,7 +731,7 @@ const fetchStats = async (useCache: boolean = true) => {
     }
   } catch (error) {
     console.error("Failed to fetch stats:", error);
-    if (error.message === "请求超时") {
+    if (error instanceof Error && error.message === "请求超时") {
       ElMessage.error("请求超时，请检查网络连接后重试");
     } else {
       ElMessage.error("获取统计数据失败，请稍后重试");
@@ -763,7 +759,7 @@ const handleYearChange = async () => {
 const fetchAvailableYears = async () => {
   try {
     const response = await statisticsApi.getAvailableYears();
-    if (response.success) {
+    if (response.success && response.data) {
       availableYears.value = response.data;
     }
   } catch (error) {
@@ -809,7 +805,7 @@ const initRevenueTrendChart = async () => {
 
   try {
     const res = await statisticsApi.getMonthlyRevenueTrend(selectedYear.value);
-    if (res.success) {
+    if (res.success && res.data) {
       const data = res.data;
       const option = createModernLineChart({
         months: data.map((item) => item.monthName),
@@ -844,7 +840,7 @@ const initInvoiceStatusChart = async () => {
     const res = await statisticsApi.getInvoiceStatusDistribution(
       selectedYear.value,
     );
-    if (res.success) {
+    if (res.success && res.data) {
       const data = res.data.map((item) => ({
         name: item.status,
         value: item.count,
@@ -869,7 +865,7 @@ const initCustomerContributionChart = async () => {
       selectedYear.value,
       5,
     );
-    if (res.success) {
+    if (res.success && res.data) {
       const data = res.data.sort((a, b) => a.total - b.total);
       const option = createModernBarChart({
         categories: data.map((item) => item.name),
@@ -882,7 +878,9 @@ const initCustomerContributionChart = async () => {
         ],
       });
       // 横向柱状图配置
-      option.xAxis.type = "value";
+      if (option.xAxis && !Array.isArray(option.xAxis)) {
+        option.xAxis.type = "value";
+      }
       option.yAxis = {
         type: "category",
         data: data.map((item) => item.name),
@@ -908,7 +906,7 @@ const initContractStatusChart = async () => {
     const res = await statisticsApi.getContractStatusDistribution(
       selectedYear.value,
     );
-    if (res.success) {
+    if (res.success && res.data) {
       const data = res.data.map((item) => ({
         name: item.status,
         value: item.count,

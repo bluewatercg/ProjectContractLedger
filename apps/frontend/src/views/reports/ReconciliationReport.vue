@@ -138,14 +138,14 @@ const dateRangeText = computed(() => {
 
 const trendColumns = [
   { prop: 'periodLabel', label: '周期', width: 150 },
-  { prop: 'count', label: '对账数量', width: 120, align: 'right' }
+  { prop: 'count', label: '对账数量', width: 120, align: 'right' as const }
 ]
 
 const fetchReport = async () => {
   try {
     loading.value = true
     const response = await reportApi.getReconciliationReport(queryParams.value)
-    if (response.success) {
+    if (response.success && response.data) {
       reportData.value = response.data
     } else {
       ElMessage.error(response.message || '获取报表数据失败')

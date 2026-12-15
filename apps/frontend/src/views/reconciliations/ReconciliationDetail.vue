@@ -73,7 +73,7 @@
           <el-descriptions-item label="差异金额">
             <span
               class="amount-text"
-              :class="{ 'text-danger': reconciliation?.difference_amount > 0 }"
+              :class="{ 'text-danger': (reconciliation?.difference_amount ?? 0) > 0 }"
             >
               ¥{{ formatCurrency(reconciliation?.difference_amount) }}
             </span>
@@ -232,7 +232,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { type TagProps, ElMessage } from 'element-plus'
 import { reconciliationApi } from '@/api/reconciliation'
 import type { Reconciliation } from '@/api/types'
 
@@ -271,7 +271,7 @@ const formatDate = (date: string | undefined) => {
 // 获取对账状态标签
 const getStatusLabel = (status: string | undefined) => {
   if (!status) return '-'
-  const map = {
+  const map: Record<string, string> = {
     matched: '完全匹配',
     unmatched: '未支付',
     underpaid: '少付',
@@ -284,7 +284,7 @@ const getStatusLabel = (status: string | undefined) => {
 // 获取对账状态类型
 const getStatusType = (status: string | undefined) => {
   if (!status) return 'info'
-  const map = {
+  const map: Record<string, TagProps['type']> = {
     matched: 'success',
     unmatched: 'info',
     underpaid: 'warning',
@@ -297,7 +297,7 @@ const getStatusType = (status: string | undefined) => {
 // 获取审批状态标签
 const getApprovalLabel = (status: string | undefined) => {
   if (!status) return '-'
-  const map = {
+  const map: Record<string, string> = {
     pending: '待审批',
     approved: '已通过',
     rejected: '已拒绝',
@@ -308,7 +308,7 @@ const getApprovalLabel = (status: string | undefined) => {
 // 获取审批状态类型
 const getApprovalType = (status: string | undefined) => {
   if (!status) return 'info'
-  const map = {
+  const map: Record<string, TagProps['type']> = {
     pending: 'warning',
     approved: 'success',
     rejected: 'danger',
@@ -318,7 +318,7 @@ const getApprovalType = (status: string | undefined) => {
 
 // 获取支付方式标签
 const getPaymentMethodLabel = (method: string) => {
-  const map = {
+  const map: Record<string, string> = {
     bank_transfer: '银行转账',
     cash: '现金',
     check: '支票',

@@ -1,3 +1,4 @@
+import type { ApiResponse } from './types'
 import { apiClient } from './index'
 
 export interface ReminderItem {
@@ -37,7 +38,7 @@ export const reminderApi = {
    * 获取所有提醒事项
    */
   getAllReminders: () => {
-    return apiClient.get<ReminderSummary>('/reminders').then(res => res.data)
+    return apiClient.get<ApiResponse<ReminderSummary>>('/reminders').then(res => res.data)
   },
 
   /**

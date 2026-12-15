@@ -21,7 +21,7 @@
         :allow-drop="allowDrop"
         @node-drop="handleDrop"
       >
-        <template #default="{ node, data }">
+        <template #default="{ data }">
           <div class="tree-node">
             <span class="tree-node-label">
               <span class="tree-node-name" :title="data.name">{{ data.name }}</span>
@@ -268,7 +268,7 @@ const allowDrag = (node: Node) => {
   return node.data.status === 'active'
 }
 
-const allowDrop = (draggingNode: Node, dropNode: Node, type: string) => {
+const allowDrop = (_draggingNode: Node, dropNode: Node) => {
   // Only allow dropping on active nodes
   return dropNode.data.status === 'active'
 }

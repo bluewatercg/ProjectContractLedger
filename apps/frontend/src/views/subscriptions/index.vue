@@ -194,7 +194,7 @@ import { ref, reactive, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useSubscriptionStore } from '@/stores/subscription'
-import type { Subscription } from '@/api/types'
+import type { CreateSubscriptionDto, Subscription } from '@/api/types'
 
 const router = useRouter()
 const store = useSubscriptionStore()
@@ -205,7 +205,9 @@ const editingSubscriptionId = ref<number | null>(null)
 const formSubmitting = ref(false)
 const formRef = ref()
 
-const form = reactive<Partial<Subscription>>({
+type SubscriptionForm = Omit<CreateSubscriptionDto, 'type_id'> & { type_id?: number }
+
+const form = reactive<SubscriptionForm>({
   type_id: undefined,
   name: '',
   subject: '',
@@ -300,6 +302,7 @@ const submitForm = async () => {
     return
   }
   await formRef.value.validate()
+  if (form.type_id === undefined) return
   formSubmitting.value = true
   
   try {
@@ -310,7 +313,7 @@ const submitForm = async () => {
       }
       response = await store.updateSubscription(editingSubscriptionId.value, { ...form })
     } else {
-      response = await store.createSubscription({ ...form })
+      response = await store.createSubscription({ ...form, type_id: form.type_id })
     }
     
     if (response.success) {

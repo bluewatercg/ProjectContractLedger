@@ -44,7 +44,7 @@ export const globalChartConfig: Partial<EChartsOption> = {
 };
 
 // Tooltip 配置
-export const tooltipConfig: Partial<EChartsOption["tooltip"]> = {
+export const tooltipConfig: EChartsOption["tooltip"] = {
   trigger: "axis",
   backgroundColor: "rgba(15, 23, 42, 0.95)",
   borderWidth: 0,
@@ -69,7 +69,7 @@ export const tooltipConfig: Partial<EChartsOption["tooltip"]> = {
 };
 
 // Grid 配置
-export const gridConfig: Partial<EChartsOption["grid"]> = {
+export const gridConfig: EChartsOption["grid"] = {
   left: "3%",
   right: "4%",
   bottom: "3%",
@@ -92,7 +92,7 @@ export const lineChartConfig = {
     opacity: 0.1,
   },
   emphasis: {
-    focus: "series",
+    focus: "series" as const,
     scale: true,
     scaleSize: 12,
     lineStyle: {
@@ -156,7 +156,7 @@ export function createGradient(
   direction: "vertical" | "horizontal" = "vertical",
 ) {
   return {
-    type: "linear",
+    type: "linear" as const,
     x: 0,
     y: direction === "vertical" ? 0 : 0,
     x2: direction === "horizontal" ? 1 : 0,

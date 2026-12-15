@@ -306,7 +306,6 @@ import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { Plus, Search } from "@element-plus/icons-vue";
 import { contractApi } from "@/api";
-import type { Contract, Customer } from "@/api/types";
 import { useKitStore } from "@/stores/kit";
 import CustomerSelect from "@/components/CustomerSelect.vue";
 import ContractCard from "@/components/ContractCard.vue";
@@ -452,10 +451,7 @@ const getRowClassName = ({ row }: { row: any }) => {
 };
 
 // 处理客户筛选变化
-const handleCustomerFilter = (
-  customerId: number | null,
-  customer: Customer | null,
-) => {
+const handleCustomerFilter = (customerId: number | null) => {
   customerFilter.value = customerId;
   currentPage.value = 1;
   fetchContracts();

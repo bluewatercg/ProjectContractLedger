@@ -28,7 +28,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, watch } from 'vue'
+import { ref, onUnmounted, watch } from 'vue'
 import { Loading, WarningFilled } from '@element-plus/icons-vue'
 import { attachmentApi } from '@/api/attachment'
 
@@ -63,7 +63,7 @@ const loadPdfPreview = async () => {
     
     console.log('API响应:', response);
     
-    if (!response.success) {
+    if (!response.success || !response.data?.base64) {
       throw new Error(response.message || '获取PDF数据失败')
     }
 

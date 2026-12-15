@@ -47,7 +47,7 @@
             >
               <ContractSelect
                 v-model="form.contract_id"
-                :customer-id="selectedCustomerId"
+                :customer-id="selectedCustomerId ?? undefined"
                 placeholder="请选择合同（支持搜索）"
                 @change="handleContractChange"
               />
@@ -277,7 +277,7 @@ import { attachmentApi } from "@/api/attachment";
 import { useKitStore } from "@/stores/kit";
 import type {
   CreateInvoiceDto,
-  UpdateInvoiceDto,
+  InvoicePlanAllocationItem,
   Contract,
   Customer,
   ContractInvoicePlan,
@@ -315,7 +315,12 @@ const invoiceId = computed(
 );
 
 // 表单数据
-const form = reactive<UpdateInvoiceDto>({
+type InvoiceForm = Omit<CreateInvoiceDto, "issue_date" | "due_date"> & {
+  issue_date: Date | string | null;
+  due_date: Date | string | null;
+};
+
+const form = reactive<InvoiceForm>({
   contract_id: 0,
   plan_allocations: [],
   amount: 0,
@@ -368,7 +373,7 @@ const onPlanAllocationAmountChange = () => {
 
 const buildAllocationRows = (
   plans: ContractInvoicePlan[],
-  existing?: Array<{ plan_id: number; allocated_amount: number }>
+  existing?: InvoicePlanAllocationItem[]
 ) => {
   const existingMap = new Map(
     (existing || []).map(item => [item.plan_id, Number(item.allocated_amount) || 0])
@@ -478,7 +483,7 @@ const formatDate = (date: Date | string | null): string => {
 };
 
 // 解析日期字符串为 Date 对象，处理时区问题
-const parseDate = (dateStr: string): Date | null => {
+const parseDate = (dateStr?: string): Date | null => {
   if (!dateStr) return null;
 
   // 如果是 YYYY-MM-DD HH:mm:ss 格式，直接创建 Date 对象
@@ -557,7 +562,7 @@ const handleSubmit = async () => {
       }));
 
     // 格式化日期字段
-    const submitData = {
+    const submitData: CreateInvoiceDto = {
       ...form,
       plan_allocations,
       issue_date: formatDate(form.issue_date),
@@ -568,7 +573,7 @@ const handleSubmit = async () => {
     if (isEdit.value) {
       response = await invoiceApi.updateInvoice(
         invoiceId.value,
-        submitData as UpdateInvoiceDto,
+        submitData,
         { viewAll: kitStore.viewAllKits }
       );
     } else {

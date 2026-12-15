@@ -258,7 +258,7 @@ const fetchReport = async () => {
   try {
     loading.value = true
     const response = await reportApi.getFinancialSummary(queryParams.value)
-    if (response.success) {
+    if (response.success && response.data) {
       reportData.value = response.data
     } else {
       ElMessage.error(response.message || '获取报表数据失败')
@@ -298,7 +298,7 @@ const getProgressColor = (percentage: number): string => {
   return '#F56C6C'
 }
 
-const amountFormatter = (row: any, column: any, cellValue: any) => {
+const amountFormatter = (_row: unknown, _column: unknown, cellValue: any) => {
   return cellValue > 0 ? `¥${formatAmountUtil(cellValue)}` : '-'
 }
 

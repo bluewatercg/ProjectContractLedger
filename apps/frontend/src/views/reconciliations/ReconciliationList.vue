@@ -391,7 +391,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { type TagProps, ElMessage, ElMessageBox } from 'element-plus'
 import { reconciliationApi } from '@/api/reconciliation'
 import { invoiceApi } from '@/api'
 import { useKitStore } from '@/stores/kit'
@@ -473,7 +473,7 @@ const formatDate = (date: string) => {
 
 // 获取对账状态标签
 const getStatusLabel = (status: string) => {
-  const map = {
+  const map: Record<string, string> = {
     matched: '完全匹配',
     unmatched: '未支付',
     underpaid: '少付',
@@ -485,7 +485,7 @@ const getStatusLabel = (status: string) => {
 
 // 获取对账状态类型
 const getStatusType = (status: string) => {
-  const map = {
+  const map: Record<string, TagProps['type']> = {
     matched: 'success',
     unmatched: 'info',
     underpaid: 'warning',
@@ -497,7 +497,7 @@ const getStatusType = (status: string) => {
 
 // 获取审批状态标签
 const getApprovalLabel = (status: string) => {
-  const map = {
+  const map: Record<string, string> = {
     pending: '待审批',
     approved: '已通过',
     rejected: '已拒绝',
@@ -507,7 +507,7 @@ const getApprovalLabel = (status: string) => {
 
 // 获取审批状态类型
 const getApprovalType = (status: string) => {
-  const map = {
+  const map: Record<string, TagProps['type']> = {
     pending: 'warning',
     approved: 'success',
     rejected: 'danger',

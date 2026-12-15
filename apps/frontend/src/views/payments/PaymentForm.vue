@@ -35,7 +35,7 @@
             <el-form-item label="发票" prop="invoice_id" class="form-item-full">
               <InvoiceSelect
                 v-model="form.invoice_id"
-                :customer-id="selectedCustomerId"
+                :customer-id="selectedCustomerId ?? undefined"
                 placeholder="请选择发票（支持搜索）"
                 @change="handleInvoiceChange"
               />

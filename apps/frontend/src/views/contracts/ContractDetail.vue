@@ -323,7 +323,7 @@
 <script setup lang="ts">
 import { ref, onMounted, computed, watch, nextTick } from "vue";
 import { useRouter, useRoute } from "vue-router";
-import { ElMessage } from "element-plus";
+import { ElMessage, type TagProps } from "element-plus";
 import { contractApi } from "@/api";
 import { attachmentApi } from "@/api/attachment";
 import { useKitStore } from "@/stores/kit";
@@ -397,7 +397,7 @@ const formatDate = (dateString: string) => {
 
 // 获取状态类型
 const getStatusType = (status: string) => {
-  const statusMap = {
+  const statusMap: Record<string, TagProps["type"]> = {
     draft: "info",
     active: "success",
     pending: "info",
@@ -412,7 +412,7 @@ const getStatusType = (status: string) => {
 
 // 获取状态文本
 const getStatusText = (status: string) => {
-  const statusMap = {
+  const statusMap: Record<string, string> = {
     draft: "草稿",
     active: "履约中",
     pending: "待生效",
@@ -427,7 +427,7 @@ const getStatusText = (status: string) => {
 
 // 获取发票状态类型
 const getInvoiceStatusType = (status: string) => {
-  const statusMap = {
+  const statusMap: Record<string, TagProps["type"]> = {
     draft: "info",
     sent: "warning",
     paid: "success",
@@ -440,7 +440,7 @@ const getInvoiceStatusType = (status: string) => {
 
 // 获取发票状态文本
 const getInvoiceStatusText = (status: string) => {
-  const statusMap = {
+  const statusMap: Record<string, string> = {
     draft: "草稿",
     sent: "已开票",
     paid: "已付款",
@@ -453,7 +453,7 @@ const getInvoiceStatusText = (status: string) => {
 
 // 获取收款状态类型
 const getPaymentStatusType = (status: string) => {
-  const statusMap = {
+  const statusMap: Record<string, TagProps["type"]> = {
     pending: "warning",
     completed: "success",
     failed: "danger",
@@ -463,7 +463,7 @@ const getPaymentStatusType = (status: string) => {
 
 // 获取收款状态文本
 const getPaymentStatusText = (status: string) => {
-  const statusMap = {
+  const statusMap: Record<string, string> = {
     pending: "待处理",
     completed: "已完成",
     failed: "失败",
@@ -473,7 +473,7 @@ const getPaymentStatusText = (status: string) => {
 
 // 获取支付方式文本
 const getPaymentMethodText = (method: string) => {
-  const methodMap = {
+  const methodMap: Record<string, string> = {
     cash: "现金",
     bank_transfer: "银行转账",
     check: "支票",

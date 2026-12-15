@@ -69,7 +69,6 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { getUserDetail, createUser, updateUser } from '@/api/user'
-import type { CreateUserParams } from '@/api/user'
 
 const route = useRoute()
 const router = useRouter()
@@ -133,7 +132,7 @@ const loadData = async (id: number) => {
 const handleSubmit = async () => {
   if (!formRef.value) return
   
-  await formRef.value.validate(async (valid, fields) => {
+  await formRef.value.validate(async (valid) => {
     if (valid) {
       loading.value = true
       try {

@@ -250,7 +250,7 @@
           <el-upload
             :auto-upload="false"
             :show-file-list="false"
-            :on-change="(file) => handleFileChange(file, 'contract')"
+            :on-change="(file: UploadFile) => handleFileChange(file, 'contract')"
             :before-remove="() => !renewalSubmitting"
             :disabled="renewalSubmitting"
           >
@@ -265,7 +265,7 @@
           <el-upload
             :auto-upload="false"
             :show-file-list="false"
-            :on-change="(file) => handleFileChange(file, 'invoice')"
+            :on-change="(file: UploadFile) => handleFileChange(file, 'invoice')"
             :before-remove="() => !renewalSubmitting"
             :disabled="renewalSubmitting"
           >
@@ -290,7 +290,7 @@
 <script setup lang="ts">
 import { ref, reactive, onMounted, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox, type UploadFile } from 'element-plus'
 import * as echarts from 'echarts'
 import { useSubscriptionStore } from '@/stores/subscription'
 import { subscriptionApi } from '@/api/subscription'
@@ -351,8 +351,8 @@ const renewalForm = reactive({
   status: 'active' as 'active' | 'completed' | 'voided'
 })
 
-const contractFile = ref<File | null>(null)
-const invoiceFile = ref<File | null>(null)
+const contractFile = ref<File | null | undefined>(null)
+const invoiceFile = ref<File | null | undefined>(null)
 
 const statsViewMode = ref<'year' | 'month'>('year')
 
@@ -673,7 +673,7 @@ const formatFileSize = (bytes?: number) => {
   else return (bytes / (1024 * 1024)).toFixed(1) + ' MB'
 }
 
-const handleFileChange = (file: any, type: 'contract' | 'invoice') => {
+const handleFileChange = (file: UploadFile, type: 'contract' | 'invoice') => {
   if (type === 'contract') {
     contractFile.value = file.raw
   } else {

@@ -124,7 +124,7 @@ const handleProgress: UploadProps['onProgress'] = (event) => {
   uploadProgress.value = Math.round(event.percent || 0)
 }
 
-const handleSuccess: UploadProps['onSuccess'] = (response, file) => {
+const handleSuccess: UploadProps['onSuccess'] = (response) => {
   uploading.value = false
   uploadProgress.value = 100
 

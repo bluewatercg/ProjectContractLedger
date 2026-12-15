@@ -1,13 +1,13 @@
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { ref } from 'vue'
 import { subscriptionApi } from '@/api/subscription'
 import { 
-  Subscription, 
+  Subscription,
+  CreateSubscriptionDto,
+  UpdateSubscriptionDto,
   SubscriptionType, 
   PaginationQuery, 
-  PaginationResult,
-  SubscriptionRenewalRecord,
-  SubscriptionRenewalAttachment
+  SubscriptionRenewalRecord
 } from '@/api/types'
 
 export const useSubscriptionStore = defineStore('subscription', () => {
@@ -52,7 +52,7 @@ export const useSubscriptionStore = defineStore('subscription', () => {
     }
   }
 
-  const createSubscription = async (data: Omit<Subscription, 'id'>) => {
+  const createSubscription = async (data: CreateSubscriptionDto) => {
     const response = await subscriptionApi.createSubscription(data)
     if (response.success && response.data) {
       subscriptions.value.unshift(response.data)
@@ -60,7 +60,7 @@ export const useSubscriptionStore = defineStore('subscription', () => {
     return response
   }
 
-  const updateSubscription = async (id: number, data: Partial<Subscription>) => {
+  const updateSubscription = async (id: number, data: UpdateSubscriptionDto) => {
     const response = await subscriptionApi.updateSubscription(id, data)
     if (response.success && response.data) {
       const index = subscriptions.value.findIndex(s => s.id === id)

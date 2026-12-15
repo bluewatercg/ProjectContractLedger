@@ -131,11 +131,11 @@ const dateRangeText = computed(() => {
 
 const trendColumns = [
   { prop: 'periodLabel', label: '周期', width: 150 },
-  { prop: 'count', label: '支付数量', width: 120, align: 'right' },
+  { prop: 'count', label: '支付数量', width: 120, align: 'right' as const },
   {
     prop: 'amount',
     label: '支付金额',
-    align: 'right',
+    align: 'right' as const,
     formatter: (row: any) => `¥${formatAmountUtil(row.amount)}`
   }
 ]
@@ -144,7 +144,7 @@ const fetchReport = async () => {
   try {
     loading.value = true
     const response = await reportApi.getPaymentReport(queryParams.value)
-    if (response.success) {
+    if (response.success && response.data) {
       reportData.value = response.data
     } else {
       ElMessage.error(response.message || '获取报表数据失败')
@@ -174,7 +174,7 @@ const formatAmount = (amount: number): string => {
   return formatAmountUtil(amount)
 }
 
-const amountFormatter = (row: any, column: any, cellValue: any) => {
+const amountFormatter = (_row: unknown, _column: unknown, cellValue: any) => {
   return `¥${formatAmountUtil(cellValue)}`
 }
 

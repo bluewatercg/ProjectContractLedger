@@ -287,7 +287,7 @@
 <script setup lang="ts">
 import { ref, onMounted, computed } from "vue";
 import { useRouter, useRoute } from "vue-router";
-import { ElMessage, ElMessageBox } from "element-plus";
+import { type TagProps, ElMessage, ElMessageBox } from "element-plus";
 import { invoiceApi } from "@/api";
 import { attachmentApi } from "@/api/attachment";
 import { badDebtApi } from "@/api/badDebt";
@@ -440,7 +440,7 @@ const formatDate = (dateString: string) => {
 
 // 获取状态类型
 const getStatusType = (status: string) => {
-  const statusMap = {
+  const statusMap: Record<string, TagProps["type"]> = {
     draft: "info",
     sent: "warning",
     paid: "success",
@@ -453,7 +453,7 @@ const getStatusType = (status: string) => {
 
 // 获取状态文本
 const getStatusText = (status: string) => {
-  const statusMap = {
+  const statusMap: Record<string, string> = {
     draft: "草稿",
     sent: "已开票",
     paid: "已支付",
@@ -466,7 +466,7 @@ const getStatusText = (status: string) => {
 
 // 获取支付方式文本
 const getPaymentMethodText = (method: string) => {
-  const methodMap = {
+  const methodMap: Record<string, string> = {
     cash: "现金",
     bank_transfer: "银行转账",
     check: "支票",
@@ -478,7 +478,7 @@ const getPaymentMethodText = (method: string) => {
 
 // 获取支付状态类型
 const getPaymentStatusType = (status: string) => {
-  const statusMap = {
+  const statusMap: Record<string, TagProps["type"]> = {
     pending: "warning",
     completed: "success",
     failed: "danger",
@@ -488,7 +488,7 @@ const getPaymentStatusType = (status: string) => {
 
 // 获取支付状态文本
 const getPaymentStatusText = (status: string) => {
-  const statusMap = {
+  const statusMap: Record<string, string> = {
     pending: "待处理",
     completed: "已完成",
     failed: "失败",

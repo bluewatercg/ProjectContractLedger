@@ -110,10 +110,10 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from "vue";
 import { useRouter, useRoute } from "vue-router";
-import { ElMessage, ElMessageBox } from "element-plus";
+import { type TagProps, ElMessage, ElMessageBox } from "element-plus";
 import { invoiceApi } from "@/api";
 import { useKitStore } from "@/stores/kit";
-import type { Invoice, Contract } from "@/api/types";
+import type { Invoice } from "@/api/types";
 import ContractSelect from "@/components/ContractSelect.vue";
 import SkeletonLoader from "@/components/SkeletonLoader.vue";
 
@@ -144,7 +144,7 @@ const formatCurrency = (amount: number) => {
 
 // 获取状态类型
 const getStatusType = (status: string) => {
-  const statusMap = {
+  const statusMap: Record<string, TagProps["type"]> = {
     draft: "info",
     sent: "warning",
     paid: "success",
@@ -157,7 +157,7 @@ const getStatusType = (status: string) => {
 
 // 获取状态文本
 const getStatusText = (status: string) => {
-  const statusMap = {
+  const statusMap: Record<string, string> = {
     draft: "草稿",
     sent: "已开票",
     paid: "已支付",
@@ -213,7 +213,7 @@ const fetchInvoices = async (append = false) => {
 };
 
 // 合同筛选处理
-const handleContractFilter = (contractId: number | null, contract: any) => {
+const handleContractFilter = (contractId: number | null) => {
   contractFilter.value = contractId;
   fetchInvoices(false);
 };

@@ -93,10 +93,10 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { type TagProps, ElMessage, ElMessageBox } from 'element-plus'
 import { paymentApi } from '@/api'
 import { useKitStore } from '@/stores/kit'
-import type { Payment, Invoice } from '@/api/types'
+import type { Payment } from '@/api/types'
 import InvoiceSelect from '@/components/InvoiceSelect.vue'
 import SkeletonLoader from '@/components/SkeletonLoader.vue'
 
@@ -135,7 +135,7 @@ const formatDate = (dateString: string) => {
 
 // 获取支付方式文本
 const getPaymentMethodText = (method: string) => {
-  const methodMap = {
+  const methodMap: Record<string, string> = {
     cash: '现金',
     bank_transfer: '银行转账',
     check: '支票',
@@ -147,7 +147,7 @@ const getPaymentMethodText = (method: string) => {
 
 // 获取状态类型
 const getStatusType = (status: string) => {
-  const statusMap = {
+  const statusMap: Record<string, TagProps['type']> = {
     pending: 'warning',
     completed: 'success',
     failed: 'danger'
@@ -157,7 +157,7 @@ const getStatusType = (status: string) => {
 
 // 获取状态文本
 const getStatusText = (status: string) => {
-  const statusMap = {
+  const statusMap: Record<string, string> = {
     pending: '待处理',
     completed: '已完成',
     failed: '失败'
@@ -207,7 +207,7 @@ const fetchPayments = async (append = false) => {
 }
 
 // 发票筛选处理
-const handleInvoiceFilter = (invoiceId: number | null, invoice: any) => {
+const handleInvoiceFilter = (invoiceId: number | null) => {
   invoiceFilter.value = invoiceId
   fetchPayments(false)
 }

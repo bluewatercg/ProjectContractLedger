@@ -24,7 +24,7 @@
 <script setup lang="ts">
 import { ref, watch, computed, onMounted } from 'vue'
 import { useKitStore } from '@/stores/kit'
-import type { Kit } from '@/api/types'
+import type { Kit } from '@/api/kit'
 
 // Props
 interface Props {

@@ -117,15 +117,10 @@ const loadData = async () => {
     const params = {
       page: pagination.currentPage,
       pageSize: pagination.pageSize,
-      ...searchForm
+      ...Object.fromEntries(
+        Object.entries(searchForm).filter(([, value]) => value !== '' && value != null)
+      )
     }
-    // 移除空值参数
-    Object.keys(params).forEach(key => {
-      if (params[key] === '' || params[key] === null || params[key] === undefined) {
-        delete params[key]
-      }
-    })
-    
     const res = await getUserList(params)
     if (res && res.list) {
       tableData.value = res.list

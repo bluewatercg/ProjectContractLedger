@@ -275,7 +275,6 @@ import { QuestionFilled } from '@element-plus/icons-vue'
 import { contractApi } from '@/api'
 import type {
   ContractInvoicePlan,
-  PlanAllocationDetail,
   AllocatableInvoice,
   PlanSideAllocationItem
 } from '@/api/types'

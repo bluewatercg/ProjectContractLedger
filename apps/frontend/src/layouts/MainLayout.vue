@@ -109,7 +109,7 @@
       <!-- 主内容区域 -->
       <div class="layout-main">
         <router-view v-slot="{ Component, route }">
-          <transition :name="route.meta.transition || 'fade'" mode="out-in">
+          <transition :name="typeof route.meta.transition === 'string' ? route.meta.transition : 'fade'" mode="out-in">
             <component :is="Component" :key="route.path" />
           </transition>
         </router-view>

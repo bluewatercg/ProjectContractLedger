@@ -219,7 +219,7 @@ const handleSearch = (keyword: string) => {
   }
   
   // 设置新的防抖定时器
-  searchTimer = setTimeout(() => {
+  searchTimer = window.setTimeout(() => {
     currentPage.value = 1
     hasMore.value = true
     searchContracts(keyword, 1, false)

@@ -88,7 +88,7 @@ const startTest = async () => {
     
     console.log('API响应:', response)
     
-    if (response.success) {
+    if (response.success && response.data) {
       pdfData.value = response.data
       successMessage.value = `PDF数据获取成功！文件: ${response.data.fileName}`
     } else {

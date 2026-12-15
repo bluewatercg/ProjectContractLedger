@@ -1,4 +1,4 @@
-import axios, { AxiosInstance, AxiosRequestConfig, AxiosResponse } from 'axios'
+import axios, { AxiosInstance, AxiosResponse } from 'axios'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import { useKitStore } from '@/stores/kit'
@@ -7,24 +7,6 @@ import router from '@/router'
 
 // 401错误处理标志，避免重复弹窗和跳转
 let is401Handling = false
-
-// 运行时配置接口
-interface AppConfig {
-  API_BASE_URL?: string
-  APP_TITLE?: string
-  APP_VERSION?: string
-  BACKEND_PORT?: string
-  NODE_ENV?: string
-}
-
-// 获取运行时配置
-const getRuntimeConfig = (): AppConfig => {
-  // 尝试获取运行时注入的配置
-  if (typeof window !== 'undefined' && (window as any).__APP_CONFIG__) {
-    return (window as any).__APP_CONFIG__
-  }
-  return {}
-}
 
 // API基础配置
 // 支持多种部署方式的动态配置和版本管理
@@ -46,31 +28,27 @@ const apiClient: AxiosInstance = axios.create(API_CONFIG)
 
 // 请求拦截器
 apiClient.interceptors.request.use(
-  (config: AxiosRequestConfig) => {
+  (config) => {
     // 添加认证token
     const authStore = useAuthStore()
     if (authStore.token) {
-      config.headers = config.headers || {}
       config.headers.Authorization = `Bearer ${authStore.token}`
     }
 
     // 添加当前套装ID（0 表示全部账套模式，不发送头部，后端使用默认套装）
     const kitStore = useKitStore()
     if (kitStore.currentKitId !== undefined && kitStore.currentKitId !== null && kitStore.currentKitId !== 0) {
-      config.headers = config.headers || {}
       config.headers['X-Kit-Id'] = String(kitStore.currentKitId)
     }
 
     // FormData 由浏览器自动生成 multipart/form-data boundary，不能沿用默认 JSON Content-Type
     if (config.data instanceof FormData) {
-      config.headers = config.headers || {}
       delete config.headers['Content-Type']
       delete config.headers['content-type']
     }
 
     // 添加API版本信息到请求头
     const versionInfo = getVersionInfo()
-    config.headers = config.headers || {}
     config.headers['X-API-Version'] = versionInfo.current
     config.headers['X-Client-Version'] = import.meta.env.VITE_APP_VERSION || '1.0.0'
 

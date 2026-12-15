@@ -1,11 +1,12 @@
 import { apiClient } from './config'
 import { 
   ApiResponse, 
-  Subscription, 
+  Subscription,
+  CreateSubscriptionDto,
+  UpdateSubscriptionDto,
   SubscriptionType, 
   PaginationQuery, 
   PaginationResult,
-  SubscriptionRenewalLog,
   SubscriptionRenewalAttachment,
   SubscriptionRenewalRecord
 } from './types'
@@ -27,11 +28,11 @@ export const subscriptionApi = {
     return apiClient.get(`/subscriptions/${id}`).then(res => res.data)
   },
 
-  createSubscription(data: Omit<Subscription, 'id'>): Promise<ApiResponse<Subscription>> {
+  createSubscription(data: CreateSubscriptionDto): Promise<ApiResponse<Subscription>> {
     return apiClient.post('/subscriptions', data).then(res => res.data)
   },
 
-  updateSubscription(id: number, data: Partial<Subscription>): Promise<ApiResponse<Subscription>> {
+  updateSubscription(id: number, data: UpdateSubscriptionDto): Promise<ApiResponse<Subscription>> {
     return apiClient.put(`/subscriptions/${id}`, data).then(res => res.data)
   },
 

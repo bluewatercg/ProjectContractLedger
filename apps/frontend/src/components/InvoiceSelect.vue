@@ -114,18 +114,6 @@ const getCustomerName = (invoice: Invoice) => {
   return invoice.contract?.customer?.name || '未知客户'
 }
 
-// 获取状态文本
-const getStatusText = (status: string) => {
-  const statusMap = {
-    draft: '草稿',
-    sent: '已开票',
-    paid: '已支付',
-    overdue: '逾期',
-    cancelled: '已取消'
-  }
-  return statusMap[status] || status
-}
-
 // 监听外部值变化
 watch(() => props.modelValue, async (newValue) => {
   selectedValue.value = newValue || null
@@ -227,7 +215,7 @@ const handleSearch = (keyword: string) => {
   }
   
   // 设置新的防抖定时器
-  searchTimer = setTimeout(() => {
+  searchTimer = window.setTimeout(() => {
     currentPage.value = 1
     hasMore.value = true
     searchInvoices(keyword, 1, false)

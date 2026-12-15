@@ -173,7 +173,7 @@ const registerRules: FormRules = {
   confirmPassword: [
     { required: true, message: '请确认密码', trigger: 'blur' },
     {
-      validator: (rule, value, callback) => {
+      validator: (_rule, value, callback) => {
         if (value !== registerForm.password) {
           callback(new Error('两次输入密码不一致'))
         } else {
@@ -215,7 +215,7 @@ const handleLogin = async () => {
     router.push(redirect || '/dashboard')
   } catch (error) {
     console.error('Login failed:', error)
-    ElMessage.error(error.message || '登录失败，请检查用户名和密码')
+    ElMessage.error((error instanceof Error && error.message) || '登录失败，请检查用户名和密码')
   } finally {
     isLoading.value = false
   }
@@ -253,7 +253,7 @@ const handleRegister = async () => {
     registerFormRef.value?.resetFields()
   } catch (error) {
     console.error('Register failed:', error)
-    ElMessage.error(error.message || '注册失败，请检查输入信息')
+    ElMessage.error((error instanceof Error && error.message) || '注册失败，请检查输入信息')
   } finally {
     isRegistering.value = false
   }

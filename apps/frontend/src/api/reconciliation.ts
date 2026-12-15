@@ -44,6 +44,7 @@ export const reconciliationApi = {
    */
   getReconciliations(
     params?: PaginationQuery & {
+      pageSize?: number
       status?: string
       approvalStatus?: string
       invoiceId?: number

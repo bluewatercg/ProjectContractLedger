@@ -258,7 +258,7 @@ export interface Invoice {
   id: number
   invoice_number: string
   contract_id: number
-  plan_allocations?: PlanAllocationDetail[]
+  plan_allocations?: InvoicePlanAllocationItem[]
   amount: number
   tax_rate: number
   tax_amount: number
@@ -670,6 +670,7 @@ export interface SubscriptionType {
 }
 
 export interface SubscriptionRecord {
+  subject: string
   id: number
   kit_id: number
   type_id: number
@@ -741,26 +742,14 @@ export interface UpdateSubscriptionTypeDto {
   status?: 'active' | 'disabled'
 }
 
-export interface CreateSubscriptionDto {
-  type_id: number
-  name: string
-  subject: string
-  provider?: string
-  renewal_url?: string
-  start_date?: string | null
-  current_expiry_date: string
-  next_reminder_start_date?: string | null
-  renewal_period_value: number
-  renewal_period_unit: 'day' | 'month' | 'year'
-  remind_days_before: number
-  reminder_mode?: 'once' | 'daily'
-  owner_name: string
-  owner_user_id?: number
-  cc_names?: string
-  cc_user_ids?: number[]
-  fee?: number
-  notes?: string
-  status?: 'active' | 'inactive'
+export type CreateSubscriptionDto = Pick<SubscriptionRecord,
+  'type_id' | 'name' | 'subject' | 'provider' | 'renewal_url' | 'start_date' |
+  'current_expiry_date' | 'next_reminder_start_date' | 'renewal_period_value' |
+  'renewal_period_unit' | 'remind_days_before' | 'reminder_mode' | 'owner_name' |
+  'owner_user_id' | 'cc_names' | 'fee' | 'notes'
+> & {
+  cc_user_ids?: string | number[] | null
+  status?: SubscriptionRecord['status']
 }
 
 export interface UpdateSubscriptionDto extends Partial<CreateSubscriptionDto> {}
