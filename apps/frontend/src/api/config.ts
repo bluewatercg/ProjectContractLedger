@@ -91,6 +91,9 @@ apiClient.interceptors.response.use(
 
     // 统一处理响应格式
     const { data } = response
+    if (data.success === false && data.code === 409 && /^\/payments(?:\/\d+)?$/.test(response.config.url || '')) {
+      return response
+    }
     if (data.success === false) {
       ElMessage.error(data.message || '请求失败')
       return Promise.reject(new Error(data.message || '请求失败'))

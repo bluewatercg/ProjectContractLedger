@@ -126,9 +126,9 @@
             <el-col :span="8">
               <el-card class="summary-card">
                 <div class="summary-item">
-                  <div class="summary-label">未收款</div>
+                  <div class="summary-label">{{ overpaidAmount ? "超收款" : "未收款" }}</div>
                   <div class="summary-value unpaid">
-                    ¥{{ formatCurrency(unpaidAmount) }}
+                    ¥{{ formatCurrency(overpaidAmount || unpaidAmount) }}
                   </div>
                 </div>
               </el-card>
@@ -418,10 +418,14 @@ const handleVoidInvoice = async () => {
 };
 
 // 未收款金额（已作废时为 0）
+const overpaidAmount = computed(() => invoice.value && !isVoided.value
+  ? Math.max(0, Math.round((getPaidAmount() - Number(invoice.value.total_amount)) * 100) / 100)
+  : 0);
 const unpaidAmount = computed(() => {
   if (!invoice.value) return 0;
   if (isVoided.value) return 0;
-  return Number(invoice.value.total_amount) - getPaidAmount();
+  if (invoice.value.status === 'draft') return 0;
+  return Math.max(0, Math.round((Number(invoice.value.total_amount) - Number(invoice.value.bad_debt_amount || 0) - getPaidAmount()) * 100) / 100);
 });
 
 // 格式化货币

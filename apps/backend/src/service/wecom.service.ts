@@ -219,11 +219,12 @@ export class WecomService {
     lines.push('');
     lines.push(`**已开发票**  ${this.fmt(s.invoicedAmount)}  开票率 ${this.pct(s.invoicedAmount, s.totalRevenue)}`);
     lines.push('');
-    lines.push(`**实际收款**  ${this.fmt(s.paidAmount)}  回款率 ${this.pct(s.paidAmount, s.invoicedAmount)}`);
+    lines.push(`**实际收款**  ${this.fmt(s.paidAmount)}  回款率 ${this.pct(s.paidAmount - (s.overpaidAmount || 0), s.invoicedAmount)}`);
     lines.push('');
     lines.push('');
     lines.push(`- 待开票余额：${this.fmt(s.uninvoicedAmount)}`);
     lines.push(`- 待收款/应收账款：${this.fmt(s.unpaidAmount)}`);
+    if (s.overpaidAmount > 0) lines.push(`- 超收（不抵扣欠款）：${this.fmt(s.overpaidAmount)}`);
     lines.push(`- 活跃客户数：${s.activeCustomers || 0} 家`);
     lines.push(`- 执行中合同：${s.activeContracts || 0} 份`);
     lines.push('');

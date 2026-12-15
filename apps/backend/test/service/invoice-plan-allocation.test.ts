@@ -79,9 +79,9 @@ describe('InvoicePlanAllocationService.replaceInvoiceAllocations', () => {
     expect(saved).toHaveLength(2);
     expect(saved.map(item => item.data.allocated_amount)).toEqual([6000, 4000]);
     // 两个计划都要重算
-    expect((service.recalcPlan as jest.Mock).mock.calls.map(c => c[0])).toEqual([
-      4, 5,
-    ]);
+    expect((service.recalcPlan as jest.Mock).mock.calls.map(c => c[0])).toEqual(
+      [4, 5]
+    );
   });
 
   it('rejects allocation totals exceeding the invoice amount', async () => {
@@ -209,6 +209,34 @@ describe('InvoicePlanAllocationService plan recalc', () => {
     return { service, manager, saved };
   };
 
+  it('keeps draft allocations editable without counting them as issued', async () => {
+    const plan = planEntity({ planned_amount: 6000, status: 'invoiced' });
+    const draft = { allocated_amount: 6000, invoice: { status: 'draft' } };
+    const { service, manager } = buildRecalc(plan, [draft]);
+    await service.recalcPlan(4, manager);
+    expect(plan.actual_invoiced_amount).toBe(0);
+    expect(plan.status).toBe('pending');
+    expect(draft.allocated_amount).toBe(6000);
+  });
+
+  it('leaves cancelled plans unchanged', async () => {
+    const plan = planEntity({ status: 'cancelled' });
+    const { service, manager, saved } = buildRecalc(plan, []);
+    await service.recalcPlan(4, manager);
+    expect(plan.status).toBe('cancelled');
+    expect(saved).toHaveLength(0);
+  });
+
+  it('keeps the last cent open when the remaining allocation is a draft', async () => {
+    const plan = planEntity({ planned_amount: 100 });
+    const { service, manager } = buildRecalc(plan, [
+      { allocated_amount: 99.99, invoice: { status: 'sent' } },
+      { allocated_amount: 0.01, invoice: { status: 'draft' } },
+    ]);
+    await service.recalcPlan(4, manager);
+    expect(plan.status).toBe('partial_invoiced');
+  });
+
   it('marks a plan as invoiced when allocation reaches the planned amount', async () => {
     const plan = planEntity({ planned_amount: 6000 });
     const { service, manager } = buildRecalc(plan, [
@@ -254,6 +282,7 @@ describe('InvoicePlanAllocationService plan recalc', () => {
     const plan = planEntity({ planned_amount: 6000 });
     const { service, manager } = buildRecalc(plan, [
       { allocated_amount: 3000, invoice: { status: 'bad_debt' } },
+      { allocated_amount: 3000, invoice: { status: 'draft' } },
     ]);
     await service.recalcPlan(4, manager);
     expect(plan.status).toBe('bad_debt');

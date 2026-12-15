@@ -78,22 +78,14 @@
 
         <!-- 3. 已回款 -->
         <div class="funnel-itemSuccess animate-slide-in-up delay-200">
-          <div class="funnel-label">已实际收款</div>
+          <div class="funnel-label">所选年份发票累计实收</div>
           <div class="funnel-value">
             ¥{{ formatCurrency(stats?.summary?.paidAmount || 0) }}
           </div>
           <div class="funnel-progress">
             <el-progress
-              :percentage="
-                getPercentage(
-                  stats?.summary?.paidAmount,
-                  stats?.summary?.invoicedAmount,
-                )
-              "
-              :format="
-                () =>
-                  `${getPercentage(stats?.summary?.paidAmount, stats?.summary?.invoicedAmount)}% 回款率`
-              "
+              :percentage="collectionRate"
+              :format="() => `${collectionRate}% 回款率`"
               stroke-width="12"
               status="success"
             />
@@ -120,8 +112,11 @@
             <span class="detail-value"
               >¥{{ formatCurrency(stats?.summary?.unpaidAmount || 0) }}</span
             >
-            <span class="detail-sub" v-if="stats?.invoices?.overdue > 0">
-              🔴 {{ stats?.invoices?.overdue }} 张发票已逾期
+            <span class="detail-sub">
+              超收 ¥{{ formatCurrency(stats?.summary?.overpaidAmount || 0) }}（不抵扣欠款）
+            </span>
+            <span class="detail-sub" v-if="(stats?.invoices?.overdueCount || 0) > 0">
+              🔴 {{ stats?.invoices?.overdueCount }} 张发票已逾期
             </span>
           </div>
           <el-icon class="detail-icon"><Money /></el-icon>
@@ -698,6 +693,15 @@ const getPercentage = (
   if (!value || !total || total === 0) return 0;
   return Math.round((value / total) * 100);
 };
+
+const collectionRate = computed(() => {
+  const summary = stats.value?.summary;
+  if (!summary) return 0;
+  return getPercentage(
+    summary.paidAmount - summary.overpaidAmount,
+    summary.invoicedAmount,
+  );
+});
 
 // 获取统计数据
 const fetchStats = async (useCache: boolean = true) => {

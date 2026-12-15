@@ -62,6 +62,9 @@ function createMockManager(
   reconciliation?: Reconciliation
 ) {
   return {
+    findOneBy(entity: any, where: any) {
+      return this.findOne(entity, { where });
+    },
     findOne: async (entity: any, options: any) => {
       if (entity === Invoice) {
         const matches = Object.entries(options.where).every(
@@ -95,6 +98,7 @@ describe('invoice void guards in writers', () => {
       const manager = createMockManager(invoice);
       const service = new PaymentService();
       service.dataSource = {
+        manager,
         transaction: async (fn: any) => fn(manager),
       } as any;
 
@@ -112,6 +116,7 @@ describe('invoice void guards in writers', () => {
       const manager = createMockManager(invoice, [payment]);
       const service = new PaymentService();
       service.dataSource = {
+        manager,
         transaction: async (fn: any) => fn(manager),
       } as any;
 
@@ -126,6 +131,7 @@ describe('invoice void guards in writers', () => {
       const manager = createMockManager(invoice, [payment]);
       const service = new PaymentService();
       service.dataSource = {
+        manager,
         transaction: async (fn: any) => fn(manager),
       } as any;
 
@@ -138,6 +144,7 @@ describe('invoice void guards in writers', () => {
       const manager = createMockManager(invoice, [payment]);
       const service = new PaymentService();
       service.dataSource = {
+        manager,
         transaction: async (fn: any) => fn(manager),
       } as any;
 

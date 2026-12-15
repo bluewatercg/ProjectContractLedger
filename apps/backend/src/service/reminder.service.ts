@@ -4,6 +4,7 @@ import { Repository } from 'typeorm';
 import { Contract } from '../entity/contract.entity';
 import { ContractInvoicePlan } from '../entity/contract-invoice-plan.entity';
 import { Invoice } from '../entity/invoice.entity';
+import { cents, issuedInvoice, completedReceipt } from '../utils/invoice-summary';
 import { businessDay } from '../utils/contract-lifecycle';
 import { Payment } from '../entity/payment.entity';
 
@@ -237,7 +238,7 @@ export class ReminderService {
       )
       .where('invoice.kit_id = :kitId', { kitId })
       .andWhere('invoice.contract_id IN (:...contractIds)', { contractIds })
-      .andWhere('invoice.status <> :cancelled', { cancelled: 'cancelled' })
+      .andWhere(issuedInvoice)
       .groupBy('invoice.id')
       .addGroupBy('invoice.contract_id')
       .addGroupBy('invoice.total_amount')
@@ -332,7 +333,7 @@ export class ReminderService {
     for (const contract of activeContracts) {
       const invoicedAmount = contract.invoices
         ? contract.invoices
-            .filter(invoice => invoice.status !== 'cancelled')
+            .filter(invoice => invoice.kit_id === contract.kit_id && !['draft', 'cancelled'].includes(invoice.status))
             .reduce((sum, invoice) => sum + Number(invoice.total_amount), 0)
         : 0;
 
@@ -386,11 +387,10 @@ export class ReminderService {
       .leftJoinAndSelect(
         'invoice.payments',
         'payment',
-        'payment.status = :paymentStatus',
-        { paymentStatus: 'completed' }
+        completedReceipt
       )
       .where('invoice.status IN (:...statuses)', {
-        statuses: ['draft', 'sent', 'paid', 'overdue'],
+        statuses: ['sent', 'paid', 'overdue', 'bad_debt'],
       })
       .andWhere(
         '(invoice.bad_debt_amount IS NULL OR invoice.bad_debt_amount = 0 OR invoice.bad_debt_amount < invoice.total_amount)'
@@ -405,18 +405,9 @@ export class ReminderService {
     const reminders: ReminderItem[] = [];
 
     for (const invoice of invoices) {
-      const paidAmount = invoice.payments
-        ? invoice.payments.reduce(
-            (sum, payment) => sum + Number(payment.amount),
-            0
-          )
-        : 0;
-
-      const invoiceAmount = Number(invoice.total_amount);
-      const pendingAmount = invoiceAmount - paidAmount;
-
-      // 只有待收款金额大于0.01才需要提醒（考虑浮点数精度）
-      if (pendingAmount > 0.01) {
+      const paid = (invoice.payments || []).reduce((sum, payment) => sum + cents(payment.amount), 0);
+      const pendingAmount = (cents(invoice.total_amount) - cents(invoice.bad_debt_amount) - paid) / 100;
+      if (pendingAmount > 0) {
         const referenceDate =
           invoice.issue_date || invoice.created_at || new Date();
         const daysSinceIssue = Math.ceil(

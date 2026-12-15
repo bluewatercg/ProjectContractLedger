@@ -12,6 +12,7 @@ import {
   ConfirmNonRenewalDto,
 } from '../interface';
 import { businessDay, lifecycleSql, lifecycleStatus } from '../utils/contract-lifecycle';
+import { cents } from '../utils/invoice-summary';
 import { DateUtil } from '../utils/date.util';
 
 @Provide()
@@ -525,106 +526,64 @@ export class ContractService {
   /**
    * 计算合同的财务统计信息
    */
-  public calculateFinancialStats(contract: any): {
-    invoicedAmount: number;
-    uninvoicedAmount: number;
-    paidAmount: number;
-    unpaidAmount: number;
-    badDebtAmount: number;
-    invoiceCount: number;
-    billingStatus: string;
-    billingStatusText: string;
-    invoices?: any[];
-  } {
-    const contractAmount = parseFloat(contract.total_amount?.toString() || '0');
-
-    // 计算已开票金额和数量
-    let invoicedAmount = 0;
-    let invoiceCount = 0;
-    let badDebtAmount = 0;
-    const invoiceStats = [];
-
-    if (contract.invoices && Array.isArray(contract.invoices)) {
-      // 排除已作废发票，只统计有效发票
-      const validInvoices = contract.invoices.filter(
-        (inv: any) => inv.status !== 'cancelled'
-      );
-      invoiceCount = validInvoices.length;
-      validInvoices.forEach((invoice: any) => {
-        const invAmount = parseFloat(invoice.total_amount?.toString() || '0');
-        invoicedAmount += invAmount;
-
-        // 累加坏账金额
-        const invBadDebt = parseFloat(
-          invoice.bad_debt_amount?.toString() || '0'
-        );
-        if (invBadDebt > 0) {
-          badDebtAmount += invBadDebt;
-        }
-
-        // 计算该张发票的已收金额
-        const invPaidAmount =
-          invoice.payments
-            ?.filter((p: any) => p.status === 'completed')
-            .reduce((pSum: number, payment: any) => {
-              return pSum + parseFloat(payment.amount?.toString() || '0');
-            }, 0) || 0;
-
-        invoiceStats.push({
+  public calculateFinancialStats(contract: { total_amount: number; kit_id?: number; invoices: any[] }) {
+    let billed = 0;
+    let received = 0;
+    let outstanding = 0;
+    let excess = 0;
+    let writtenOff = 0;
+    const invoiceStats = (contract.invoices || [])
+      .filter(invoice => invoice.kit_id === contract.kit_id && !['draft', 'cancelled'].includes(invoice.status))
+      .map(invoice => {
+        const gross = cents(invoice.total_amount);
+        const paid = (invoice.payments || [])
+          .filter((payment: {kit_id?: number; status: string}) => payment.kit_id === invoice.kit_id && payment.status === 'completed')
+          .reduce((sum: number, payment: {amount: number}) => sum + cents(payment.amount), 0);
+        const badDebt = cents(invoice.bad_debt_amount);
+        const unpaid = Math.max(0, gross - paid - badDebt);
+        const overpaid = Math.max(0, paid - gross);
+        billed += gross;
+        received += paid;
+        writtenOff += badDebt;
+        outstanding += unpaid;
+        excess += overpaid;
+        return {
           id: invoice.id,
           invoice_number: invoice.invoice_number,
-          total_amount: invAmount,
-          paidAmount: invPaidAmount,
+          total_amount: gross / 100,
+          paidAmount: paid / 100,
+          unpaidAmount: unpaid / 100,
+          overpaidAmount: overpaid / 100,
           status: invoice.status,
-        });
-      });
-    }
-
-    // 按创建日期或编号排序发票，确保进度条展示顺序一致
-    invoiceStats.sort((a, b) => a.id - b.id);
-
-    // 计算未开票金额 (合同总额 - 已开票金额)
-    const uninvoicedAmount = Math.max(0, contractAmount - invoicedAmount);
-
-    // 计算总已收款金额
-    const totalPaidAmount = invoiceStats.reduce(
-      (sum, inv) => sum + inv.paidAmount,
-      0
-    );
-
-    // 计算总未收款金额（基于已开票金额：已开票额 - 已收额）
-    const unpaidAmount = Math.max(0, invoicedAmount - totalPaidAmount);
-
-    // 判断财务状态
-    let billingStatus: string;
-    let billingStatusText: string;
-
-    if (invoicedAmount === 0) {
+        };
+      }).sort((a, b) => a.id - b.id);
+    const remaining = Math.max(0, cents(contract.total_amount) - billed);
+    let billingStatus = 'completed';
+    let billingStatusText = '已结清';
+    if (!billed) {
       billingStatus = 'pending_invoice';
       billingStatusText = '待开票';
-    } else if (unpaidAmount > 0.01) {
-      // 使用 0.01 避免浮点数精度带来的误判
+    } else if (outstanding) {
       billingStatus = 'pending_payment';
       billingStatusText = '待收款';
-    } else if (uninvoicedAmount > 1) {
+    } else if (remaining) {
       billingStatus = 'partial_invoice';
       billingStatusText = '部分开票';
-    } else {
-      billingStatus = 'completed';
-      billingStatusText = '已完成';
+    } else if (excess || writtenOff) {
+      billingStatusText = excess ? '有超收' : '含坏账';
     }
-
     return {
-      invoicedAmount,
-      uninvoicedAmount,
-      paidAmount: totalPaidAmount,
-      unpaidAmount,
-      badDebtAmount,
-      invoiceCount,
+      invoicedAmount: billed / 100,
+      uninvoicedAmount: remaining / 100,
+      paidAmount: received / 100,
+      unpaidAmount: outstanding / 100,
+      overpaidAmount: excess / 100,
+      badDebtAmount: writtenOff / 100,
+      invoiceCount: invoiceStats.length,
       billingStatus,
       billingStatusText,
-      invoiceStats, // 返回分张发票的统计数据
-    } as any;
+      invoiceStats,
+    };
   }
 
   /**
@@ -684,6 +643,7 @@ export class ContractService {
 
     return {
       ...this.formatContractResponse(contract),
+      ...this.calculateFinancialStats(contract),
       invoice_plans: invoicePlans,
       contractTimeline,
       relations,

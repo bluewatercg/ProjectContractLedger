@@ -28,7 +28,7 @@
         </div>
 
         <div class="health-item">
-          <div class="health-label">发票支付率</div>
+          <div class="health-label">发票结清率</div>
           <div class="health-value">
             {{ formatPercentage(reportData?.financialHealth.invoicePaymentRate || 0) }}
           </div>
@@ -90,7 +90,7 @@
 
       <el-card shadow="never">
         <template #header>
-          <span class="card-title">发票汇总</span>
+          <span class="card-title">发票汇总（按开票日期）</span>
         </template>
         <div class="module-summary">
           <div class="summary-item">
@@ -102,27 +102,31 @@
             <span class="value">¥{{ formatAmount(reportData?.invoices.summary.totalAmount || 0) }}</span>
           </div>
           <div class="summary-item">
-            <span class="label">已支付：</span>
+            <span class="label">累计实收：</span>
             <span class="value">¥{{ formatAmount(reportData?.invoices.summary.paidAmount || 0) }}</span>
           </div>
           <div class="summary-item">
-            <span class="label">未支付：</span>
+            <span class="label">待收：</span>
             <span class="value">¥{{ formatAmount(reportData?.invoices.summary.unpaidAmount || 0) }}</span>
+          </div>
+          <div class="summary-item">
+            <span class="label">超收（不抵扣欠款）：</span>
+            <span class="value">¥{{ formatAmount(reportData?.invoices.summary.overpaidAmount || 0) }}</span>
           </div>
         </div>
       </el-card>
 
       <el-card shadow="never">
         <template #header>
-          <span class="card-title">支付汇总</span>
+          <span class="card-title">支付汇总（按支付日期）</span>
         </template>
         <div class="module-summary">
           <div class="summary-item">
-            <span class="label">支付总数：</span>
+            <span class="label">支付记录数：</span>
             <span class="value">{{ reportData?.payments.summary.totalCount || 0 }}</span>
           </div>
           <div class="summary-item">
-            <span class="label">支付总额：</span>
+            <span class="label">已完成支付金额：</span>
             <span class="value">¥{{ formatAmount(reportData?.payments.summary.totalAmount || 0) }}</span>
           </div>
           <div class="summary-item">
@@ -176,7 +180,7 @@
               <span class="detail-value">{{ formatPercentage(reportData?.financialHealth.contractFulfillmentRate || 0) }}</span>
             </div>
             <div class="detail-item">
-              <span class="detail-label">发票支付率：</span>
+              <span class="detail-label">发票结清率：</span>
               <span class="detail-value">{{ formatPercentage(reportData?.financialHealth.invoicePaymentRate || 0) }}</span>
             </div>
             <div class="detail-item">

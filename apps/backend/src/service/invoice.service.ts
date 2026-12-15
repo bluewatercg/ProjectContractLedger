@@ -1,6 +1,7 @@
 import { Provide, Inject } from '@midwayjs/core';
 import { InjectEntityModel, InjectDataSource } from '@midwayjs/typeorm';
-import { Repository, DataSource, In } from 'typeorm';
+import { Repository, DataSource, EntityManager, In } from 'typeorm';
+import { invoiceSummary, issuedInvoice } from '../utils/invoice-summary';
 import { Invoice } from '../entity/invoice.entity';
 import { Contract } from '../entity/contract.entity';
 import { Customer } from '../entity/customer.entity';
@@ -323,7 +324,7 @@ export class InvoiceService {
       Object.assign(invoice, updateData);
       const savedInvoice = await manager.save(invoice);
 
-      // 分摊：若提交了 plan_allocations 则整体替换，否则仅因金额变化重算
+      // 分摊：若提交了 plan_allocations 则整体替换，否则金额或状态变化时重算
       if (Array.isArray(updateData.plan_allocations)) {
         await this.invoicePlanAllocationService.replaceInvoiceAllocations(
           savedInvoice,
@@ -332,12 +333,14 @@ export class InvoiceService {
           manager
         );
       } else if (
+        updateData.status !== undefined ||
         updateData.amount !== undefined ||
         updateData.tax_rate !== undefined
       ) {
         await this.invoicePlanAllocationService.recalcPlansForInvoice(
           savedInvoice.id,
-          manager
+          manager,
+          kitId
         );
       }
 
@@ -391,7 +394,8 @@ export class InvoiceService {
       // 作废后重算该发票涉及的全部计划
       await this.invoicePlanAllocationService.recalcPlansForInvoice(
         invoice.id,
-        manager
+        manager,
+        kitId
       );
       return invoice;
     });
@@ -441,7 +445,11 @@ export class InvoiceService {
 
       // 删除后重算受影响的开票计划（分摊记录随发票级联删除）
       for (const planId of affectedPlanIds) {
-        await this.invoicePlanAllocationService.recalcPlan(planId, manager);
+        await this.invoicePlanAllocationService.recalcPlan(
+          planId,
+          manager,
+          kitId
+        );
       }
 
       // 自动更新合同状态：无发票且无附件 -> draft（草稿）
@@ -492,66 +500,28 @@ export class InvoiceService {
    * 获取发票统计信息（优化版本）
    */
   async getInvoiceStats(year?: number, kitId?: number): Promise<any> {
-    // 基础统计：发票状态分布和总额
-    const invoiceQueryBuilder = this.invoiceRepository
-      .createQueryBuilder('invoice')
-      .select([
-        'COUNT(*) as total',
-        "SUM(CASE WHEN invoice.status = 'draft' THEN 1 ELSE 0 END) as draft",
-        "SUM(CASE WHEN invoice.status = 'sent' THEN 1 ELSE 0 END) as sent",
-        "SUM(CASE WHEN invoice.status = 'paid' THEN 1 ELSE 0 END) as paid",
-        "SUM(CASE WHEN invoice.status = 'overdue' THEN 1 ELSE 0 END) as overdue",
-        "SUM(CASE WHEN invoice.status <> 'cancelled' THEN invoice.total_amount ELSE 0 END) as totalAmount",
-      ]);
-
-    if (kitId) {
-      invoiceQueryBuilder.where('invoice.kit_id = :kitId', { kitId });
-    }
-
+    const query = this.invoiceRepository.createQueryBuilder('invoice');
+    if (kitId) query.where('invoice.kit_id = :kitId', { kitId });
     if (year) {
-      invoiceQueryBuilder.andWhere('YEAR(invoice.issue_date) = :year', {
-        year,
+      query.andWhere('invoice.issue_date >= :start AND invoice.issue_date < :end', {
+        start: `${year}-01-01`, end: `${year + 1}-01-01`,
       });
     }
-
-    const invoiceResult = await invoiceQueryBuilder.getRawOne();
-
-    // 实际已收款：从支付表统计已完成的支付
-    // 关键修复：按发票年份过滤，而不是支付日期年份
-    const paymentsQueryBuilder = this.dataSource
-      .getRepository(Payment)
-      .createQueryBuilder('payment')
-      .leftJoin('payment.invoice', 'invoice')
-      .select('SUM(payment.amount)', 'total')
-      .where("payment.status = 'completed'")
-      .andWhere("invoice.status <> 'cancelled'");
-
-    if (kitId) {
-      paymentsQueryBuilder.andWhere('payment.kit_id = :kitId', { kitId });
-    }
-
-    if (year) {
-      // 关键：基于发票开票年份过滤，而不是支付日期年份
-      // 这样可以正确统计指定年份发票的已付金额
-      paymentsQueryBuilder.andWhere('YEAR(invoice.issue_date) = :year', {
-        year,
-      });
-    }
-
-    const paymentsResult = await paymentsQueryBuilder.getRawOne();
-
-    const totalAmount = parseFloat(invoiceResult.totalAmount) || 0;
-    const paidAmount = parseFloat(paymentsResult.total) || 0;
-
+    const [counts, summary] = await Promise.all([
+      query.clone().select('invoice.status', 'status').addSelect('COUNT(*)', 'count')
+        .groupBy('invoice.status').getRawMany(),
+      invoiceSummary(query.andWhere(issuedInvoice)),
+    ]);
+    const count = (status: string) => Number(counts.find(row => row.status === status)?.count || 0);
     return {
-      total: parseInt(invoiceResult.total) || 0,
-      draft: parseInt(invoiceResult.draft) || 0,
-      sent: parseInt(invoiceResult.sent) || 0,
-      paid: parseInt(invoiceResult.paid) || 0,
-      overdue: parseInt(invoiceResult.overdue) || 0,
-      totalAmount: totalAmount,
-      paidAmount: paidAmount,
-      unpaidAmount: Math.max(0, totalAmount - paidAmount),
+      ...summary,
+      total: counts.reduce((sum, row) => sum + Number(row.count), 0),
+      draft: count('draft'),
+      sent: count('sent'),
+      paid: count('paid'),
+      overdue: count('overdue'),
+      cancelled: count('cancelled'),
+      badDebt: count('bad_debt'),
     };
   }
 
@@ -599,44 +569,33 @@ export class InvoiceService {
     }
   }
 
-  /**
-   * 根据附件数量自动更新发票状态
-   * @param invoiceId 发票ID
-   */
-  async updateInvoiceStatusByAttachments(invoiceId: number): Promise<void> {
-    const invoice = await this.invoiceRepository.findOne({
-      where: { id: invoiceId },
-      relations: ['attachments'],
-    });
-
-    if (!invoice) {
-      throw new Error('Invoice not found');
+  async updateInvoiceStatusByAttachments(
+    invoice: Invoice,
+    hasAttachments: boolean,
+    manager: EntityManager
+  ): Promise<void> {
+    if (invoice.status !== 'draft' && invoice.status !== 'sent') return;
+    const status = hasAttachments ? 'sent' : 'draft';
+    if (invoice.status === status) return;
+    if (status === 'draft') {
+      const paid = await manager.sum(Payment, 'amount', {
+        invoice_id: invoice.id,
+        kit_id: invoice.kit_id,
+        status: 'completed',
+      });
+      if (Number(paid) > 0) return;
     }
-
-    // 只有当前状态是 draft 或 sent 时才自动更新
-    if (invoice.status !== 'draft' && invoice.status !== 'sent') {
-      return; // 如果已经是 paid 或 overdue，不自动改变状态
-    }
-
-    const hasAttachments =
-      invoice.attachments && invoice.attachments.length > 0;
-    const newStatus = hasAttachments ? 'sent' : 'draft';
-
-    if (invoice.status !== newStatus) {
-      await this.invoiceRepository.update(
-        { id: invoiceId, status: invoice.status },
-        { status: newStatus }
-      );
-
-      // 清除相关缓存
-      if (this.statisticsService?.invalidateInvoiceCache) {
-        this.statisticsService.invalidateInvoiceCache();
-      }
-
-      console.log(
-        `Invoice #${invoiceId} status updated: ${invoice.status} -> ${newStatus} (attachments: ${invoice.attachments.length})`
-      );
-    }
+    await manager.update(
+      Invoice,
+      { id: invoice.id, kit_id: invoice.kit_id },
+      { status }
+    );
+    await this.invoicePlanAllocationService.recalcPlansForInvoice(
+      invoice.id,
+      manager,
+      invoice.kit_id
+    );
+    this.statisticsService?.invalidateInvoiceCache();
   }
 
   /**

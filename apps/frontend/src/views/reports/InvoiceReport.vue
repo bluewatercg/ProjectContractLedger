@@ -32,7 +32,7 @@
 
       <div class="stat-card">
         <div class="stat-card-header">
-          <span class="stat-card-title">已支付金额</span>
+          <span class="stat-card-title">累计实收金额</span>
           <el-icon class="stat-card-icon"><CircleCheck /></el-icon>
         </div>
         <div class="stat-card-value">¥{{ formatAmount(reportData?.summary.paidAmount || 0) }}</div>
@@ -41,11 +41,11 @@
 
       <div class="stat-card">
         <div class="stat-card-header">
-          <span class="stat-card-title">未支付金额</span>
+          <span class="stat-card-title">待收金额</span>
           <el-icon class="stat-card-icon"><Warning /></el-icon>
         </div>
         <div class="stat-card-value">¥{{ formatAmount(reportData?.summary.unpaidAmount || 0) }}</div>
-        <div class="stat-card-change">待收款</div>
+        <div class="stat-card-change">超收 ¥{{ formatAmount(reportData?.summary.overpaidAmount || 0) }}（不抵扣欠款）</div>
       </div>
     </div>
 
@@ -100,12 +100,16 @@
               <span class="detail-value">¥{{ formatAmount(reportData?.summary.totalAmount || 0) }}</span>
             </div>
             <div class="detail-item">
-              <span class="detail-label">已支付金额：</span>
+              <span class="detail-label">累计实收金额：</span>
               <span class="detail-value">¥{{ formatAmount(reportData?.summary.paidAmount || 0) }}</span>
             </div>
             <div class="detail-item">
-              <span class="detail-label">未支付金额：</span>
+              <span class="detail-label">待收金额：</span>
               <span class="detail-value">¥{{ formatAmount(reportData?.summary.unpaidAmount || 0) }}</span>
+            </div>
+            <div class="detail-item">
+              <span class="detail-label">超收金额：</span>
+              <span class="detail-value">¥{{ formatAmount(reportData?.summary.overpaidAmount || 0) }}</span>
             </div>
           </div>
         </div>

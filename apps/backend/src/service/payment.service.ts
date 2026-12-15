@@ -1,6 +1,6 @@
 import { Provide, Inject } from '@midwayjs/core';
 import { InjectEntityModel, InjectDataSource } from '@midwayjs/typeorm';
-import { Repository, DataSource, EntityManager } from 'typeorm';
+import { Repository, DataSource, EntityManager, Not } from 'typeorm';
 import { Payment } from '../entity/payment.entity';
 import { Invoice } from '../entity/invoice.entity';
 import { Contract } from '../entity/contract.entity';
@@ -11,7 +11,11 @@ import {
   PaginationQuery,
   PaginationResult,
 } from '../interface';
+import { businessDay } from '../utils/contract-lifecycle';
 import { DateUtil } from '../utils/date.util';
+import { InvoicePlanAllocationService } from './invoice-plan-allocation.service';
+
+export class OverpaymentError extends Error {}
 
 @Provide()
 export class PaymentService {
@@ -33,6 +37,44 @@ export class PaymentService {
   @Inject()
   statisticsService: any; // 延迟注入避免循环依赖
 
+  @Inject()
+  invoicePlanAllocationService: InvoicePlanAllocationService;
+
+  private async validateReceipt(
+    manager: EntityManager,
+    invoice: Invoice,
+    amount: number,
+    status: string,
+    confirmed?: boolean,
+    paymentId?: number
+  ): Promise<void> {
+    const cents = Math.round(Number(amount) * 100);
+    if (
+      (typeof amount !== 'number' && typeof amount !== 'string') ||
+      !Number.isSafeInteger(cents) ||
+      cents <= 0 ||
+      cents / 100 !== Number(amount)
+    ) {
+      throw new Error('支付金额必须大于零且最多保留两位小数');
+    }
+    if (status !== 'completed' || confirmed === true) return;
+
+    const paid =
+      (await manager.sum(Payment, 'amount', {
+        invoice_id: invoice.id,
+        kit_id: invoice.kit_id,
+        status: 'completed',
+        ...(paymentId !== undefined ? { id: Not(paymentId) } : {}),
+      })) ?? 0;
+    const excess =
+      Math.round(paid * 100) + cents - Math.round(invoice.total_amount * 100);
+    if (excess > 0) {
+      throw new OverpaymentError(
+        `保存后该发票将超收 ${(excess / 100).toFixed(2)} 元，是否继续？`
+      );
+    }
+  }
+
   /**
    * 格式化支付数据，处理日期字段
    */
@@ -48,10 +90,11 @@ export class PaymentService {
    * 获取发票对应的合同客户ID（用于默认付款方）
    */
   private async getContractCustomerId(
-    invoiceId: number
+    invoiceId: number,
+    kitId: number
   ): Promise<number | null> {
     const invoice = await this.invoiceRepository.findOne({
-      where: { id: invoiceId },
+      where: { id: invoiceId, kit_id: kitId },
       relations: ['contract'],
     });
     return invoice?.contract?.customer_id ?? null;
@@ -94,9 +137,12 @@ export class PaymentService {
   /**
    * 根据ID获取发票信息
    */
-  async getInvoiceById(invoiceId: number): Promise<Invoice | null> {
+  async getInvoiceById(
+    invoiceId: number,
+    kitId: number
+  ): Promise<Invoice | null> {
     return await this.invoiceRepository.findOne({
-      where: { id: invoiceId },
+      where: { id: invoiceId, kit_id: kitId },
     });
   }
 
@@ -119,11 +165,20 @@ export class PaymentService {
         kitId
       );
 
+      await this.validateReceipt(
+        manager,
+        invoice,
+        createPaymentDto.amount,
+        'completed',
+        createPaymentDto.confirm_overpayment
+      );
+
       // 默认付款方为合同客户
       let payerCustomerId = createPaymentDto.payer_customer_id ?? null;
       if (payerCustomerId == null) {
         payerCustomerId = await this.getContractCustomerId(
-          createPaymentDto.invoice_id
+          createPaymentDto.invoice_id,
+          kitId
         );
       }
 
@@ -157,7 +212,7 @@ export class PaymentService {
 
       // 重新加载带关系的记录用于返回
       const fullPayment = await manager.findOne(Payment, {
-        where: { id: savedPayment.id },
+        where: { id: savedPayment.id, kit_id: kitId },
         relations: ['payer_customer'],
       });
       return this.formatPaymentResponse(fullPayment || savedPayment);
@@ -250,19 +305,13 @@ export class PaymentService {
     if (!kitId) {
       throw new Error('kitId 不能为空');
     }
+    const payment = await this.dataSource.manager.findOneBy(Payment, {
+      id,
+      kit_id: kitId,
+    });
+    if (!payment) return null;
+
     return await this.dataSource.transaction(async manager => {
-      // 先通过payment找到invoice_id并锁定
-      const whereCondition: any = { id };
-      if (kitId) {
-        whereCondition.kit_id = kitId;
-      }
-
-      const payment = await manager.findOne(Payment, { where: whereCondition });
-
-      if (!payment) {
-        return null;
-      }
-
       // 锁定发票并校验终态
       const invoice = await this.lockInvoiceOrThrow(
         manager,
@@ -285,6 +334,22 @@ export class PaymentService {
         updatePaymentDto.invoice_id !== currentPayment.invoice_id
       ) {
         throw new Error('不允许修改发票ID');
+      }
+
+      if (
+        updatePaymentDto.amount !== undefined ||
+        updatePaymentDto.status !== undefined
+      ) {
+        await this.validateReceipt(
+          manager,
+          invoice,
+          updatePaymentDto.amount === undefined
+            ? currentPayment.amount
+            : updatePaymentDto.amount,
+          updatePaymentDto.status ?? currentPayment.status,
+          updatePaymentDto.confirm_overpayment,
+          currentPayment.id
+        );
       }
 
       // 同kit校验（如果修改了payer_customer_id）
@@ -331,7 +396,7 @@ export class PaymentService {
 
       // 重新加载带关系的记录用于返回
       const fullPayment = await manager.findOne(Payment, {
-        where: { id: updatedPayment.id },
+        where: { id: updatedPayment.id, kit_id: kitId },
         relations: ['payer_customer'],
       });
       return fullPayment || updatedPayment;
@@ -345,14 +410,13 @@ export class PaymentService {
     if (!kitId) {
       throw new Error('kitId 不能为空');
     }
-    return await this.dataSource.transaction(async manager => {
-      const payment = await manager.findOne(Payment, {
-        where: { id, kit_id: kitId },
-      });
-      if (!payment) {
-        return false;
-      }
+    const payment = await this.dataSource.manager.findOneBy(Payment, {
+      id,
+      kit_id: kitId,
+    });
+    if (!payment) return false;
 
+    return await this.dataSource.transaction(async manager => {
       // 锁定发票并校验终态
       const invoice = await this.lockInvoiceOrThrow(
         manager,
@@ -388,9 +452,12 @@ export class PaymentService {
   /**
    * 根据发票ID获取支付记录
    */
-  async getPaymentsByInvoiceId(invoiceId: number): Promise<Payment[]> {
+  async getPaymentsByInvoiceId(
+    invoiceId: number,
+    kitId: number
+  ): Promise<Payment[]> {
     return await this.paymentRepository.find({
-      where: { invoice_id: invoiceId },
+      where: { invoice_id: invoiceId, kit_id: kitId },
       order: { payment_date: 'DESC' },
     });
   }
@@ -407,13 +474,12 @@ export class PaymentService {
       })) ?? 0;
 
     let newStatus = invoice.status;
-    if (totalPaid >= invoice.total_amount) {
-      newStatus = 'paid';
-    } else if (
-      totalPaid > 0 ||
-      invoice.status === 'paid' ||
-      invoice.status === 'draft'
+    if (
+      totalPaid > 0 &&
+      Math.round(totalPaid * 100) >= Math.round(invoice.total_amount * 100)
     ) {
+      newStatus = 'paid';
+    } else if (totalPaid > 0 || invoice.status === 'paid') {
       newStatus = 'sent';
     }
 
@@ -423,6 +489,13 @@ export class PaymentService {
         { id: invoice.id, kit_id: invoice.kit_id },
         { status: newStatus }
       );
+      if (invoice.status === 'draft') {
+        await this.invoicePlanAllocationService.recalcPlansForInvoice(
+          invoice.id,
+          manager,
+          invoice.kit_id
+        );
+      }
     }
 
     const contractKey = { id: invoice.contract_id, kit_id: invoice.kit_id };
@@ -455,17 +528,11 @@ export class PaymentService {
   }
 
   private shouldCompleteContract(contract: Contract): boolean {
-    // 检查合同是否已到期（新增条件）
-    if (contract.end_date) {
-      const today = new Date();
-      today.setHours(0, 0, 0, 0); // 只比较日期部分
-      const endDate = new Date(contract.end_date);
-      endDate.setHours(0, 0, 0, 0);
-
-      if (endDate > today) {
-        // 合同未到期，不自动完成（让合同保持active状态便于续签提醒等功能）
-        return false;
-      }
+    if (
+      !contract.end_date ||
+      businessDay(new Date(contract.end_date)) >= businessDay()
+    ) {
+      return false;
     }
 
     // 排除已作废的发票

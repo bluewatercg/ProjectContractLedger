@@ -795,6 +795,9 @@ export class UpdateInvoiceDto {
  * 支付相关接口
  */
 export class CreatePaymentDto {
+  @ApiPropertyOptional({ description: '确认超收', type: 'boolean' })
+  confirm_overpayment?: boolean;
+
   @ApiProperty({
     description: '发票ID',
     example: 1,
@@ -847,6 +850,9 @@ export class CreatePaymentDto {
 }
 
 export class UpdatePaymentDto {
+  @ApiPropertyOptional({ description: '确认超收', type: 'boolean' })
+  confirm_overpayment?: boolean;
+
   @ApiPropertyOptional({
     description: '发票ID',
     example: 1,
@@ -1065,6 +1071,7 @@ export interface InvoiceReportData {
     paidCount: number;
     paidAmount: number;
     unpaidAmount: number;
+    overpaidAmount: number;
     overdueCount: number;
     overdueAmount: number;
   };

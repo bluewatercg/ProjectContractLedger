@@ -13,7 +13,6 @@ import { UploadFileInfo } from '@midwayjs/upload';
 import { ContractAttachmentService } from '../service/contract-attachment.service';
 import { InvoiceAttachmentService } from '../service/invoice-attachment.service';
 import { KitService } from '../service/kit.service';
-import { InvoiceService } from '../service/invoice.service';
 import { ContractService } from '../service/contract.service';
 import { ApiResponse } from '../interface';
 import * as fs from 'fs';
@@ -29,9 +28,6 @@ export class AttachmentController {
 
   @Inject()
   invoiceAttachmentService: InvoiceAttachmentService;
-
-  @Inject()
-  invoiceService: InvoiceService;
 
   @Inject()
   contractService: ContractService;
@@ -412,11 +408,6 @@ export class AttachmentController {
       } catch (cleanupError) {
         console.warn('发票临时文件清理失败:', cleanupError.message);
       }
-      try {
-        await this.invoiceService.updateInvoiceStatusByAttachments(invoiceId);
-      } catch (statusError) {
-        console.error('更新发票状态失败:', statusError.message);
-      }
       return {
         success: true,
         data: attachment,
@@ -475,7 +466,8 @@ export class AttachmentController {
       }
       const result = await this.invoiceAttachmentService.deleteAttachment(
         attachmentId,
-        kitId
+        kitId,
+        invoiceId
       );
       if (!result.deleted) {
         return {
@@ -493,11 +485,6 @@ export class AttachmentController {
         } catch (fileError) {
           console.error('删除物理文件失败:', fileError.message);
         }
-      }
-      try {
-        await this.invoiceService.updateInvoiceStatusByAttachments(invoiceId);
-      } catch (statusError) {
-        console.error('更新发票状态失败:', statusError.message);
       }
       return {
         success: true,

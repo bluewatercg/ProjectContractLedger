@@ -3,6 +3,7 @@ import { Contract } from '../../src/entity/contract.entity';
 import { Customer } from '../../src/entity/customer.entity';
 import { Invoice } from '../../src/entity/invoice.entity';
 import { Payment } from '../../src/entity/payment.entity';
+import { PaymentController } from '../../src/controller/payment.controller';
 import { ContractService } from '../../src/service/contract.service';
 import { PaymentService } from '../../src/service/payment.service';
 import { ReportService } from '../../src/service/report.service';
@@ -135,6 +136,81 @@ describe('payment corrections', () => {
     });
   });
 
+  const receipt = {
+    invoice_id: 1,
+    amount: 0.01,
+    payment_date: '2025-01-01',
+    payment_method: 'cash',
+  };
+
+  it.each([0, -1, Infinity, NaN, 0.001])(
+    'rejects invalid amount %s',
+    async amount => {
+      await expect(
+        service.createPayment({ ...receipt, amount }, 1)
+      ).rejects.toThrow('支付金额');
+      await expect(service.updatePayment(1, { amount }, 1)).rejects.toThrow(
+        '支付金额'
+      );
+      expect(await db.manager.count(Payment)).toBe(1);
+    }
+  );
+
+  it('requires explicit overpayment confirmation before writing', async () => {
+    await expect(service.createPayment(receipt, 1)).rejects.toThrow(
+      '超收 0.01'
+    );
+    expect(await db.manager.count(Payment)).toBe(1);
+    const confirmed = { ...receipt, confirm_overpayment: true };
+    await service.createPayment(confirmed, 1);
+    expect(await db.manager.count(Payment)).toBe(2);
+  });
+
+  it('excludes self, pending payments and foreign kits when editing', async () => {
+    await db.manager.insert(Payment, [
+      { ...row, id: 2, invoice_id: 1, status: 'pending', amount: 30 },
+      {
+        ...row,
+        id: 3,
+        invoice_id: 1,
+        status: 'completed',
+        amount: 30,
+        kit_id: 2,
+      },
+    ]);
+    await service.updatePayment(1, { amount: 99.99 }, 1);
+    await service.updatePayment(1, { amount: 100 }, 1);
+    await expect(service.updatePayment(1, { amount: 101 }, 1)).rejects.toThrow(
+      '超收 1.00'
+    );
+    await service.updatePayment(2, { amount: 50 }, 1);
+    await expect(
+      service.updatePayment(2, { status: 'completed' }, 1)
+    ).rejects.toThrow('超收 50.00');
+    expect((await db.manager.findOneByOrFail(Payment, { id: 2 })).status).toBe(
+      'pending'
+    );
+  });
+
+  it('keeps a draft until a completed receipt triggers allocation recalculation', async () => {
+    await db.manager.update(Invoice, row, { status: 'draft' });
+    await db.manager.update(Payment, row, { status: 'pending' });
+    const recalcPlansForInvoice = jest.fn();
+    Object.assign(service, {
+      invoicePlanAllocationService: { recalcPlansForInvoice },
+    });
+    await service.updatePayment(1, { amount: 20 }, 1);
+    expect((await statuses())[0]).toBe('draft');
+    expect(recalcPlansForInvoice).not.toHaveBeenCalled();
+    await service.updatePayment(1, { status: 'completed' }, 1);
+    expect((await statuses())[0]).toBe('sent');
+    expect(recalcPlansForInvoice).toHaveBeenCalledWith(
+      1,
+      expect.any(EntityManager),
+      1
+    );
+  });
+
   it('does not complete an expired contract when the only receipt is deleted', async () => {
     await db.manager.update(Contract, row, { status: 'active' });
     await expect(service.deletePayment(1, 1)).resolves.toBe(true);
@@ -260,6 +336,47 @@ describe('payment corrections', () => {
     payments.statisticsService = statistics;
     await payments.deletePayment(1, 1);
     expect(clearReports).toHaveBeenCalled();
+  });
+
+  it('keeps the contract active on the final business day', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+    try {
+      jest.setSystemTime(new Date('2026-10-10T08:00:00Z'));
+      await db.manager.update(Contract, row, {
+        status: 'active',
+        end_date: new Date('2026-10-10'),
+      });
+      await service.updatePayment(1, { amount: 100 }, 1);
+      expect(await statuses()).toEqual(['paid', 'active']);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('returns a distinct confirmation code for create and edit', async () => {
+    const controller = new PaymentController();
+    Object.assign(controller, {
+      paymentService: service,
+      ctx: { state: { kitId: 1 }, request: { body: {} } },
+    });
+    expect(await controller.createPayment(receipt)).toMatchObject({
+      success: false,
+      code: 409,
+    });
+    expect(await controller.updatePayment(1, { amount: 101 })).toMatchObject({
+      success: false,
+      code: 409,
+    });
+    expect(await controller.updatePayment(1, { amount: 0 })).toMatchObject({
+      success: false,
+      code: 400,
+    });
+    expect(
+      await controller.updatePayment(1, {
+        amount: 101,
+        confirm_overpayment: true,
+      })
+    ).toMatchObject({ success: true });
   });
 
   it('keeps an unexpired contract active after full payment', async () => {

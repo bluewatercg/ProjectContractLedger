@@ -2,6 +2,8 @@ import { Provide } from '@midwayjs/core';
 import { InjectEntityModel } from '@midwayjs/typeorm';
 import { Repository } from 'typeorm';
 import { Contract } from '../entity/contract.entity';
+import { invoiceSummary, issuedInvoice } from '../utils/invoice-summary';
+import { businessDay, lifecycleSql } from '../utils/contract-lifecycle';
 import { Invoice } from '../entity/invoice.entity';
 import { Payment } from '../entity/payment.entity';
 import { Reconciliation } from '../entity/reconciliation.entity';
@@ -103,14 +105,19 @@ export class ReportService {
     // 获取汇总数据
     const summaryQuery = baseQuery.clone();
     const summaryResult = await summaryQuery
+      .setParameter('today', businessDay())
       .select('COUNT(*)', 'totalCount')
       .addSelect('SUM(contract.total_amount)', 'totalAmount')
       .addSelect(
-        "SUM(CASE WHEN contract.status = 'active' THEN 1 ELSE 0 END)",
+        `SUM(CASE WHEN (${lifecycleSql(
+          'contract'
+        )}) = 'active' THEN 1 ELSE 0 END)`,
         'activeCount'
       )
       .addSelect(
-        "SUM(CASE WHEN contract.status = 'completed' THEN 1 ELSE 0 END)",
+        `SUM(CASE WHEN (${lifecycleSql(
+          'contract'
+        )}) = 'completed' THEN 1 ELSE 0 END)`,
         'completedCount'
       )
       .getRawOne();
@@ -162,7 +169,7 @@ export class ReportService {
     // 构建基础查询 - 财务汇总排除已作废发票
     const baseQuery = this.invoiceRepository
       .createQueryBuilder('invoice')
-      .where('invoice.status != :cancelled', { cancelled: 'cancelled' });
+      .where(issuedInvoice);
 
     if (kitId) {
       baseQuery.andWhere('invoice.kit_id = :kitId', { kitId });
@@ -176,41 +183,7 @@ export class ReportService {
       baseQuery.andWhere('invoice.issue_date <= :endDate', { endDate });
     }
 
-    // 获取汇总数据
-    const summaryQuery = baseQuery.clone();
-    const summaryResult = await summaryQuery
-      .select('COUNT(*)', 'totalCount')
-      .addSelect('SUM(invoice.total_amount)', 'totalAmount')
-      .addSelect(
-        "SUM(CASE WHEN invoice.status = 'paid' THEN 1 ELSE 0 END)",
-        'paidCount'
-      )
-      .addSelect(
-        "SUM(CASE WHEN invoice.status = 'paid' THEN invoice.total_amount ELSE 0 END)",
-        'paidAmount'
-      )
-      .addSelect(
-        "SUM(CASE WHEN invoice.status = 'overdue' THEN 1 ELSE 0 END)",
-        'overdueCount'
-      )
-      .addSelect(
-        "SUM(CASE WHEN invoice.status = 'overdue' THEN invoice.total_amount ELSE 0 END)",
-        'overdueAmount'
-      )
-      .getRawOne();
-
-    const totalAmount = parseFloat(summaryResult.totalAmount) || 0;
-    const paidAmount = parseFloat(summaryResult.paidAmount) || 0;
-
-    const summary = {
-      totalCount: parseInt(summaryResult.totalCount) || 0,
-      totalAmount,
-      paidCount: parseInt(summaryResult.paidCount) || 0,
-      paidAmount,
-      unpaidAmount: totalAmount - paidAmount,
-      overdueCount: parseInt(summaryResult.overdueCount) || 0,
-      overdueAmount: parseFloat(summaryResult.overdueAmount) || 0,
-    };
+    const summary = await invoiceSummary(baseQuery);
 
     // 获取趋势数据
     const trend = await this.getInvoiceTrend(params);
@@ -247,8 +220,12 @@ export class ReportService {
     // 构建基础查询
     const baseQuery = this.paymentRepository
       .createQueryBuilder('payment')
-      .innerJoin('payment.invoice', 'invoice')
-      .where("invoice.status <> 'cancelled'");
+      .innerJoin(
+        'payment.invoice',
+        'invoice',
+        'payment.kit_id = invoice.kit_id'
+      )
+      .where(issuedInvoice);
 
     if (kitId) {
       baseQuery.andWhere('payment.kit_id = :kitId', { kitId });
@@ -266,7 +243,6 @@ export class ReportService {
     const summaryQuery = baseQuery.clone();
     const summaryResult = await summaryQuery
       .select('COUNT(*)', 'totalCount')
-      .addSelect('SUM(payment.amount)', 'totalAmount')
       .addSelect(
         "SUM(CASE WHEN payment.status = 'completed' THEN 1 ELSE 0 END)",
         'completedCount'
@@ -279,7 +255,7 @@ export class ReportService {
 
     const summary = {
       totalCount: parseInt(summaryResult.totalCount) || 0,
-      totalAmount: parseFloat(summaryResult.totalAmount) || 0,
+      totalAmount: parseFloat(summaryResult.completedAmount) || 0,
       completedCount: parseInt(summaryResult.completedCount) || 0,
       completedAmount: parseFloat(summaryResult.completedAmount) || 0,
       averageAmount:
@@ -324,8 +300,12 @@ export class ReportService {
     // 构建基础查询
     const baseQuery = this.reconciliationRepository
       .createQueryBuilder('reconciliation')
-      .innerJoin('reconciliation.invoice', 'invoice')
-      .where("invoice.status <> 'cancelled'");
+      .innerJoin(
+        'reconciliation.invoice',
+        'invoice',
+        'reconciliation.kit_id = invoice.kit_id'
+      )
+      .where(issuedInvoice);
 
     if (kitId) {
       baseQuery.andWhere('reconciliation.kit_id = :kitId', { kitId });
@@ -427,7 +407,8 @@ export class ReportService {
             : 0,
         collectionEfficiency:
           invoiceReport.summary.totalAmount > 0
-            ? (invoiceReport.summary.paidAmount /
+            ? ((invoiceReport.summary.paidAmount -
+                invoiceReport.summary.overpaidAmount) /
                 invoiceReport.summary.totalAmount) *
               100
             : 0,
@@ -508,16 +489,21 @@ export class ReportService {
     }
 
     query
-      .select('contract.status', 'status')
+      .setParameter('today', businessDay())
+      .select(lifecycleSql('contract'), 'status')
       .addSelect('COUNT(*)', 'count')
       .addSelect('SUM(contract.total_amount)', 'amount')
-      .groupBy('contract.status');
+      .groupBy(lifecycleSql('contract'));
 
     const result = await query.getRawMany();
 
     const statusLabels = {
       draft: '草稿',
       active: '执行中',
+      pending: '待生效',
+      expired: '已到期',
+      conflict: '状态冲突',
+      expired_non_renewed: '到期未续签',
       completed: '已完成',
       cancelled: '已取消',
     };
@@ -548,7 +534,7 @@ export class ReportService {
     // 财务趋势排除已作废发票
     const query = this.invoiceRepository
       .createQueryBuilder('invoice')
-      .where('invoice.status != :cancelled', { cancelled: 'cancelled' });
+      .where(issuedInvoice);
 
     if (kitId) {
       query.andWhere('invoice.kit_id = :kitId', { kitId });
@@ -589,7 +575,7 @@ export class ReportService {
 
     const query = this.invoiceRepository
       .createQueryBuilder('invoice')
-      .where("invoice.status <> 'cancelled'");
+      .where(issuedInvoice);
 
     if (kitId) {
       query.andWhere('invoice.kit_id = :kitId', { kitId });
@@ -645,8 +631,13 @@ export class ReportService {
 
     const query = this.paymentRepository
       .createQueryBuilder('payment')
-      .innerJoin('payment.invoice', 'invoice')
-      .where("invoice.status <> 'cancelled'");
+      .innerJoin(
+        'payment.invoice',
+        'invoice',
+        'payment.kit_id = invoice.kit_id'
+      )
+      .where(issuedInvoice)
+      .andWhere("payment.status = 'completed'");
 
     if (kitId) {
       query.andWhere('payment.kit_id = :kitId', { kitId });
@@ -687,8 +678,13 @@ export class ReportService {
 
     const query = this.paymentRepository
       .createQueryBuilder('payment')
-      .innerJoin('payment.invoice', 'invoice')
-      .where("invoice.status <> 'cancelled'");
+      .innerJoin(
+        'payment.invoice',
+        'invoice',
+        'payment.kit_id = invoice.kit_id'
+      )
+      .where(issuedInvoice)
+      .andWhere("payment.status = 'completed'");
 
     if (kitId) {
       query.andWhere('payment.kit_id = :kitId', { kitId });
@@ -743,8 +739,12 @@ export class ReportService {
 
     const query = this.reconciliationRepository
       .createQueryBuilder('reconciliation')
-      .innerJoin('reconciliation.invoice', 'invoice')
-      .where("invoice.status <> 'cancelled'");
+      .innerJoin(
+        'reconciliation.invoice',
+        'invoice',
+        'reconciliation.kit_id = invoice.kit_id'
+      )
+      .where(issuedInvoice);
 
     if (kitId) {
       query.andWhere('reconciliation.kit_id = :kitId', { kitId });
@@ -788,8 +788,12 @@ export class ReportService {
 
     const query = this.reconciliationRepository
       .createQueryBuilder('reconciliation')
-      .innerJoin('reconciliation.invoice', 'invoice')
-      .where("invoice.status <> 'cancelled'");
+      .innerJoin(
+        'reconciliation.invoice',
+        'invoice',
+        'reconciliation.kit_id = invoice.kit_id'
+      )
+      .where(issuedInvoice);
 
     if (kitId) {
       query.andWhere('reconciliation.kit_id = :kitId', { kitId });

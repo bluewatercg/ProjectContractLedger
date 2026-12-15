@@ -139,11 +139,11 @@
 <script setup lang="ts">
 import { ref, reactive, onMounted, computed } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
+import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Document, Money, Memo } from '@element-plus/icons-vue'
 import { paymentApi } from '@/api'
 import { useKitStore } from '@/stores/kit'
-import type { CreatePaymentDto, UpdatePaymentDto, Invoice, Customer } from '@/api/types'
+import type { CreatePaymentDto, Invoice, Customer } from '@/api/types'
 import InvoiceSelect from '@/components/InvoiceSelect.vue'
 import CustomerSelect from '@/components/CustomerSelect.vue'
 
@@ -184,7 +184,7 @@ const rules = computed<FormRules>(() => ({
     { required: true, message: '请选择发票', trigger: 'change' }
   ],
   amount: [
-    { required: true, message: '请输入支付金额', trigger: 'blur' }
+    { required: true, type: 'number', min: 0.01, message: '支付金额必须大于零', trigger: 'blur' }
   ],
   payment_date: [
     { required: true, message: '请选择支付日期', trigger: 'change' }
@@ -271,6 +271,7 @@ const fetchPayment = async () => {
       // 处理日期字段，确保正确显示
       Object.assign(form, {
         ...paymentData,
+        amount: Number(paymentData.amount),
         payment_date: parseDate(paymentData.payment_date)
       })
 
@@ -301,15 +302,15 @@ const fetchPayment = async () => {
 
 // 提交表单
 const handleSubmit = async () => {
-  if (!formRef.value) return
+  if (!formRef.value || submitting.value) return
   if (payerType.value === 'other_company' && !payerCustomerId.value) {
     ElMessage.warning('请选择代付公司')
     return
   }
 
   try {
-    await formRef.value.validate()
     submitting.value = true
+    if (!await formRef.value.validate().catch(() => false)) return
 
     const submitData: CreatePaymentDto = {
       ...form,
@@ -319,15 +320,20 @@ const handleSubmit = async () => {
         : selectedCustomerId.value || undefined,
     }
 
-    let response
-    if (isEdit.value) {
-      response = await paymentApi.updatePayment(
-        paymentId.value,
-        submitData as UpdatePaymentDto,
-        { viewAll: kitStore.viewAllKits }
-      )
-    } else {
-      response = await paymentApi.createPayment(submitData)
+    const id = paymentId.value
+    const save = (data: CreatePaymentDto) => id
+      ? paymentApi.updatePayment(id, data, { viewAll: kitStore.viewAllKits })
+      : paymentApi.createPayment(data)
+
+    let response = await save(submitData)
+    if (!response.success && response.code === 409) {
+      const confirmed = await ElMessageBox.confirm(
+        response.message || '本次支付将导致超收，是否继续？',
+        '确认超收',
+        { type: 'warning', confirmButtonText: '确认超收', cancelButtonText: '返回修改' }
+      ).then(() => true, () => false)
+      if (!confirmed) return
+      response = await save({ ...submitData, confirm_overpayment: true })
     }
 
     if (response.success) {

@@ -83,22 +83,22 @@
               <!-- 汇总统计 -->
               <div class="stats-container">
                 <div class="stat-card stat-card-blue">
-                  <div class="stat-label">发票总数</div>
-                  <div class="stat-value">{{ invoiceStats.totalCount }}</div>
+                  <div class="stat-label">正式发票数</div>
+                  <div class="stat-value">{{ contract.invoiceCount ?? 0 }}</div>
                 </div>
                 <div class="stat-card stat-card-green">
-                  <div class="stat-label">发票总额</div>
+                  <div class="stat-label">已开票总额</div>
                   <div class="stat-value">
-                    ¥{{ formatCurrency(invoiceStats.totalAmount) }}
+                    ¥{{ formatCurrency(contract.invoicedAmount ?? 0) }}
                   </div>
                 </div>
                 <div class="stat-card stat-card-purple">
                   <div class="stat-label">未开票总额</div>
                   <div class="stat-value">
-                    ¥{{ formatCurrency(invoiceStats.uninvoicedAmount) }}
+                    ¥{{ formatCurrency(contract.uninvoicedAmount ?? 0) }}
                   </div>
                   <div
-                    v-if="invoiceStats.uninvoicedAmount > 0"
+                    v-if="(contract.uninvoicedAmount ?? 0) > 0"
                     class="stat-action"
                   >
                     <el-button
@@ -114,13 +114,14 @@
                 <div class="stat-card stat-card-orange">
                   <div class="stat-label">已收款</div>
                   <div class="stat-value">
-                    ¥{{ formatCurrency(invoiceStats.paidAmount) }}
+                    ¥{{ formatCurrency(contract.paidAmount ?? 0) }}
                   </div>
                 </div>
                 <div class="stat-card stat-card-red">
                   <div class="stat-label">未收款</div>
                   <div class="stat-value">
-                    ¥{{ formatCurrency(invoiceStats.unpaidAmount) }}
+                    ¥{{ formatCurrency(contract.unpaidAmount ?? 0) }}
+                  <div v-if="contract.overpaidAmount" class="text-sm">超收 ¥{{ formatCurrency(contract.overpaidAmount) }}</div>
                   </div>
                 </div>
               </div>
@@ -215,24 +216,16 @@
 
                       <!-- 收款汇总和操作按钮 -->
                       <div
-                        v-if="scope.row.status !== 'cancelled'"
+                        v-if="balances.has(scope.row.id)"
                         class="payment-summary"
                       >
-                        已收: ¥{{
-                          formatCurrency(getInvoicePaidAmount(scope.row))
-                        }}
-                        / 未收: ¥{{
-                          formatCurrency(
-                            scope.row.total_amount -
-                              getInvoicePaidAmount(scope.row)
-                          )
-                        }}
+                        已收 ¥{{ formatCurrency(balances.get(scope.row.id)?.paidAmount ?? 0) }} /
+                        未收 ¥{{ formatCurrency(balances.get(scope.row.id)?.unpaidAmount ?? 0) }}
+                        <span v-if="balances.get(scope.row.id)?.overpaidAmount">
+                          / 超收 ¥{{ formatCurrency(balances.get(scope.row.id)?.overpaidAmount ?? 0) }}
+                        </span>
                         <el-button
-                          v-if="
-                            scope.row.total_amount -
-                              getInvoicePaidAmount(scope.row) >
-                            0
-                          "
+                          v-if="balances.get(scope.row.id)?.unpaidAmount"
                           type="primary"
                           size="small"
                           @click="goToCreatePayment(scope.row.id)"
@@ -390,41 +383,7 @@ const safeNumber = (value: any): number => {
 };
 
 // 发票统计信息
-const invoiceStats = computed(() => {
-  if (!contract.value?.invoices || !Array.isArray(contract.value.invoices)) {
-    return {
-      totalCount: 0,
-      totalAmount: 0,
-      paidAmount: 0,
-      unpaidAmount: 0,
-      uninvoicedAmount: contract.value
-        ? safeNumber(contract.value.total_amount)
-        : 0,
-    };
-  }
-
-  const invoices = contract.value.invoices.filter(
-    (invoice) => invoice.status !== "cancelled"
-  );
-  const contractAmount = safeNumber(contract.value.total_amount);
-  const totalCount = invoices.length;
-  const totalAmount = invoices.reduce((sum, invoice) => {
-    return sum + safeNumber(invoice.total_amount);
-  }, 0);
-  const paidAmount = invoices.reduce((sum, invoice) => {
-    return sum + getInvoicePaidAmount(invoice);
-  }, 0);
-  const unpaidAmount = totalAmount - paidAmount;
-  const uninvoicedAmount = contractAmount - totalAmount;
-
-  return {
-    totalCount,
-    totalAmount,
-    paidAmount,
-    unpaidAmount,
-    uninvoicedAmount,
-  };
-});
+const balances = computed(() => new Map((contract.value?.invoiceStats ?? []).map((item) => [item.id, item])));
 
 // 格式化货币
 const formatCurrency = (amount: number) => {
@@ -522,20 +481,6 @@ const getPaymentMethodText = (method: string) => {
     other: "其他",
   };
   return methodMap[method] || method;
-};
-
-// 计算发票已收款金额
-const getInvoicePaidAmount = (invoice: any) => {
-  if (
-    !invoice.payments ||
-    !Array.isArray(invoice.payments) ||
-    invoice.payments.length === 0
-  ) {
-    return 0;
-  }
-  return invoice.payments
-    .filter((payment: any) => payment.status === "completed")
-    .reduce((sum: number, payment: any) => sum + safeNumber(payment.amount), 0);
 };
 
 // 获取合同详情

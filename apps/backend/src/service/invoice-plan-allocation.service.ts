@@ -228,7 +228,7 @@ export class InvoicePlanAllocationService {
         await manager.delete(InvoicePlanAllocation, removed.id);
       }
 
-      await this.recalcPlan(planId, manager);
+      await this.recalcPlan(planId, manager, kitId);
     });
   }
 
@@ -252,7 +252,7 @@ export class InvoicePlanAllocationService {
       if (!row) throw new Error('该发票未关联此开票计划');
 
       await manager.delete(InvoicePlanAllocation, row.id);
-      await this.recalcPlan(planId, manager);
+      await this.recalcPlan(planId, manager, kitId);
     });
   }
 
@@ -337,7 +337,7 @@ export class InvoicePlanAllocationService {
     }
 
     for (const planId of affectedPlanIds) {
-      await this.recalcPlan(planId, manager);
+      await this.recalcPlan(planId, manager, kitId);
     }
   }
 
@@ -346,16 +346,17 @@ export class InvoicePlanAllocationService {
    */
   async recalcPlansForInvoice(
     invoiceId: number,
-    manager?: EntityManager
+    manager?: EntityManager,
+    kitId?: number
   ): Promise<void> {
     const execute = async (mgr: EntityManager) => {
       const rows = await mgr.find(InvoicePlanAllocation, {
-        where: { invoice_id: invoiceId },
+        where: { invoice_id: invoiceId, kit_id: kitId },
         select: ['plan_id'],
       });
       const planIds = [...new Set(rows.map(row => row.plan_id))];
       for (const planId of planIds) {
-        await this.recalcPlan(planId, mgr);
+        await this.recalcPlan(planId, mgr, kitId);
       }
     };
     if (manager) {
@@ -368,27 +369,35 @@ export class InvoicePlanAllocationService {
   /**
    * 重算计划的已开票金额与状态
    *
-   * - 已开票金额 = 未作废发票在该计划上的分摊额之和
+   * - 已开票金额 = 非草稿且未作废发票在该计划上的分摊额之和
    * - 全部贡献发票均为坏账时，计划标记为坏账
    * - 其余情况按计划金额比较：0 -> pending，未满 -> partial_invoiced，达到/超出 -> invoiced
    */
-  async recalcPlan(planId: number, manager?: EntityManager): Promise<void> {
+  async recalcPlan(
+    planId: number,
+    manager?: EntityManager,
+    kitId?: number
+  ): Promise<void> {
     const execute = async (mgr: EntityManager) => {
       const plan = await mgr.findOne(ContractInvoicePlan, {
-        where: { id: planId },
+        where: { id: planId, kit_id: kitId },
         lock: { mode: 'pessimistic_write' },
       });
-      if (!plan) return;
+      if (!plan || plan.status === 'cancelled') return;
 
       const rows = await mgr
         .createQueryBuilder(InvoicePlanAllocation, 'allocation')
         .innerJoinAndSelect('allocation.invoice', 'invoice')
-        .where('allocation.plan_id = :planId', { planId })
+        .where(
+          'allocation.plan_id = :planId AND allocation.kit_id = :kitId AND invoice.kit_id = :kitId AND invoice.contract_id = :contractId',
+          { planId, kitId: plan.kit_id, contractId: plan.contract_id }
+        )
         .setLock('pessimistic_write')
         .getMany();
 
       const effective = rows.filter(
-        row => row.invoice && row.invoice.status !== 'cancelled'
+        row =>
+          row.invoice && !['draft', 'cancelled'].includes(row.invoice.status)
       );
 
       const actual = effective.reduce(
@@ -404,7 +413,7 @@ export class InvoicePlanAllocationService {
         plan.status = 'bad_debt';
       } else if (actual <= 0) {
         plan.status = 'pending';
-      } else if (actual + AMOUNT_EPSILON < Number(plan.planned_amount || 0)) {
+      } else if (plan.actual_invoiced_amount < Number(plan.planned_amount || 0)) {
         plan.status = 'partial_invoiced';
       } else {
         plan.status = 'invoiced';

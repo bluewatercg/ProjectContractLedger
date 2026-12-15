@@ -12,7 +12,7 @@
     <div class="card-grid" v-loading="loading">
       <div class="stat-card">
         <div class="stat-card-header">
-          <span class="stat-card-title">支付总数</span>
+          <span class="stat-card-title">支付记录数</span>
           <el-icon class="stat-card-icon"><Money /></el-icon>
         </div>
         <div class="stat-card-value">{{ reportData?.summary.totalCount || 0 }}</div>
@@ -20,7 +20,7 @@
 
       <div class="stat-card">
         <div class="stat-card-header">
-          <span class="stat-card-title">支付总额</span>
+          <span class="stat-card-title">已完成支付金额</span>
           <el-icon class="stat-card-icon"><Wallet /></el-icon>
         </div>
         <div class="stat-card-value">¥{{ formatAmount(reportData?.summary.totalAmount || 0) }}</div>
@@ -82,11 +82,11 @@
           <h3>汇总信息</h3>
           <div class="detail-grid">
             <div class="detail-item">
-              <span class="detail-label">支付总数：</span>
+              <span class="detail-label">支付记录数：</span>
               <span class="detail-value">{{ reportData?.summary.totalCount || 0 }}</span>
             </div>
             <div class="detail-item">
-              <span class="detail-label">支付总额：</span>
+              <span class="detail-label">已完成支付金额：</span>
               <span class="detail-value">¥{{ formatAmount(reportData?.summary.totalAmount || 0) }}</span>
             </div>
           </div>

@@ -208,7 +208,7 @@
                         ¥{{ formatCurrency(row.paidAmount || 0) }}
                         <span class="progress-percent"
                           >{{
-                            getPaymentPercent(row.paidAmount, row.total_amount)
+                            getPaymentPercent(row.paidAmount - (row.overpaidAmount || 0), row.total_amount)
                           }}%</span
                         >
                       </span>
@@ -216,10 +216,15 @@
                   </div>
                   <div
                     class="financial-remaining"
-                    v-if="row.unpaidAmount > 0 || row.uninvoicedAmount > 0"
+                    v-if="row.unpaidAmount > 0 || row.uninvoicedAmount > 0 || row.overpaidAmount > 0"
                   >
                     <span v-if="row.uninvoicedAmount > 0" class="remaining-tag"
-                      >余额 ¥{{ formatCurrency(row.uninvoicedAmount) }}</span
+                      >未开 ¥{{ formatCurrency(row.uninvoicedAmount) }}</span
+                    >
+                    <span
+                      v-if="row.overpaidAmount > 0"
+                      class="remaining-tag"
+                      >超收 ¥{{ formatCurrency(row.overpaidAmount) }}</span
                     >
                     <span
                       v-if="row.unpaidAmount > 0"

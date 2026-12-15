@@ -432,31 +432,32 @@
 
         <div class="stats-container">
           <div class="stat-card stat-card-blue">
-            <div class="stat-label">发票总数</div>
-            <div class="stat-value">{{ invoiceStats.totalCount }}</div>
+            <div class="stat-label">正式发票数</div>
+            <div class="stat-value">{{ contractData.invoiceCount ?? 0 }}</div>
           </div>
           <div class="stat-card stat-card-green">
-            <div class="stat-label">发票总额</div>
+            <div class="stat-label">已开票总额</div>
             <div class="stat-value">
-              ¥{{ formatCurrency(invoiceStats.totalAmount) }}
+              ¥{{ formatCurrency(contractData.invoicedAmount ?? 0) }}
             </div>
           </div>
           <div class="stat-card stat-card-purple">
             <div class="stat-label">未开票总额</div>
             <div class="stat-value">
-              ¥{{ formatCurrency(invoiceStats.uninvoicedAmount) }}
+              ¥{{ formatCurrency(contractData.uninvoicedAmount ?? 0) }}
             </div>
           </div>
           <div class="stat-card stat-card-orange">
             <div class="stat-label">已收款</div>
             <div class="stat-value">
-              ¥{{ formatCurrency(invoiceStats.paidAmount) }}
+              ¥{{ formatCurrency(contractData.paidAmount ?? 0) }}
             </div>
           </div>
           <div class="stat-card stat-card-red">
             <div class="stat-label">未收款</div>
             <div class="stat-value">
-              ¥{{ formatCurrency(invoiceStats.unpaidAmount) }}
+              ¥{{ formatCurrency(contractData.unpaidAmount ?? 0) }}
+              <div v-if="contractData.overpaidAmount" class="text-sm">超收 ¥{{ formatCurrency(contractData.overpaidAmount) }}</div>
             </div>
           </div>
         </div>
@@ -529,15 +530,14 @@
                   </div>
                 </div>
                 <div
-                  v-if="scope.row.status !== 'cancelled'"
+                  v-if="balances.has(scope.row.id)"
                   class="payment-summary"
                 >
-                  已收: ¥{{ formatCurrency(getInvoicePaidAmount(scope.row)) }} /
-                  未收: ¥{{
-                    formatCurrency(
-                      scope.row.total_amount - getInvoicePaidAmount(scope.row)
-                    )
-                  }}
+                  已收 ¥{{ formatCurrency(balances.get(scope.row.id)?.paidAmount ?? 0) }} /
+                  未收 ¥{{ formatCurrency(balances.get(scope.row.id)?.unpaidAmount ?? 0) }}
+                  <span v-if="balances.get(scope.row.id)?.overpaidAmount">
+                    / 超收 ¥{{ formatCurrency(balances.get(scope.row.id)?.overpaidAmount ?? 0) }}
+                  </span>
                 </div>
               </div>
               <div v-else class="text-gray-500 text-sm">暂无收款记录</div>
@@ -621,7 +621,7 @@ const formRef = ref<FormInstance>();
 
 const loading = ref(false);
 const submitting = ref(false);
-const contractData = ref<any>(null);
+const contractData = ref<Contract | null>(null);
 const attachments = ref<Attachment[]>([]);
 const attachmentsLoading = ref(false);
 
@@ -644,44 +644,7 @@ const safeNumber = (value: any): number => {
   return isNaN(num) ? 0 : num;
 };
 
-const invoiceStats = computed(() => {
-  if (
-    !contractData.value?.invoices ||
-    !Array.isArray(contractData.value.invoices)
-  ) {
-    return {
-      totalCount: 0,
-      totalAmount: 0,
-      paidAmount: 0,
-      unpaidAmount: 0,
-      uninvoicedAmount: contractData.value
-        ? safeNumber(contractData.value.total_amount)
-        : 0,
-    };
-  }
-  const invoices = contractData.value.invoices.filter(
-    (invoice) => invoice.status !== "cancelled"
-  );
-  const contractAmount = safeNumber(contractData.value.total_amount);
-  const totalCount = invoices.length;
-  const totalAmount = invoices.reduce(
-    (sum: number, invoice: any) => sum + safeNumber(invoice.total_amount),
-    0
-  );
-  const paidAmount = invoices.reduce(
-    (sum: number, invoice: any) => sum + getInvoicePaidAmount(invoice),
-    0
-  );
-  const unpaidAmount = totalAmount - paidAmount;
-  const uninvoicedAmount = contractAmount - totalAmount;
-  return {
-    totalCount,
-    totalAmount,
-    paidAmount,
-    unpaidAmount,
-    uninvoicedAmount,
-  };
-});
+const balances = computed(() => new Map((contractData.value?.invoiceStats ?? []).map((item) => [item.id, item])));
 
 const form = reactive<CreateContractDto>({
   customer_id: 0,
@@ -813,18 +776,6 @@ const getPaymentMethodText = (method: string) => {
     other: "其他",
   };
   return map[method] || method;
-};
-
-const getInvoicePaidAmount = (invoice: any) => {
-  if (
-    !invoice.payments ||
-    !Array.isArray(invoice.payments) ||
-    invoice.payments.length === 0
-  )
-    return 0;
-  return invoice.payments
-    .filter((p: any) => p.status === "completed")
-    .reduce((sum: number, p: any) => sum + safeNumber(p.amount), 0);
 };
 
 const parseDate = (dateStr: string): Date | null => {

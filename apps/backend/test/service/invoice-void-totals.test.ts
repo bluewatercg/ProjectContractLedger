@@ -61,3 +61,22 @@ describe('calculateFinancialStats excludes cancelled invoices', () => {
     expect(stats.invoiceCount).toBe(1);
   });
 });
+
+describe('contract invoice balances', () => {
+  const service = new ContractService();
+  it('keeps overpayments separate from open invoices and excludes drafts', () => {
+    const stats = service.calculateFinancialStats(makeContract(300, [
+      makeInvoice({ status: 'paid', total_amount: 100, payments: [{ status: 'completed', amount: 200 }] }),
+      makeInvoice({ id: 2, total_amount: 100, payments: [{ status: 'pending', amount: 100 }] }),
+      makeInvoice({ id: 3, total_amount: 100, status: 'draft' }),
+    ]));
+    expect(stats).toMatchObject({ invoicedAmount: 200, paidAmount: 200, unpaidAmount: 100, overpaidAmount: 100, uninvoicedAmount: 100, billingStatus: 'pending_payment' });
+  });
+
+  it('retains one cent collectible after a partial write-off', () => {
+    const stats = service.calculateFinancialStats(makeContract(100, [
+      makeInvoice({total_amount: 100, bad_debt_amount: 10, payments: [{status:'completed', amount: 89.99}]}),
+    ]));
+    expect(stats).toMatchObject({unpaidAmount: 0.01, billingStatus:'pending_payment'});
+  });
+});

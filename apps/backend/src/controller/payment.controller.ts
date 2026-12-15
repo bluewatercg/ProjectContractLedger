@@ -11,7 +11,7 @@ import {
 } from '@midwayjs/decorator';
 import { Context } from '@midwayjs/koa';
 import { Validate } from '@midwayjs/validate';
-import { PaymentService } from '../service/payment.service';
+import { OverpaymentError, PaymentService } from '../service/payment.service';
 import {
   CreatePaymentDto,
   UpdatePaymentDto,
@@ -54,7 +54,8 @@ export class PaymentController {
       // 验证发票属于当前 kit
       if (createPaymentDto.invoice_id) {
         const invoice = await this.paymentService.getInvoiceById(
-          createPaymentDto.invoice_id
+          createPaymentDto.invoice_id,
+          kitId
         );
         if (!invoice || invoice.kit_id !== kitId) {
           return {
@@ -80,7 +81,7 @@ export class PaymentController {
       return {
         success: false,
         message: error.message || '支付记录创建失败',
-        code: 400,
+        code: error instanceof OverpaymentError ? 409 : 400,
       };
     }
   }
@@ -170,7 +171,8 @@ export class PaymentController {
       // 若更换发票，验证新发票属于当前 kit
       if (updatePaymentDto.invoice_id) {
         const invoice = await this.paymentService.getInvoiceById(
-          updatePaymentDto.invoice_id
+          updatePaymentDto.invoice_id,
+          kitId
         );
         if (!invoice || invoice.kit_id !== kitId) {
           return {
@@ -215,7 +217,7 @@ export class PaymentController {
       return {
         success: false,
         message: error.message || '支付记录信息更新失败',
-        code: 400,
+        code: error instanceof OverpaymentError ? 409 : 400,
       };
     }
   }
@@ -267,7 +269,10 @@ export class PaymentController {
         };
       }
 
-      const invoice = await this.paymentService.getInvoiceById(invoiceId);
+      const invoice = await this.paymentService.getInvoiceById(
+        invoiceId,
+        kitId
+      );
       if (!invoice || invoice.kit_id !== kitId) {
         return {
           success: false,
@@ -277,7 +282,8 @@ export class PaymentController {
       }
 
       const payments = await this.paymentService.getPaymentsByInvoiceId(
-        invoiceId
+        invoiceId,
+        kitId
       );
       return {
         success: true,

@@ -1,9 +1,10 @@
-import { Provide, Config } from '@midwayjs/core';
+import { Provide, Config, Inject } from '@midwayjs/core';
 import { InjectEntityModel, InjectDataSource } from '@midwayjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { InvoiceAttachment } from '../entity/invoice-attachment.entity';
 import { Invoice } from '../entity/invoice.entity';
 import { CreateAttachmentDto, AttachmentResponse } from '../interface';
+import { InvoiceService } from './invoice.service';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -14,6 +15,9 @@ export class InvoiceAttachmentService {
 
   @InjectEntityModel(Invoice)
   invoiceRepository: Repository<Invoice>;
+
+  @Inject()
+  invoiceService: InvoiceService;
 
   @Config('upload')
   uploadConfig: any;
@@ -43,6 +47,11 @@ export class InvoiceAttachmentService {
         ...attachmentData,
       });
       const saved = await manager.save(InvoiceAttachment, attachment);
+      await this.invoiceService.updateInvoiceStatusByAttachments(
+        invoice,
+        true,
+        manager
+      );
       return {
         attachment_id: saved.attachment_id,
         file_name: saved.file_name,
@@ -101,12 +110,14 @@ export class InvoiceAttachmentService {
    */
   async deleteAttachment(
     attachmentId: number,
-    kitId: number
+    kitId: number,
+    invoiceId?: number
   ): Promise<{ deleted: boolean; filePath: string | null }> {
     if (!kitId) throw new Error('请登录并选择当前套账');
     return await this.dataSource.transaction(async manager => {
       const attachment = await manager.findOne(InvoiceAttachment, {
-        where: { attachment_id: attachmentId },
+        where: { attachment_id: attachmentId, invoice_id: invoiceId },
+        lock: { mode: 'pessimistic_write' },
       });
       if (!attachment) return { deleted: false, filePath: null };
       const invoice = await manager.findOne(Invoice, {
@@ -117,6 +128,14 @@ export class InvoiceAttachmentService {
       if (invoice.status === 'cancelled')
         throw new Error('已作废发票不可删除附件');
       await manager.remove(InvoiceAttachment, attachment);
+      const remaining = await manager.count(InvoiceAttachment, {
+        where: { invoice_id: invoice.id },
+      });
+      await this.invoiceService.updateInvoiceStatusByAttachments(
+        invoice,
+        remaining > 0,
+        manager
+      );
       return { deleted: true, filePath: attachment.file_path };
     });
   }

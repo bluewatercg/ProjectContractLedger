@@ -1,4 +1,12 @@
 import { Provide, Inject } from '@midwayjs/core';
+import { Invoice } from '../entity/invoice.entity';
+import { businessDay } from '../utils/contract-lifecycle';
+import {
+  cents,
+  completedReceipt,
+  issuedInvoice,
+} from '../utils/invoice-summary';
+
 import { CustomerService } from './customer.service';
 import { ContractService } from './contract.service';
 import { InvoiceService } from './invoice.service';
@@ -118,11 +126,9 @@ export class StatisticsService {
       summary: {
         totalRevenue: contractStats.totalAmount,
         invoicedAmount: invoiceStats.totalAmount,
-        paidAmount: paymentStats.totalAmount,
-        unpaidAmount: Math.max(
-          0,
-          invoiceStats.totalAmount - paymentStats.totalAmount
-        ),
+        paidAmount: invoiceStats.paidAmount,
+        unpaidAmount: invoiceStats.unpaidAmount,
+        overpaidAmount: invoiceStats.overpaidAmount,
         uninvoicedAmount: Math.max(
           0,
           contractStats.totalAmount - invoiceStats.totalAmount
@@ -211,7 +217,7 @@ export class StatisticsService {
       .select("DATE_FORMAT(invoice.issue_date, '%Y-%m')", 'month')
       .addSelect('SUM(invoice.total_amount)', 'total')
       .where('YEAR(invoice.issue_date) = :year', { year })
-      .andWhere('invoice.status != :cancelled', { cancelled: 'cancelled' });
+      .andWhere(issuedInvoice);
 
     if (kitId) {
       invoiceQuery.andWhere('invoice.kit_id = :kitId', { kitId });
@@ -225,12 +231,11 @@ export class StatisticsService {
     // 统计支付总计（实收）
     const paymentQuery = this.paymentService.paymentRepository
       .createQueryBuilder('payment')
-      .innerJoin('payment.invoice', 'invoice')
+      .innerJoin('payment.invoice', 'invoice', completedReceipt)
       .select("DATE_FORMAT(payment.payment_date, '%Y-%m')", 'month')
       .addSelect('SUM(payment.amount)', 'total')
       .where('YEAR(payment.payment_date) = :year', { year })
-      .andWhere("payment.status = 'completed'")
-      .andWhere("invoice.status <> 'cancelled'");
+      .andWhere(issuedInvoice);
 
     if (kitId) {
       paymentQuery.andWhere('payment.kit_id = :kitId', { kitId });
@@ -274,7 +279,7 @@ export class StatisticsService {
       .select('customer.name', 'name')
       .addSelect('SUM(invoice.total_amount)', 'total')
       .where('YEAR(invoice.issue_date) = :year', { year })
-      .andWhere('invoice.status != :cancelled', { cancelled: 'cancelled' });
+      .andWhere(issuedInvoice);
 
     if (kitId) {
       query.andWhere('invoice.kit_id = :kitId', { kitId });
@@ -301,32 +306,23 @@ export class StatisticsService {
   ): Promise<any> {
     const stats = await this.contractService.getContractStats(year, kitId);
 
-    return [
-      {
-        status: '草稿',
-        count: stats.draft,
-        percentage:
-          stats.total > 0
-            ? ((stats.draft / stats.total) * 100).toFixed(1)
-            : '0.0',
-      },
-      {
-        status: '执行中',
-        count: stats.active,
-        percentage:
-          stats.total > 0
-            ? ((stats.active / stats.total) * 100).toFixed(1)
-            : '0.0',
-      },
-      {
-        status: '已完成',
-        count: stats.completed,
-        percentage:
-          stats.total > 0
-            ? ((stats.completed / stats.total) * 100).toFixed(1)
-            : '0.0',
-      },
-    ];
+    const labels = {
+      draft: '草稿',
+      pending: '待生效',
+      active: '执行中',
+      expired: '已到期',
+      completed: '已完成',
+      cancelled: '已取消',
+      expired_non_renewed: '到期未续签',
+      conflict: '状态冲突',
+    };
+    return Object.entries(labels).map(([key, status]) => ({
+      status,
+      count: stats[key] || 0,
+      percentage: stats.total
+        ? (((stats[key] || 0) / stats.total) * 100).toFixed(1)
+        : '0.0',
+    }));
   }
 
   /**
@@ -338,40 +334,21 @@ export class StatisticsService {
   ): Promise<any> {
     const stats = await this.invoiceService.getInvoiceStats(year, kitId);
 
-    return [
-      {
-        status: '草稿',
-        count: stats.draft,
-        percentage:
-          stats.total > 0
-            ? ((stats.draft / stats.total) * 100).toFixed(1)
-            : '0.0',
-      },
-      {
-        status: '已发送',
-        count: stats.sent,
-        percentage:
-          stats.total > 0
-            ? ((stats.sent / stats.total) * 100).toFixed(1)
-            : '0.0',
-      },
-      {
-        status: '已支付',
-        count: stats.paid,
-        percentage:
-          stats.total > 0
-            ? ((stats.paid / stats.total) * 100).toFixed(1)
-            : '0.0',
-      },
-      {
-        status: '逾期',
-        count: stats.overdue,
-        percentage:
-          stats.total > 0
-            ? ((stats.overdue / stats.total) * 100).toFixed(1)
-            : '0.0',
-      },
-    ];
+    const labels = {
+      draft: '草稿',
+      sent: '已开票',
+      paid: '已支付',
+      overdue: '逾期',
+      badDebt: '坏账',
+      cancelled: '已作废',
+    };
+    return Object.entries(labels).map(([key, status]) => ({
+      status,
+      count: stats[key] || 0,
+      percentage: stats.total
+        ? (((stats[key] || 0) / stats.total) * 100).toFixed(1)
+        : '0.0',
+    }));
   }
 
   /**
@@ -386,16 +363,63 @@ export class StatisticsService {
    * 获取逾期发票提醒
    */
   async getOverdueInvoicesAlert(kitId?: number): Promise<any> {
-    const overdueInvoices = await this.invoiceService.getOverdueInvoices(kitId);
-
+    const invoices = await this.receivableQuery(kitId)
+      .andWhere('invoice.due_date < :today', { today: businessDay() })
+      .orderBy('invoice.due_date', 'ASC')
+      .getMany();
+    const overdueInvoices = invoices
+      .map(invoice => {
+        const unpaidAmount = this.outstanding(invoice);
+        const { payments, ...details } = invoice;
+        return { ...details, unpaidAmount };
+      })
+      .filter(invoice => invoice.unpaidAmount > 0);
     return {
       count: overdueInvoices.length,
-      totalAmount: overdueInvoices.reduce(
-        (sum, invoice) => sum + Number(invoice.total_amount),
-        0
-      ),
+      totalAmount:
+        overdueInvoices.reduce(
+          (sum, invoice) => sum + cents(invoice.unpaidAmount),
+          0
+        ) / 100,
       invoices: overdueInvoices.slice(0, 5),
     };
+  }
+
+  private receivableQuery(kitId?: number) {
+    // 查询所有未完全付清的发票
+    const queryBuilder = this.invoiceService.invoiceRepository
+      .createQueryBuilder('invoice')
+      .leftJoinAndSelect('invoice.payments', 'payment', completedReceipt)
+      .leftJoinAndSelect(
+        'invoice.contract',
+        'contract',
+        'contract.kit_id = invoice.kit_id'
+      )
+      .leftJoinAndSelect(
+        'contract.customer',
+        'customer',
+        'customer.kit_id = invoice.kit_id'
+      )
+      .where(issuedInvoice);
+
+    if (kitId) {
+      queryBuilder.andWhere('invoice.kit_id = :kitId', { kitId });
+    }
+
+    return queryBuilder;
+  }
+
+  private outstanding(invoice: Invoice) {
+    const received = invoice.payments.reduce(
+      (sum, payment) => sum + cents(payment.amount),
+      0
+    );
+    return (
+      (cents(invoice.total_amount) -
+        cents(invoice.bad_debt_amount) -
+        received) /
+      100
+    );
   }
 
   /**
@@ -438,18 +462,7 @@ export class StatisticsService {
    * 获取账龄分析汇总
    */
   async getAgingAnalysis(year?: number, kitId?: number): Promise<any> {
-    // 查询所有未完全付清的发票
-    const queryBuilder = this.invoiceService.invoiceRepository
-      .createQueryBuilder('invoice')
-      .leftJoinAndSelect('invoice.payments', 'payment')
-      .leftJoinAndSelect('invoice.contract', 'contract')
-      .leftJoinAndSelect('contract.customer', 'customer')
-      .where('invoice.status != :cancelled', { cancelled: 'cancelled' });
-
-    if (kitId) {
-      queryBuilder.andWhere('invoice.kit_id = :kitId', { kitId });
-    }
-
+    const queryBuilder = this.receivableQuery(kitId);
     if (year) {
       queryBuilder.andWhere('YEAR(invoice.issue_date) = :year', { year });
     }
@@ -460,12 +473,7 @@ export class StatisticsService {
     const today = new Date();
     const agingData = invoices
       .map(invoice => {
-        // 计算已支付金额
-        const paidAmount = (invoice.payments || [])
-          .filter(p => p.status === 'completed')
-          .reduce((sum, p) => sum + Number(p.amount), 0);
-
-        const unpaidAmount = Number(invoice.total_amount) - paidAmount;
+        const unpaidAmount = this.outstanding(invoice);
 
         // 只统计未付清的发票
         if (unpaidAmount <= 0) return null;
@@ -486,14 +494,12 @@ export class StatisticsService {
     const summary = this.aggregateByBucket(agingData);
 
     // 计算总计
-    const totalUnpaid = agingData.reduce(
-      (sum, item) => sum + item.unpaidAmount,
-      0
-    );
+    const totalUnpaid =
+      agingData.reduce((sum, item) => sum + cents(item.unpaidAmount), 0) / 100;
 
     // 统计涉及的客户数
     const uniqueCustomers = new Set(
-      agingData.map(d => d.invoice.contract.customer.id)
+      agingData.map(d => d.invoice.contract?.customer?.id).filter(Boolean)
     );
 
     return {
@@ -545,14 +551,13 @@ export class StatisticsService {
       '90+': 'high',
     };
 
-    const totalAmount = agingData.reduce(
-      (sum, item) => sum + item.unpaidAmount,
-      0
-    );
+    const totalAmount =
+      agingData.reduce((sum, item) => sum + cents(item.unpaidAmount), 0) / 100;
 
     return buckets.map(bucket => {
       const items = agingData.filter(item => item.bucket === bucket);
-      const amount = items.reduce((sum, item) => sum + item.unpaidAmount, 0);
+      const amount =
+        items.reduce((sum, item) => sum + cents(item.unpaidAmount), 0) / 100;
 
       return {
         bucket,

@@ -69,6 +69,16 @@ const voidInvoice = (
 ) => service.voidInvoice(7, reason, kitId, 9);
 
 describe('invoice void lifecycle', () => {
+  it('refreshes plans on a status-only update', async () => {
+    const { service } = setup({ status: 'draft' });
+    const recalc = jest.spyOn(
+      service.invoicePlanAllocationService,
+      'recalcPlansForInvoice'
+    );
+    await service.updateInvoice(7, { status: 'sent' }, 1);
+    expect(recalc).toHaveBeenCalledWith(7, expect.anything(), 1);
+  });
+
   it('retains the original amount and first audit record on a repeated request', async () => {
     const { service, invoice } = setup();
     const result = await voidInvoice(service, ' 票面错误 ');

@@ -181,6 +181,7 @@ export interface Contract {
   invoicedAmount?: number
   uninvoicedAmount?: number
   paidAmount?: number
+  overpaidAmount?: number
   unpaidAmount?: number
   badDebtAmount?: number
   invoiceCount?: number
@@ -191,6 +192,8 @@ export interface Contract {
     invoice_number: string
     total_amount: number
     paidAmount: number
+    unpaidAmount: number
+    overpaidAmount: number
     status: string
   }>
 }
@@ -317,6 +320,8 @@ export interface Payment {
 }
 
 export interface CreatePaymentDto {
+  confirm_overpayment?: boolean
+  notes?: string
   invoice_id: number
   amount: number
   payment_date: string
@@ -395,9 +400,11 @@ export interface DashboardStats {
     sent: number
     paid: number
     overdue: number
+    overdueCount: number
     totalAmount: number
     paidAmount: number
     unpaidAmount: number
+    overpaidAmount: number
   }
   payments: {
     total: number
@@ -411,6 +418,7 @@ export interface DashboardStats {
     invoicedAmount: number
     paidAmount: number
     unpaidAmount: number
+    overpaidAmount: number
     uninvoicedAmount: number
     activeCustomers: number
     activeContracts: number
@@ -544,6 +552,7 @@ export interface InvoiceReportData {
     paidCount: number
     paidAmount: number
     unpaidAmount: number
+    overpaidAmount: number
     overdueCount: number
     overdueAmount: number
   }
