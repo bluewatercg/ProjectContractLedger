@@ -21,11 +21,14 @@
               <el-icon><Search /></el-icon>
             </template>
           </el-input>
-          <el-select v-model="statusFilter" placeholder="状态筛选" style="width: 140px" @change="handleFilter">
+          <el-select v-model="statusFilter" placeholder="状态筛选" style="width: 165px" @change="handleFilter">
             <el-option label="全部" value="" />
-            <el-option label="履约中" value="active" />
-            <el-option label="历史合作" value="inactive" />
-            <el-option label="停用" value="dormant" />
+            <el-option
+              v-for="(option, value) in cooperationOptions"
+              :key="value"
+              :label="option.label"
+              :value="value"
+            />
           </el-select>
         </div>
       </div>
@@ -47,11 +50,11 @@
         <el-table-column prop="contact_person" label="联系人" />
         <el-table-column prop="phone" label="电话" />
         <el-table-column prop="email" label="邮箱" />
-        <el-table-column prop="status" label="状态" width="110">
+        <el-table-column prop="cooperation_status" label="合作状态" width="140">
           <template #default="{ row }">
-            <el-tooltip :content="getStatusTooltip(row)" placement="top">
-              <el-tag :type="getStatusType(row)">
-                {{ getStatusLabel(row) }}
+            <el-tooltip :content="cooperation(row).hint" placement="top">
+              <el-tag :type="cooperation(row).type">
+                {{ cooperation(row).label }}
               </el-tag>
             </el-tooltip>
           </template>
@@ -91,6 +94,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { customerApi } from '@/api'
 import { useKitStore } from '@/stores/kit'
 import type { Customer } from '@/api/types'
+import { cooperation, cooperationOptions } from './cooperation'
 import SkeletonLoader from '@/components/SkeletonLoader.vue'
 
 const router = useRouter()
@@ -124,48 +128,7 @@ const getKitName = (kitId: number) => {
 
 // 格式化日期
 const formatDate = (dateString: string) => {
-  return new Date(dateString).toLocaleDateString('zh-CN')
-}
-
-// 状态展示：根据 status + last_contract_end_date 计算
-// - active → 履约中
-// - inactive + last_contract_end_date 在近1年内 → 历史合作
-// - inactive + last_contract_end_date 超过1年 → 停用
-// - inactive + last_contract_end_date 为 null → 未合作（从未有过合同）
-const getStatusType = (row: Customer): 'success' | 'warning' | 'danger' | 'info' => {
-  if (row.status === 'active') return 'success'
-  if (row.last_contract_end_date) {
-    const end = new Date(row.last_contract_end_date)
-    const oneYearAgo = new Date()
-    oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1)
-    return end >= oneYearAgo ? 'warning' : 'danger'
-  }
-  return 'info'
-}
-
-const getStatusLabel = (row: Customer): string => {
-  if (row.status === 'active') return '履约中'
-  if (row.last_contract_end_date) {
-    const end = new Date(row.last_contract_end_date)
-    const oneYearAgo = new Date()
-    oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1)
-    return end >= oneYearAgo ? '历史合作' : '停用'
-  }
-  return '未合作'
-}
-
-const getStatusTooltip = (row: Customer): string => {
-  if (row.status === 'active') return '当前有正在履约的合同'
-  if (row.last_contract_end_date) {
-    const end = new Date(row.last_contract_end_date)
-    const oneYearAgo = new Date()
-    oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1)
-    if (end >= oneYearAgo) {
-      return `最后合同于 ${formatDate(row.last_contract_end_date)} 到期，1年内未续约`
-    }
-    return `最后合同于 ${formatDate(row.last_contract_end_date)} 到期，超过1年未续约`
-  }
-  return '从未有过合同'
+  return new Date(dateString).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai' })
 }
 
 // 获取客户列表

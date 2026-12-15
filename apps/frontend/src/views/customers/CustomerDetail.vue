@@ -19,11 +19,11 @@
         <el-descriptions-item label="银行账户">{{ customer.bank_account || '-' }}</el-descriptions-item>
         <el-descriptions-item label="开户银行" :span="2">{{ customer.bank_name || '-' }}</el-descriptions-item>
         <el-descriptions-item label="状态">
-          <el-tag :type="getStatusType">
-            {{ getStatusLabel }}
+          <el-tag :type="cooperation(customer).type">
+            {{ cooperation(customer).label }}
           </el-tag>
           <span v-if="customer.last_contract_end_date" class="status-detail">
-            最后合同到期日：{{ formatDate(customer.last_contract_end_date) }}
+            最后合同到期日：{{ formatDateOnly(customer.last_contract_end_date) }}
           </span>
         </el-descriptions-item>
         <el-descriptions-item label="创建时间">{{ formatDate(customer.created_at) }}</el-descriptions-item>
@@ -89,6 +89,7 @@ import { Plus } from '@element-plus/icons-vue'
 import { customerApi, contractApi } from '@/api'
 import { useKitStore } from '@/stores/kit'
 import type { Customer } from '@/api/types'
+import { cooperation } from './cooperation'
 import CustomerContractGroups from '@/components/CustomerContractGroups.vue'
 
 const router = useRouter()
@@ -109,16 +110,11 @@ const contractHistoryStats = computed(() => {
   const totalAmount = contracts.reduce((sum, contract) => {
     return sum + Number(contract.total_amount || 0)
   }, 0)
-  const activeCount = contracts.filter(contract => contract.status === 'active').length
-  const sortedByEndDate = [...contracts]
-    .filter(contract => contract.end_date)
-    .sort((a, b) => new Date(a.end_date).getTime() - new Date(b.end_date).getTime())
-  const today = new Date()
-  const nearestUpcoming =
-    sortedByEndDate.find(contract => new Date(contract.end_date) >= today) ||
-    sortedByEndDate[sortedByEndDate.length - 1]
-  const nearestEndLabel = nearestUpcoming
-    ? `${nearestUpcoming.contract_number}（${formatDateOnly(nearestUpcoming.end_date)}）`
+  const activeCount = customer.value?.active_contract_count ?? 0
+  const end = customer.value?.nearest_contract_end_date
+  const number = customer.value?.nearest_contract_number
+  const nearestEndLabel = end
+    ? number ? `${number}（${formatDateOnly(end)}）` : formatDateOnly(end)
     : '-'
 
   return {
@@ -131,38 +127,13 @@ const contractHistoryStats = computed(() => {
   }
 })
 
-// 状态展示计算
-const getStatusType = computed(() => {
-  if (!customer.value) return 'info'
-  if (customer.value.status === 'active') return 'success'
-  if (customer.value.last_contract_end_date) {
-    const end = new Date(customer.value.last_contract_end_date)
-    const oneYearAgo = new Date()
-    oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1)
-    return end >= oneYearAgo ? 'warning' : 'danger'
-  }
-  return 'info'
-})
-
-const getStatusLabel = computed(() => {
-  if (!customer.value) return '-'
-  if (customer.value.status === 'active') return '履约中'
-  if (customer.value.last_contract_end_date) {
-    const end = new Date(customer.value.last_contract_end_date)
-    const oneYearAgo = new Date()
-    oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1)
-    return end >= oneYearAgo ? '历史合作' : '停用'
-  }
-  return '未合作'
-})
-
 // 格式化日期
 const formatDate = (dateString: string) => {
   return new Date(dateString).toLocaleString('zh-CN')
 }
 
 const formatDateOnly = (dateString: string) => {
-  return new Date(dateString).toLocaleDateString('zh-CN')
+  return new Date(dateString).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai' })
 }
 
 const formatCurrency = (amount: number) => {

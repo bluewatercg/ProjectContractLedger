@@ -56,6 +56,10 @@ export interface LoginResponse {
 
 // 客户相关类型
 export interface Customer {
+  cooperation_status?: 'active' | 'pending' | 'expired' | 'conflict' | 'draft_pending' | 'inactive' | 'dormant' | 'none'
+  active_contract_count?: number
+  nearest_contract_number?: string | null
+  nearest_contract_end_date?: string | null
   id: number
   name: string
   contact_person?: string
@@ -143,6 +147,7 @@ export interface ContractInvoicePlan {
 }
 
 export interface Contract {
+  lifecycle_status?: string
   id: number
   contract_number: string
   customer_id: number

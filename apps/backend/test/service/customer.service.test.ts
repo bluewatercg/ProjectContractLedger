@@ -13,6 +13,11 @@ const customerSchema = new EntitySchema<Customer>({
     id: { type: Number, primary: true },
     kit_id: { type: Number },
     name: { type: String },
+    contact_person: { type: String, nullable: true },
+    phone: { type: String, nullable: true },
+    email: { type: String, nullable: true },
+    address: { type: String, nullable: true },
+    updated_at: { type: 'datetime', nullable: true },
     status: { type: String },
     last_contract_end_date: { type: 'datetime', nullable: true },
     created_at: { type: 'datetime', createDate: true },
@@ -33,6 +38,7 @@ const contractSchema = new EntitySchema<Contract>({
     title: { type: String, nullable: true },
     project_owner: { type: String, nullable: true },
     status: { type: String, default: 'draft' },
+    start_date: { type: 'datetime', nullable: true },
     end_date: { type: 'datetime', nullable: true },
   },
   relations: {
@@ -44,7 +50,8 @@ const contractSchema = new EntitySchema<Contract>({
 const invoiceSchema = new EntitySchema<Invoice>({
   name: 'Invoice',
   target: Invoice,
-  columns: { id: { type: Number, primary: true }, contract_id: { type: Number } },
+  columns: { id: { type: Number, primary: true }, contract_id: { type: Number },
+    kit_id: { type: Number }, status: { type: String }, total_amount: { type: Number } },
   relations: {
     contract: { type: 'many-to-one', target: 'Contract', joinColumn: { name: 'contract_id' } },
     payments: { type: 'one-to-many', target: 'Payment', inverseSide: 'invoice' },
@@ -54,7 +61,8 @@ const invoiceSchema = new EntitySchema<Invoice>({
 const paymentSchema = new EntitySchema<Payment>({
   name: 'Payment',
   target: Payment,
-  columns: { id: { type: Number, primary: true }, invoice_id: { type: Number } },
+  columns: { id: { type: Number, primary: true }, invoice_id: { type: Number },
+    kit_id: { type: Number }, status: { type: String }, amount: { type: Number } },
   relations: {
     invoice: { type: 'many-to-one', target: 'Invoice', joinColumn: { name: 'invoice_id' } },
   },
@@ -176,5 +184,68 @@ describe('customer cooperation status', () => {
     await expect(service.getCustomerStats(1)).resolves.toEqual({
       total: 5, active: 2, inactive: 3,
     });
+  });
+
+  it('uses the China business day for cooperation, filters and nearest active expiry', async () => {
+    jest.setSystemTime(new Date('2026-12-14T16:01:00Z'));
+    const today = new Date('2026-12-15');
+    const tomorrow = new Date('2026-12-16');
+    const states = ['active', 'pending', 'expired', 'conflict', 'draft_pending', 'inactive', 'dormant', 'none'];
+    await service.customerRepository.insert(states.map((name, index) => ({
+      id: index + 10, kit_id: 3, name, status: 'active',
+    })));
+    await db.getRepository(Contract).insert([
+      { kit_id: 3, customer_id: 10, status: 'active', contract_number: 'TODAY', start_date: today, end_date: today },
+      { kit_id: 3, customer_id: 10, status: 'active', end_date: futureEnd },
+      { kit_id: 3, customer_id: 10, status: 'draft', end_date: recentEnd },
+      { kit_id: 3, customer_id: 11, status: 'active', start_date: tomorrow, end_date: futureEnd },
+      { kit_id: 3, customer_id: 12, status: 'active', end_date: new Date('2026-12-14') },
+      { kit_id: 3, customer_id: 13, status: 'completed', end_date: futureEnd },
+      { kit_id: 3, customer_id: 14, status: 'completed', end_date: oldEnd },
+      { kit_id: 3, customer_id: 14, status: 'draft', end_date: futureEnd },
+      { kit_id: 3, customer_id: 15, status: 'completed', end_date: new Date('2025-12-15') },
+      { kit_id: 3, customer_id: 16, status: 'completed', end_date: new Date('2025-12-14') },
+      { kit_id: 3, customer_id: 17, status: 'draft', end_date: tomorrow },
+      { kit_id: 3, customer_id: 17, status: 'cancelled', end_date: tomorrow },
+      { kit_id: 2, customer_id: 17, status: 'active', end_date: tomorrow },
+    ]);
+    for (const [index, status] of states.entries()) {
+      const expected = { id: index + 10, cooperation_status: status,
+        status: index === 0 ? 'active' : 'inactive',
+        active_contract_count: index === 0 ? 2 : 0,
+        nearest_contract_end_date: index === 0 ? today : null,
+      };
+      const page = await service.getCustomers({ status }, 3);
+      expect(page.total).toBe(1);
+      expect(page.items).toMatchObject([expected]);
+      expect(await service.getCustomersByStatus(status, 3)).toMatchObject([expected]);
+      expect(await service.getCustomerById(index + 10, 3)).toMatchObject(expected);
+    }
+    expect((await service.getCustomerById(10, 3)).nearest_contract_number).toBe('TODAY');
+    expect((await service.getCustomerById(17, 3)).contracts).toHaveLength(2);
+    expect((await service.getCustomers({ hasActiveContracts: true }, 3)).items).toMatchObject([{ id: 10 }]);
+    expect(await service.getActiveCustomersCount(3)).toBe(1);
+    expect(await service.getCustomerStats(3)).toEqual({ total: 8, active: 1, inactive: 7 });
+  });
+
+  it('filters unpaid invoices individually and ignores drafts and other kits', async () => {
+    await db.getRepository(Invoice).insert([
+      { id: 1, kit_id: 1, contract_id: 1, status: 'sent', total_amount: 100 },
+      { id: 2, kit_id: 1, contract_id: 2, status: 'overdue', total_amount: 100 },
+      { id: 3, kit_id: 1, contract_id: 3, status: 'draft', total_amount: 100 },
+      { id: 4, kit_id: 2, contract_id: 8, status: 'sent', total_amount: 100 },
+      { id: 5, kit_id: 1, contract_id: 2, status: 'sent', total_amount: 100 },
+    ]);
+    await db.getRepository(Payment).insert([
+      { id: 1, kit_id: 1, invoice_id: 1, status: 'completed', amount: 50 },
+      { id: 2, kit_id: 1, invoice_id: 1, status: 'completed', amount: 50 },
+      { id: 3, kit_id: 2, invoice_id: 2, status: 'completed', amount: 100 },
+      { id: 4, kit_id: 1, invoice_id: 5, status: 'completed', amount: 200 },
+    ]);
+    const page = await service.getCustomers({ hasUnpaidInvoices: true }, 1);
+    expect(page.total).toBe(1);
+    expect(page.items).toMatchObject([{ id: 2 }]);
+    const detail = await service.getCustomerById(2, 1);
+    expect(detail.contracts[0].invoices.find((invoice: Invoice) => invoice.id === 2).payments).toEqual([]);
   });
 });

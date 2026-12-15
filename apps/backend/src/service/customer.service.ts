@@ -9,13 +9,17 @@ import {
   PaginationQuery,
   PaginationResult,
 } from '../interface';
+import { businessDay, lifecycleSql } from '../utils/contract-lifecycle';
 
-const cooperationContracts = ['active', 'completed', 'expired_non_renewed'];
-
-interface CustomerContractSummary {
-  active: string;
-  lastEnd: string;
-}
+const cooperationStatus = `CASE
+  WHEN cooperation.active_count > 0 THEN 'active'
+  WHEN cooperation.pending_count > 0 THEN 'pending'
+  WHEN cooperation.expired_count > 0 THEN 'expired'
+  WHEN cooperation.conflict_count > 0 THEN 'conflict'
+  WHEN cooperation.history_count > 0 AND cooperation.draft_count > 0 THEN 'draft_pending'
+  WHEN DATE(cooperation.last_end) < :oneYearAgo THEN 'dormant'
+  WHEN cooperation.history_count > 0 THEN 'inactive'
+  ELSE 'none' END`;
 
 @Provide()
 export class CustomerService {
@@ -51,53 +55,96 @@ export class CustomerService {
     return savedCustomer;
   }
 
-  private customerContractSummary(
-    query: SelectQueryBuilder<Customer>
-  ): CustomerContractSummary {
+  private cooperationQuery(kitId?: number) {
+    const query = this.customerRepository.createQueryBuilder('customer');
+    const today = businessDay();
+    const cutoff = new Date(today);
+    cutoff.setUTCFullYear(cutoff.getUTCFullYear() - 1);
     const contracts = query
       .subQuery()
-      .from(Contract, 'cooperation_contract')
-      .where('cooperation_contract.customer_id = customer.id')
-      .andWhere('cooperation_contract.kit_id = customer.kit_id');
-
-    const activeContract = contracts
-      .clone()
-      .select('1')
-      .andWhere("cooperation_contract.status = 'active'");
-
-    return {
-      active: `EXISTS ${activeContract.getQuery()}`,
-      lastEnd: contracts
-        .select('MAX(cooperation_contract.end_date)')
-        .andWhere('cooperation_contract.status IN (:...cooperationStatuses)')
-        .getQuery(),
-    };
+      .select('c.kit_id', 'kit_id')
+      .addSelect('c.customer_id', 'customer_id')
+      .addSelect('c.end_date', 'end_date')
+      .addSelect(lifecycleSql('c'), 'state')
+      .from(Contract, 'c')
+      .where("c.status <> 'cancelled'");
+    if (kitId) {
+      query.where('customer.kit_id = :kitId', { kitId });
+      contracts.andWhere('c.kit_id = :kitId');
+    }
+    const summary = query
+      .subQuery()
+      .select('d.kit_id', 'kit_id')
+      .addSelect('d.customer_id', 'customer_id')
+      .addSelect(
+        "MAX(CASE WHEN d.state <> 'draft' THEN d.end_date END)",
+        'last_end'
+      )
+      .addSelect(
+        "MIN(CASE WHEN d.state = 'active' THEN d.end_date END)",
+        'nearest_end'
+      )
+      .addSelect(
+        "COUNT(CASE WHEN d.state IN ('completed', 'expired_non_renewed') THEN 1 END)",
+        'history_count'
+      )
+      .from(contracts.getQuery(), 'd')
+      .groupBy('d.kit_id, d.customer_id');
+    for (const state of ['active', 'pending', 'expired', 'conflict', 'draft']) {
+      summary.addSelect(
+        `COUNT(CASE WHEN d.state = '${state}' THEN 1 END)`,
+        `${state}_count`
+      );
+    }
+    return query
+      .leftJoin(
+        summary.getQuery(),
+        'cooperation',
+        'cooperation.customer_id = customer.id AND cooperation.kit_id = customer.kit_id'
+      )
+      .setParameters({ today, oneYearAgo: cutoff.toISOString().slice(0, 10) });
   }
 
   private async readCustomerPage(
-    query: SelectQueryBuilder<Customer>,
-    summary: CustomerContractSummary
+    query: SelectQueryBuilder<Customer>
   ): Promise<Customer[]> {
     const { entities, raw } = await query
-      .addSelect(
-        `CASE WHEN ${summary.active} THEN 'active' ELSE 'inactive' END`,
-        'cooperation_status'
-      )
-      .addSelect(summary.lastEnd, 'cooperation_last_end')
-      .setParameter('cooperationStatuses', cooperationContracts)
+      .addSelect(cooperationStatus, 'cooperation_status')
+      .addSelect('cooperation.last_end', 'cooperation_last_end')
+      .addSelect('cooperation.nearest_end', 'nearest_end')
+      .addSelect('cooperation.active_count', 'active_count')
       .getRawAndEntities<{
         customer_id: number;
         cooperation_status: string;
         cooperation_last_end: Date | string | null;
+        nearest_end: Date | string | null;
+        active_count: number | string | null;
+        nearest_number?: string | null;
       }>();
 
     const byId = new Map<number, (typeof raw)[number]>();
-    for (const row of raw) byId.set(row.customer_id, row);
+    for (const row of raw) {
+      if (!byId.has(row.customer_id) || row.nearest_number)
+        byId.set(row.customer_id, row);
+    }
     const { driver } = this.customerRepository.manager.connection;
-    const endDateColumn = this.customerRepository.metadata.findColumnWithPropertyName('last_contract_end_date')!;
+    const endDateColumn =
+      this.customerRepository.metadata.findColumnWithPropertyName(
+        'last_contract_end_date'
+      )!;
     for (const customer of entities) {
       const row = byId.get(customer.id)!;
-      customer.status = row.cooperation_status;
+      customer.status =
+        row.cooperation_status === 'active' ? 'active' : 'inactive';
+      Object.assign(customer, {
+        cooperation_status: row.cooperation_status,
+        nearest_contract_number: row.nearest_number,
+        active_contract_count: Number(row.active_count),
+        nearest_contract_end_date: driver.prepareHydratedValue(
+          row.nearest_end,
+          endDateColumn
+        ),
+      });
       customer.last_contract_end_date = driver.prepareHydratedValue(
         row.cooperation_last_end,
         endDateColumn
@@ -129,59 +176,36 @@ export class CustomerService {
       status,
     } = query;
 
-    const queryBuilder = this.customerRepository.createQueryBuilder('customer');
-
-    // 按kit_id过滤
-    if (kitId) {
-      queryBuilder.where('customer.kit_id = :kitId', { kitId });
-    }
-
-    const summary = this.customerContractSummary(queryBuilder);
-    queryBuilder.setParameter('cooperationStatuses', cooperationContracts);
-    if (status === 'active') {
-      queryBuilder.andWhere(summary.active);
-    } else if (status === 'inactive' || status === 'dormant') {
-      const oneYearAgo = new Date();
-      oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
-      const comparison = status === 'inactive' ? '>=' : '<';
-      queryBuilder.andWhere(`NOT ${summary.active}`);
-      queryBuilder.andWhere(`${summary.lastEnd} ${comparison} :oneYearAgo`, {
-        oneYearAgo,
-      });
-    } else if (status) {
-      queryBuilder.andWhere('customer.status = :status', { status });
-    }
+    const queryBuilder = this.cooperationQuery(kitId);
+    if (status)
+      queryBuilder.andWhere(`${cooperationStatus} = :status`, { status });
+    if (hasActiveContracts)
+      queryBuilder.andWhere('cooperation.active_count > 0');
 
     // 如果需要筛选有未完全收款发票的客户
     if (hasUnpaidInvoices) {
-      queryBuilder
-        .innerJoin('customer.contracts', 'contract')
-        .innerJoin('contract.invoices', 'invoice')
+      const unpaid = queryBuilder
+        .subQuery()
+        .select('1')
+        .from(Contract, 'contract')
+        .innerJoin(
+          'contract.invoices',
+          'invoice',
+          'invoice.kit_id = contract.kit_id'
+        )
         .leftJoin(
           'invoice.payments',
           'payment',
-          'payment.status = :paymentStatus',
-          { paymentStatus: 'completed' }
+          "payment.kit_id = invoice.kit_id AND payment.status = 'completed'"
         )
-        .andWhere('invoice.status IN (:...invoiceStatuses)', {
-          invoiceStatuses: ['draft', 'sent', 'overdue'],
-        })
-        .groupBy(
-          'customer.id, customer.kit_id, customer.name, customer.contact_person, customer.phone, customer.email, customer.address, customer.status, customer.last_contract_end_date, customer.created_at, customer.updated_at'
-        )
-        .having('COALESCE(SUM(payment.amount), 0) < SUM(invoice.total_amount)');
-    }
-
-    // 如果需要筛选有活跃合同的客户
-    if (hasActiveContracts && !hasUnpaidInvoices) {
-      queryBuilder
-        .innerJoin('customer.contracts', 'contract')
-        .andWhere('contract.status IN (:...contractStatuses)', {
-          contractStatuses: ['draft', 'active', 'signed'],
-        })
-        .groupBy(
-          'customer.id, customer.kit_id, customer.name, customer.contact_person, customer.phone, customer.email, customer.address, customer.status, customer.last_contract_end_date, customer.created_at, customer.updated_at'
+        .where('contract.customer_id = customer.id')
+        .andWhere('contract.kit_id = customer.kit_id')
+        .andWhere("invoice.status IN ('sent', 'overdue')")
+        .groupBy('invoice.id, invoice.total_amount')
+        .having(
+          'ROUND(COALESCE(SUM(payment.amount), 0), 2) < invoice.total_amount'
         );
+      queryBuilder.andWhere(`EXISTS ${unpaid.getQuery()}`);
     }
 
     // 搜索条件
@@ -202,10 +226,10 @@ export class CustomerService {
 
     // 分页
     const offset = (page - 1) * limit;
-    queryBuilder.skip(offset).take(limit);
+    queryBuilder.offset(offset).limit(limit);
 
     const [items, total] = await Promise.all([
-      this.readCustomerPage(queryBuilder.clone(), summary),
+      this.readCustomerPage(queryBuilder.clone()),
       queryBuilder.getCount(),
     ]);
 
@@ -222,39 +246,31 @@ export class CustomerService {
    * 根据ID获取客户
    */
   async getCustomerById(id: number, kitId?: number): Promise<any | null> {
-    const whereCondition: any = { id };
-    if (kitId) {
-      whereCondition.kit_id = kitId;
-    }
-
-    const customer = await this.customerRepository.findOne({
-      where: whereCondition,
-      relations: [
-        'contracts',
-        'contracts.invoices',
-        'contracts.invoices.payments',
-      ],
-    });
-
+    const query = this.cooperationQuery(kitId)
+      .andWhere('customer.id = :id', { id })
+      .leftJoinAndSelect(
+        'customer.contracts',
+        'contract',
+        'contract.kit_id = customer.kit_id'
+      )
+      .leftJoinAndSelect(
+        'contract.invoices',
+        'invoice',
+        'invoice.kit_id = contract.kit_id'
+      )
+      .leftJoinAndSelect(
+        'invoice.payments',
+        'payment',
+        'payment.kit_id = invoice.kit_id'
+      )
+      .addSelect(
+        `CASE WHEN contract.end_date = cooperation.nearest_end AND ${lifecycleSql(
+          'contract'
+        )} = 'active' THEN contract.contract_number END`,
+        'nearest_number'
+      );
+    const [customer] = await this.readCustomerPage(query);
     if (!customer) return null;
-
-    let lastContractEnd: Date | null = null;
-    customer.status = 'inactive';
-    for (const contract of customer.contracts || []) {
-      if (
-        contract.kit_id !== customer.kit_id ||
-        !cooperationContracts.includes(contract.status)
-      ) {
-        continue;
-      }
-      if (contract.status === 'active') customer.status = 'active';
-      if (
-        contract.end_date && (!lastContractEnd || contract.end_date > lastContractEnd)
-      ) {
-        lastContractEnd = contract.end_date;
-      }
-    }
-    customer.last_contract_end_date = lastContractEnd;
 
     // 丰富合同的财务信息
     if (customer.contracts && customer.contracts.length > 0) {
@@ -326,10 +342,9 @@ export class CustomerService {
    * 获取活跃客户数量
    */
   async getActiveCustomersCount(kitId?: number): Promise<number> {
-    const query = this.customerRepository.createQueryBuilder('customer');
-    query.where(this.customerContractSummary(query).active);
-    if (kitId) query.andWhere('customer.kit_id = :kitId', { kitId });
-    return query.getCount();
+    return this.cooperationQuery(kitId)
+      .andWhere('cooperation.active_count > 0')
+      .getCount();
   }
 
   /**
@@ -339,34 +354,23 @@ export class CustomerService {
     status: string,
     kitId?: number
   ): Promise<Customer[]> {
-    const query = this.customerRepository.createQueryBuilder('customer');
-    const summary = this.customerContractSummary(query);
-    if (status === 'active' || status === 'inactive') {
-      query.where(status === 'active' ? summary.active : `NOT ${summary.active}`);
-    } else {
-      query.where('customer.status = :status', { status });
-    }
-    if (kitId) query.andWhere('customer.kit_id = :kitId', { kitId });
-    return this.readCustomerPage(
-      query.orderBy('customer.created_at', 'DESC'),
-      summary
-    );
+    const query = this.cooperationQuery(kitId)
+      .andWhere(`${cooperationStatus} = :status`, { status })
+      .orderBy('customer.created_at', 'DESC');
+    return this.readCustomerPage(query);
   }
 
   /**
    * 获取客户统计信息（优化版本）
    */
   async getCustomerStats(kitId?: number): Promise<any> {
-    const queryBuilder = this.customerRepository.createQueryBuilder('customer');
-    const { active } = this.customerContractSummary(queryBuilder);
-    queryBuilder.select('COUNT(*)', 'total');
-    queryBuilder.addSelect(`SUM(CASE WHEN ${active} THEN 1 ELSE 0 END)`, 'active');
-
-    if (kitId) {
-      queryBuilder.where('customer.kit_id = :kitId', { kitId });
-    }
-
-    const result = await queryBuilder.getRawOne();
+    const result = await this.cooperationQuery(kitId)
+      .select('COUNT(*)', 'total')
+      .addSelect(
+        'COUNT(CASE WHEN cooperation.active_count > 0 THEN 1 END)',
+        'active'
+      )
+      .getRawOne();
     const total = Number(result.total) || 0;
     const activeCount = Number(result.active) || 0;
 

@@ -4,6 +4,7 @@ import { Repository } from 'typeorm';
 import { Contract } from '../entity/contract.entity';
 import { ContractInvoicePlan } from '../entity/contract-invoice-plan.entity';
 import { Invoice } from '../entity/invoice.entity';
+import { businessDay } from '../utils/contract-lifecycle';
 import { Payment } from '../entity/payment.entity';
 
 export interface ReminderItem {
@@ -112,9 +113,8 @@ export class ReminderService {
   async getContractFulfillmentReminders(
     kitId?: number
   ): Promise<ReminderItem[]> {
-    const today = new Date();
-    const futureDate = new Date();
-    futureDate.setDate(today.getDate() + 90); // 提前90天检查
+    const today = businessDay();
+    const futureDate = new Date(Date.parse(today) + 90 * 86400000);
 
     const queryBuilder = this.contractRepository
       .createQueryBuilder('contract')
@@ -128,6 +128,7 @@ export class ReminderService {
     // 获取即将到期或已到期但未关闭的合同
     const expiringContracts = await queryBuilder
       .andWhere('contract.renewal_confirmed_at IS NULL')
+      .andWhere('(contract.start_date IS NULL OR DATE(contract.start_date) <= :today)', { today })
       .andWhere(
         'NOT EXISTS (SELECT 1 FROM contracts successor WHERE successor.previous_contract_id = contract.id)'
       )
@@ -138,8 +139,8 @@ export class ReminderService {
     const reminders: ReminderItem[] = [];
 
     for (const contract of expiringContracts) {
-      const diffTime = new Date(contract.end_date).getTime() - today.getTime();
-      const daysUntilDue = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+      const endDay = new Date(contract.end_date).toISOString().slice(0, 10);
+      const daysUntilDue = (Date.parse(endDay) - Date.parse(today)) / 86400000;
 
       let priority: 'high' | 'medium' | 'low' = 'low';
       let type: 'contract_renewal' | 'contract_fulfillment';
@@ -148,7 +149,13 @@ export class ReminderService {
       let shouldRemind = false;
 
       // 1. 已到期合同（置顶提醒）
-      if (daysUntilDue <= 0) {
+      if (daysUntilDue === 0) {
+        shouldRemind = true;
+        priority = 'high';
+        type = contract.is_renewable ? 'contract_renewal' : 'contract_fulfillment';
+        title = '合同今日到期';
+        description = `合同 ${contract.contract_number} 今日到期，请跟进处理。`;
+      } else if (daysUntilDue < 0) {
         shouldRemind = true;
         priority = 'high';
         type = contract.is_renewable
@@ -159,7 +166,7 @@ export class ReminderService {
           : '合同已到期，请确认履约关闭';
         description = `合同 ${contract.contract_number} 已于 ${Math.abs(
           daysUntilDue
-        )} 天前到期，目前状态仍为执行中，请及时处理。`;
+        )} 天前到期，请及时处理。`;
       }
       // 2. 将到期合（续签）
       else if (contract.is_renewable) {

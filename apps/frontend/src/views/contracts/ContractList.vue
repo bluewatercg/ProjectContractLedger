@@ -231,10 +231,10 @@
               </template>
             </el-table-column>
             <el-table-column prop="end_date" label="到期日" width="110" />
-            <el-table-column prop="status" label="合同状态" width="90">
+            <el-table-column prop="status" label="履约状态" width="122">
               <template #default="{ row }">
-                <el-tag :type="getStatusType(row.status)" size="small" round>{{
-                  getStatusText(row.status)
+                <el-tag :type="getStatusType(row.lifecycle_status || row.status)" size="small" round>{{
+                  getStatusText(row.lifecycle_status || row.status)
                 }}</el-tag>
               </template>
             </el-table-column>
@@ -350,7 +350,10 @@ const viewOptions = [
 const contractStatusOptions = [
   { label: "全部", value: "" },
   { label: "草稿", value: "draft" },
-  { label: "执行中", value: "active" },
+  { label: "履约中", value: "active" },
+  { label: "待生效", value: "pending" },
+  { label: "已到期", value: "expired" },
+  { label: "日期待核对", value: "conflict" },
   { label: "已完成", value: "completed" },
   { label: "已取消", value: "cancelled" },
   { label: "已到期-不续签", value: "expired_non_renewed" },
@@ -396,6 +399,9 @@ const getStatusType = (status: string) => {
   const statusMap: Record<string, string> = {
     draft: "info",
     active: "success",
+    pending: "info",
+    expired: "warning",
+    conflict: "danger",
     completed: "primary",
     cancelled: "danger",
     expired_non_renewed: "danger",
@@ -407,7 +413,10 @@ const getStatusType = (status: string) => {
 const getStatusText = (status: string) => {
   const statusMap: Record<string, string> = {
     draft: "草稿",
-    active: "执行中",
+    active: "履约中",
+    pending: "待生效",
+    expired: "已到期",
+    conflict: "日期待核对",
     completed: "已完成",
     cancelled: "已取消",
     expired_non_renewed: "已到期-不续签",

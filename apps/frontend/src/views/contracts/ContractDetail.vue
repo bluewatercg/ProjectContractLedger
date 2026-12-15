@@ -17,6 +17,12 @@
     </div>
 
     <div v-loading="loading">
+      <el-alert
+        v-if="contract?.lifecycle_status === 'conflict'"
+        title="合同已标记完成，但结束日期尚未到。请核对合同期限和实际完成情况。"
+        type="warning"
+        :closable="false"
+      />
       <el-descriptions v-if="contract" :column="2" border>
         <el-descriptions-item label="合同编号">{{
           contract.contract_number
@@ -43,8 +49,8 @@
           contract.end_date
         }}</el-descriptions-item>
         <el-descriptions-item label="状态">
-          <el-tag :type="getStatusType(contract.status)">
-            {{ getStatusText(contract.status) }}
+          <el-tag :type="getStatusType(contract.lifecycle_status || contract.status)">
+            {{ getStatusText(contract.lifecycle_status || contract.status) }}
           </el-tag>
         </el-descriptions-item>
         <el-descriptions-item label="创建时间">{{
@@ -362,10 +368,11 @@ const nonRenewForm = ref({ reason: "" });
 const showRenewalActions = computed(() => {
   if (!contract.value) return false;
   const isExpired =
-    contract.value.end_date && new Date(contract.value.end_date) < new Date();
+    contract.value.lifecycle_status === "expired";
   return (
     contract.value.status === "active" &&
     contract.value.is_renewable &&
+    !contract.value.renewal_confirmed_at &&
     isExpired
   );
 });
@@ -434,6 +441,9 @@ const getStatusType = (status: string) => {
   const statusMap = {
     draft: "info",
     active: "success",
+    pending: "info",
+    expired: "warning",
+    conflict: "danger",
     completed: "primary",
     cancelled: "danger",
     expired_non_renewed: "danger",
@@ -445,7 +455,10 @@ const getStatusType = (status: string) => {
 const getStatusText = (status: string) => {
   const statusMap = {
     draft: "草稿",
-    active: "执行中",
+    active: "履约中",
+    pending: "待生效",
+    expired: "已到期",
+    conflict: "日期待核对",
     completed: "已完成",
     cancelled: "已取消",
     expired_non_renewed: "已到期-不续签",

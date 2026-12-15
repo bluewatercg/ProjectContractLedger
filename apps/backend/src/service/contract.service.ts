@@ -11,6 +11,7 @@ import {
   PaginationResult,
   ConfirmNonRenewalDto,
 } from '../interface';
+import { businessDay, lifecycleSql, lifecycleStatus } from '../utils/contract-lifecycle';
 import { DateUtil } from '../utils/date.util';
 
 @Provide()
@@ -31,7 +32,10 @@ export class ContractService {
    * 格式化合同数据，处理日期字段
    */
   private formatContractResponse(contract: Contract): any {
-    return DateUtil.formatEntityResponse(contract, ['start_date', 'end_date']);
+    return {
+      ...DateUtil.formatEntityResponse(contract, ['start_date', 'end_date']),
+      lifecycle_status: lifecycleStatus(contract),
+    };
   }
 
   private toTimelineItem(contract: any, currentContractId?: number): any {
@@ -363,7 +367,9 @@ export class ContractService {
     }
 
     if (status) {
-      queryBuilder.andWhere('contract.status = :status', { status });
+      queryBuilder.andWhere(`(${lifecycleSql('contract')}) = :status`, {
+        status, today: businessDay(),
+      });
     }
 
     if (search) {
@@ -715,6 +721,15 @@ export class ContractService {
     }
 
     const oldStatus = contract.status;
+    const newEnd = updateData.end_date && new Date(updateData.end_date);
+    if (
+      oldStatus === 'completed' &&
+      (!updateData.status || updateData.status === oldStatus) &&
+      newEnd && contract.end_date && newEnd > contract.end_date &&
+      newEnd.toISOString().slice(0, 10) >= businessDay()
+    ) {
+      updateData.status = 'active';
+    }
 
     Object.assign(contract, updateData);
     const savedContract = await this.contractRepository.save(contract);
@@ -775,12 +790,15 @@ export class ContractService {
    * 获取合同统计信息（优化版本）
    */
   async getContractStats(year?: number, kitId?: number): Promise<any> {
+    const lifecycle = lifecycleSql('contract');
     const queryBuilder = this.contractRepository
       .createQueryBuilder('contract')
+      .setParameter('today', businessDay())
       .select([
         'COUNT(*) as total',
-        "SUM(CASE WHEN contract.status = 'active' THEN 1 ELSE 0 END) as active",
-        "SUM(CASE WHEN contract.status = 'completed' THEN 1 ELSE 0 END) as completed",
+        ...['active','completed','pending','expired','conflict','cancelled','expired_non_renewed'].map(
+          state => `SUM(CASE WHEN (${lifecycle}) = '${state}' THEN 1 ELSE 0 END) as ${state}`
+        ),
         "SUM(CASE WHEN contract.status = 'draft' THEN 1 ELSE 0 END) as draft",
         "SUM(CASE WHEN contract.status IN ('active', 'completed') THEN contract.total_amount ELSE 0 END) as totalAmount",
       ]);
@@ -800,6 +818,11 @@ export class ContractService {
       active: parseInt(result.active) || 0,
       completed: parseInt(result.completed) || 0,
       draft: parseInt(result.draft) || 0,
+      pending: Number(result.pending) || 0,
+      expired: Number(result.expired) || 0,
+      conflict: Number(result.conflict) || 0,
+      cancelled: Number(result.cancelled) || 0,
+      expired_non_renewed: Number(result.expired_non_renewed) || 0,
       totalAmount: parseFloat(result.totalAmount) || 0,
     };
   }
@@ -809,8 +832,7 @@ export class ContractService {
    * 条件：执行中 + 到期日期已过 + 金额已结清
    */
   async checkAndCompleteEligibleContracts(kitId?: number): Promise<number> {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const today = businessDay();
 
     const queryBuilder = this.contractRepository
       .createQueryBuilder('contract')
@@ -825,7 +847,7 @@ export class ContractService {
         'payment.kit_id = invoice.kit_id'
       )
       .where('contract.status = :status', { status: 'active' })
-      .andWhere('contract.end_date <= :today', { today })
+      .andWhere('contract.end_date < :today', { today })
       .andWhere('contract.renewal_confirmed_at IS NULL');
 
     if (kitId) {
