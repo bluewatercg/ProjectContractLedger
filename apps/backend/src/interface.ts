@@ -368,6 +368,13 @@ export class CreateContractDto {
   title: string;
 
   @ApiPropertyOptional({
+    description: '项目负责人及分工',
+    example: '张三负责销售和回款，李四负责实施',
+    maxLength: 255,
+  })
+  project_owner?: string | null;
+
+  @ApiPropertyOptional({
     description: '合同描述',
     example: '为客户提供定制化软件开发服务',
     maxLength: 1000,
@@ -463,6 +470,13 @@ export class UpdateContractDto {
     maxLength: 200,
   })
   title?: string;
+
+  @ApiPropertyOptional({
+    description: '项目负责人及分工',
+    example: '张三负责销售和回款，李四负责实施',
+    maxLength: 255,
+  })
+  project_owner?: string | null;
 
   @ApiPropertyOptional({
     description: '合同描述',

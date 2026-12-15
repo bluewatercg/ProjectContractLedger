@@ -24,6 +24,9 @@
         <el-descriptions-item label="合同标题">{{
           contract.title
         }}</el-descriptions-item>
+        <el-descriptions-item label="项目负责人" :span="2">{{
+          contract.project_owner || "未填写"
+        }}</el-descriptions-item>
         <el-descriptions-item label="客户名称">{{
           contract.customer?.name || "-"
         }}</el-descriptions-item>

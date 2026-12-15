@@ -26,10 +26,13 @@ const contractSchema = new EntitySchema<Contract>({
   name: 'Contract',
   target: Contract,
   columns: {
-    id: { type: Number, primary: true },
+    id: { type: Number, primary: true, generated: true },
     kit_id: { type: Number },
     customer_id: { type: Number },
-    status: { type: String },
+    contract_number: { type: String, nullable: true },
+    title: { type: String, nullable: true },
+    project_owner: { type: String, nullable: true },
+    status: { type: String, default: 'draft' },
     end_date: { type: 'datetime', nullable: true },
   },
   relations: {
@@ -101,6 +104,46 @@ describe('customer cooperation status', () => {
   afterAll(async () => {
     if (db?.isInitialized) await db.destroy();
     jest.useRealTimers();
+  });
+
+  it('finds free-form assignments per contract within the selected kit', async () => {
+    const contracts = service.contractService;
+    contracts.contractRepository = db.getRepository(Contract);
+    const owner = '张三负责销售和回款，李四负责实施';
+    await contracts.updateContract(1, { project_owner: owner }, 1);
+    await contracts.updateContract(6, { project_owner: '李四负责回款' }, 2);
+    const search = () => contracts.getContracts({ search: '李四', sortBy: 'id' }, 1);
+    const page = await search();
+    expect(page.items.map(item => item.project_owner)).toEqual([owner]);
+    await contracts.updateContract(1, { project_owner: null }, 1);
+    expect((await search()).total).toBe(0);
+  });
+
+  it('keeps different assignments for the same person on two contracts', async () => {
+    await db.transaction(async manager => {
+      const contracts = new ContractService();
+      contracts.contractRepository = manager.getRepository(Contract);
+      contracts.customerRepository = manager.getRepository(Customer);
+      const data = {
+        customer_id: 1,
+        total_amount: 100,
+        start_date: '2026-01-01',
+        end_date: '2026-12-31',
+      };
+      const first = await contracts.createContract(
+        { ...data, title: '项目甲', project_owner: '王五负责实施和回款' }, 1, 1
+      );
+      const second = await contracts.createContract(
+        { ...data, title: '项目乙', project_owner: '王五负责售后' }, 1, 1
+      );
+      const search = () => contracts.getContracts({ search: '王五', sortBy: 'id', sortOrder: 'ASC' }, 1);
+      expect((await search()).items.map(item => item.project_owner)).toEqual([
+        '王五负责实施和回款', '王五负责售后',
+      ]);
+      await contracts.updateContract(first.id, { project_owner: null }, 1);
+      expect((await search()).items.map(item => item.id)).toEqual([second.id]);
+      await contracts.contractRepository.delete([first.id, second.id]);
+    });
   });
 
   it('shows an executing contract and its real end date on the list and detail', async () => {

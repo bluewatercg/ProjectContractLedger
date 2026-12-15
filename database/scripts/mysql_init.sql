@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS contracts (
     customer_id INT NOT NULL COMMENT '客户ID',
     contract_number VARCHAR(50) NOT NULL COMMENT '合同编号',
     name VARCHAR(200) NOT NULL COMMENT '合同名称',
+    project_owner VARCHAR(255) NULL COMMENT '项目负责人',
     amount DECIMAL(15,2) NOT NULL COMMENT '合同金额',
     start_date DATETIME NOT NULL COMMENT '开始日期',
     end_date DATETIME NOT NULL COMMENT '结束日期',

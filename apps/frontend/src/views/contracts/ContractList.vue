@@ -16,7 +16,7 @@
         <div class="table-search">
           <el-input
             v-model="searchQuery"
-            placeholder="搜索合同编号或标题"
+            placeholder="搜索合同编号、标题或负责人"
             style="width: 250px"
             clearable
             @input="handleSearch"
@@ -139,6 +139,14 @@
               width="150"
               show-overflow-tooltip
             />
+            <el-table-column
+              prop="project_owner"
+              label="项目负责人"
+              min-width="160"
+              show-overflow-tooltip
+            >
+              <template #default="{ row }">{{ row.project_owner || "未填写" }}</template>
+            </el-table-column>
             <el-table-column
               prop="businessCategory.name"
               label="业务分类"

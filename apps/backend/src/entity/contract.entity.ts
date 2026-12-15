@@ -32,6 +32,9 @@ export class Contract {
   @Column({ length: 200 })
   title: string;
 
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  project_owner: string | null;
+
   @Column({ type: 'text', nullable: true })
   description: string;
 

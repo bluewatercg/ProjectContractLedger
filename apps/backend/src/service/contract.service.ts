@@ -366,10 +366,9 @@ export class ContractService {
       queryBuilder.andWhere('contract.status = :status', { status });
     }
 
-    // 搜索功能：支持合同编号和标题模糊查询
     if (search) {
       queryBuilder.andWhere(
-        '(contract.contract_number LIKE :search OR contract.title LIKE :search)',
+        '(contract.contract_number LIKE :search OR contract.title LIKE :search OR contract.project_owner LIKE :search)',
         { search: `%${search}%` }
       );
     }

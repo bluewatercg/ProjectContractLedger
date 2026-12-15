@@ -147,6 +147,7 @@ export interface Contract {
   contract_number: string
   customer_id: number
   title: string
+  project_owner?: string | null
   description?: string
   total_amount: number
   start_date: string
@@ -222,6 +223,7 @@ export interface ContractChain extends ContractTimeline {}
 export interface CreateContractDto {
   customer_id: number
   title: string
+  project_owner?: string | null
   description?: string
   total_amount: number
   start_date: string

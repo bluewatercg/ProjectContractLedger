@@ -109,6 +109,15 @@
                 <el-input v-model="form.title" placeholder="请输入合同标题" />
               </el-form-item>
 
+              <el-form-item label="项目负责人" prop="project_owner" class="form-item-full">
+                <el-input
+                  v-model="form.project_owner"
+                  placeholder="选填，例如张三负责销售和回款，李四负责实施"
+                  maxlength="255"
+                  clearable
+                />
+              </el-form-item>
+
               <el-form-item
                 label="合同描述"
                 prop="description"
@@ -352,6 +361,9 @@
             }}</el-descriptions-item>
             <el-descriptions-item label="合同标题">{{
               form.title || "-"
+            }}</el-descriptions-item>
+            <el-descriptions-item label="项目负责人" :span="2">{{
+              form.project_owner?.trim() || "未填写"
             }}</el-descriptions-item>
             <el-descriptions-item label="合同金额"
               >¥{{
@@ -674,6 +686,7 @@ const invoiceStats = computed(() => {
 const form = reactive<CreateContractDto>({
   customer_id: 0,
   title: "",
+  project_owner: "",
   description: "",
   total_amount: 0,
   start_date: "",
@@ -844,6 +857,7 @@ const fetchContract = async () => {
       selectedCustomer.value = contract.customer || null;
       Object.assign(form, {
         ...contract,
+        project_owner: contract.project_owner ?? "",
         start_date: parseDate(contract.start_date),
         end_date: parseDate(contract.end_date),
         is_renewable: contract.is_renewable || false,
@@ -941,6 +955,7 @@ const handleSubmit = async () => {
     submitting.value = true;
     const submitData: any = {
       ...form,
+      project_owner: form.project_owner?.trim() || null,
       start_date: formatDate(form.start_date),
       end_date: formatDate(form.end_date),
     };
