@@ -1,613 +1,735 @@
 <template>
-  <div
-    class="contract-card"
-    :class="`card-${contract.billingStatus}`"
-    @click="handleView"
+  <article class="contract-card" @click="emit('view', contract.id)">
+    <div class="line">
+      <router-link
+        class="title clip"
+        :title="contract.title"
+        :to="`/contracts/${contract.id}`"
+        @click.stop
+        >{{ contract.title }}</router-link
+      >
+      <el-tag round size="small" :type="getStatusType(state)">{{
+        getStatusText(state)
+      }}</el-tag>
+    </div>
+    <div class="line context">
+      <span class="clip" :title="context">{{ context }}</span
+      ><span>{{ contract.contract_number }}</span>
+    </div>
+    <div class="line meta">
+      <span class="clip" :title="contract.project_owner || '未填写'"
+        ><el-icon><User /></el-icon>
+        {{ contract.project_owner || '负责人未填写' }}</span
+      >
+      <span :class="{ red: state === 'expired' }"
+        ><el-icon><Calendar /></el-icon>
+        {{ contract.end_date || '未设置到期日' }}</span
+      >
+    </div>
+    <section>
+      <div class="line">
+        <span>合同金额</span><strong>{{ money(contract.total_amount) }}</strong>
+      </div>
+      <div class="line amounts">
+        <span
+          >已开票 <b>{{ money(contract.invoicedAmount) }}</b></span
+        ><span
+          >待开票 <b>{{ money(contract.uninvoicedAmount) }}</b></span
+        >
+      </div>
+      <div class="track" :title="`开票率 ${billingRate}%`">
+        <div :style="{ width: billingRate + '%' }"></div>
+      </div>
+    </section>
+    <div class="line caption">
+      <b
+        ><el-icon><Wallet /></el-icon> 发票回款</b
+      >
+      <span
+        >{{ bills.length }} 张票 · {{ receiptCount }}
+        {{ identified ? '笔到账' : '条收款记录' }}</span
+      >
+      <span class="rate"
+        >回款率 <b>{{ contract.invoicedAmount ? rate + '%' : '—' }}</b></span
+      >
+    </div>
+    <div
+      v-if="bills.length"
+      class="tiles"
+      :style="{
+        gridTemplateColumns: `repeat(${visible.length}, minmax(0,1fr))`,
+      }"
+    >
+      <button
+        v-for="(bill, tileIndex) in visible"
+        :key="bill.id"
+        type="button"
+        class="tile"
+        :class="[bill.tone, { linked: bill.key && bill.key === highlighted }]"
+        @mouseenter="highlighted = bill.key"
+        @mouseleave="highlighted = null"
+        @focus="highlighted = bill.key"
+        @blur="highlighted = null"
+        :title="
+          bill.invoice_number +
+          ' · 已收 ' +
+          money(bill.paidAmount) +
+          ' · 待收 ' +
+          money(bill.unpaidAmount)
+        "
+        @click.stop="showReceipts(bill.id)"
+      >
+        <span class="ring">
+          <svg
+            viewBox="0 0 44 44"
+            aria-hidden="true"
+            fill="none"
+            stroke-width="4"
+          >
+            <circle
+              cx="22"
+              cy="22"
+              r="19"
+              stroke="currentColor"
+              opacity=".15"
+            />
+            <circle
+              v-for="(arc, index) in bill.arcs"
+              :key="index"
+              cx="22"
+              cy="22"
+              r="19"
+              transform="rotate(-90 22 22)"
+              pathLength="100"
+              stroke="currentColor"
+              :opacity="index % 2 ? 0.55 : 1"
+              :stroke-dasharray="`${arc.length} 100`"
+              :stroke-dashoffset="-arc.offset"
+            />
+            <path
+              v-if="bill.tone === 'green'"
+              d="M13 22l6 6 12-13"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-width="3"
+            />
+          </svg>
+          <template v-if="bill.tone !== 'green'">{{ bill.percent }}%</template>
+        </span>
+        <span class="index">发票 {{ bill.number }}</span>
+        <b>{{ money(bill.total_amount) }}</b>
+        <span
+          v-if="
+            !groups.some(
+              (g) =>
+                g.start <= tileIndex + 1 && g.start + g.size > tileIndex + 1
+            )
+          "
+          class="note"
+          >{{ bill.label }}</span
+        >
+      </button>
+      <span
+        v-for="group in groups"
+        :key="group.start"
+        class="merged"
+        :style="{
+          left: `${(100 * (group.start - 1)) / visible.length}%`,
+          width: `${(100 * group.size) / visible.length}%`,
+        }"
+        >{{
+          group.complete ? `同流水 ${money(group.amount)}` : '同流水 · 详见明细'
+        }}</span
+      >
+    </div>
+    <div v-else class="empty">暂无正式发票</div>
+    <div class="line amounts sum">
+      <span
+        >已收 <b>{{ money(contract.paidAmount) }}</b></span
+      >
+      <span
+        >待收
+        <b :class="canCollect ? 'red' : 'green'">{{
+          money(contract.unpaidAmount)
+        }}</b></span
+      >
+    </div>
+    <div
+      v-if="contract.overpaidAmount || contract.badDebtAmount"
+      class="amounts line"
+    >
+      <span v-if="contract.overpaidAmount"
+        >超收 {{ money(contract.overpaidAmount) }}</span
+      >
+      <span v-if="contract.badDebtAmount"
+        >坏账 {{ money(contract.badDebtAmount) }}</span
+      >
+    </div>
+    <footer @click.stop>
+      <el-button text :icon="Edit" @click="emit('edit', contract.id)"
+        >编辑</el-button
+      >
+      <el-button
+        text
+        class="remove"
+        :icon="Delete"
+        aria-label="删除合同"
+        title="删除合同"
+        @click="emit('delete', contract.id)"
+      />
+      <div class="primary-actions">
+        <el-button v-if="bills.length" text @click="showReceipts()">{{
+          bills.length > visible.length ? `全部 ${bills.length} 张` : '收款明细'
+        }}</el-button>
+        <el-button
+          v-if="canInvoice"
+          :type="canCollect ? 'default' : 'primary'"
+          @click="emit('invoice', contract.id)"
+          >去开票</el-button
+        >
+        <el-button
+          v-if="canCollect"
+          type="primary"
+          @click="emit('payment', contract.id)"
+          >去收款</el-button
+        >
+        <el-button
+          v-if="!canCollect && !canInvoice"
+          @click="emit('view', contract.id)"
+          >查看详情</el-button
+        >
+      </div>
+    </footer>
+  </article>
+  <el-drawer
+    v-if="open"
+    v-model="open"
+    title="收款明细"
+    size="510px"
+    @opened="locateReceipt"
+    append-to-body
   >
-    <div class="card-header">
-      <div class="header-left">
-        <router-link :to="`/contracts/${contract.id}`" class="contract-link" @click.stop>
-          <div class="contract-number">{{ contract.contract_number }}</div>
-          <div class="contract-title">{{ contract.title }}</div>
-        </router-link>
-        <el-tag v-if="kitName" size="small" type="info">{{ kitName }}</el-tag>
+    <h3>{{ contract.title }}</h3>
+    <div class="line sum amounts">
+      <span>已收 {{ money(contract.paidAmount) }}</span
+      ><span>待收 {{ money(contract.unpaidAmount) }}</span>
+    </div>
+    <p v-if="!identified" class="hint">
+      部分流水信息不全，按实际收款记录计数。
+    </p>
+    <section
+      v-for="group in receiptGroups"
+      :key="group.id"
+      class="detail"
+      :class="{ selected: group.selected }"
+      :id="`receipts-${contract.id}-${group.id}`"
+    >
+      <div class="line amounts">
+        <b>{{ group.title }}</b
+        ><el-tag size="small" :type="group.merged ? 'success' : 'info'">{{
+          group.label
+        }}</el-tag>
       </div>
-      <div class="header-tags">
-        <el-tag :type="getStatusType(contract.status)" size="small">
-          {{ getStatusText(contract.status) }}
-        </el-tag>
-        <el-tag
-          :type="getBillingStatusType(contract.billingStatus)"
-          size="small"
+      <div v-for="bill in group.items" :key="bill.id" class="line allocation">
+        <router-link :to="`/invoices/${bill.id}`"
+          >发票 {{ bill.number }} · {{ bill.invoice_number }}</router-link
         >
-          {{ contract.billingStatusText }}
-        </el-tag>
+        <b>票面 {{ money(bill.total_amount) }}</b>
       </div>
-    </div>
-
-    <div class="customer-info">
-      <span class="customer-name">
-        <el-icon><User /></el-icon>
-        {{ contract.customer?.name }}
-      </span>
-      <span v-if="contract.businessCategory" class="category-tag">
-        <el-icon><Folder /></el-icon>
-        {{ contract.businessCategory.name }}
-      </span>
-      <span class="end-date">
-        <el-icon><Calendar /></el-icon>
-        {{ contract.end_date }}
-      </span>
-    </div>
-
-    <el-divider style="margin: 12px 0" />
-
-    <div class="financial-overview">
-      <!-- 1. 开票进度 (对比合同总额) -->
-      <div class="progress-section">
-        <div class="progress-header">
-          <span class="progress-title"
-            >📝 开票进度 (余额 ¥{{
-              formatCurrency(contract.uninvoicedAmount)
-            }})</span
-          >
-          <span class="progress-value"
-            >¥{{ formatCurrency(contract.invoicedAmount) }} / ¥{{
-              formatCurrency(contract.total_amount)
-            }}</span
-          >
-        </div>
-        <div class="dual-progress-bar billing">
-          <div
-            class="bar-filled"
-            :style="{
-              width: `${getPercent(contract.invoicedAmount, contract.total_amount)}%`,
-            }"
-          >
-            <span
-              class="bar-text"
-              v-if="
-                getPercent(contract.invoicedAmount, contract.total_amount) ===
-                100
-              "
-            >
-              100%
-            </span>
-            <span
-              class="bar-text"
-              v-else-if="
-                getPercent(contract.invoicedAmount, contract.total_amount) > 15
-              "
-            >
-              已开
-              {{ getPercent(contract.invoicedAmount, contract.total_amount) }}%
-            </span>
-          </div>
-          <div
-            class="bar-unfilled"
-            :style="{
-              width: `${100 - getPercent(contract.invoicedAmount, contract.total_amount)}%`,
-            }"
-          >
-            <span
-              class="bar-text-light"
-              v-if="
-                100 -
-                  getPercent(contract.invoicedAmount, contract.total_amount) >
-                0
-              "
-            >
-              余额
-              {{
-                100 -
-                getPercent(contract.invoicedAmount, contract.total_amount)
-              }}%
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <!-- 2. 回款进度 (分张发票展示) -->
-      <div class="progress-section">
-        <div class="progress-header">
-          <span class="progress-title"
-            >💰 回款进度 (共 {{ contract.invoiceCount || 0 }} 张发票)</span
-          >
-          <span class="progress-value"
-            >¥{{ formatCurrency(contract.paidAmount) }} / ¥{{
-              formatCurrency(contract.invoicedAmount)
-            }}</span
-          >
-        </div>
-        <div
-          class="segmented-progress-bar collection"
-          :class="{ disabled: !contract.invoicedAmount }"
+      <div v-for="r in group.entries" :key="r.id" class="line receipt">
+        <span
+          >{{ r.payment_date?.slice(0, 10) || '日期未填' }}　{{
+            r.reference_number || '未填流水号'
+          }}</span
         >
-          <template
-            v-if="
-              contract.invoicedAmount > 0 &&
-              contract.invoiceStats &&
-              contract.invoiceStats.length > 0
-            "
-          >
-            <el-tooltip
-              v-for="inv in contract.invoiceStats"
-              :key="inv.id"
-              effect="dark"
-              placement="top"
-            >
-              <template #content>
-                发票: {{ inv.invoice_number }}<br />
-                面额: ¥{{ formatCurrency(inv.total_amount) }}<br />
-                已收: ¥{{ formatCurrency(inv.paidAmount) }}<br />
-                状态: {{ inv.paidAmount >= inv.total_amount ? "已清" : "挂账" }}
-              </template>
-              <div
-                class="invoice-segment"
-                :style="{
-                  width: `${getPercent(inv.total_amount, contract.invoicedAmount)}%`,
-                }"
-              >
-                <div
-                  class="invoice-fill"
-                  :style="{
-                    width: `${getPercent(inv.paidAmount, inv.total_amount)}%`,
-                  }"
-                >
-                  <span
-                    class="segment-label"
-                    v-if="getPercent(inv.paidAmount, inv.total_amount) > 30"
-                  >
-                    {{ getPercent(inv.paidAmount, inv.total_amount) }}%
-                  </span>
-                </div>
-                <span
-                  class="segment-label-empty"
-                  v-if="getPercent(inv.paidAmount, inv.total_amount) <= 30"
-                >
-                  {{ getPercent(inv.paidAmount, inv.total_amount) }}%
-                </span>
-              </div>
-            </el-tooltip>
-          </template>
-          <div v-else-if="contract.invoicedAmount > 0" class="bar-empty">
-            加载中...
-          </div>
-          <div v-else class="bar-empty">尚未开票，暂无收款进度</div>
-        </div>
+        <b>{{ money(r.amount) }}</b>
       </div>
-    </div>
-
-    <div class="card-actions">
-      <el-button size="small" @click.stop="handleEdit">
-        <el-icon><Edit /></el-icon>
-        编辑
-      </el-button>
-      <el-button size="small" type="warning" plain @click.stop="handleInvoice">
-        <el-icon><Document /></el-icon>
-        去开票
-      </el-button>
-      <el-button size="small" type="success" plain @click.stop="handlePayment">
-        <el-icon><Money /></el-icon>
-        去收款
-      </el-button>
-      <el-button size="small" type="danger" @click.stop="handleDelete">
-        <el-icon><Delete /></el-icon>
-        删除
-      </el-button>
-    </div>
-  </div>
+      <p v-if="!group.entries.length">
+        {{ group.first.paidAmount ? '未取得到账明细' : '暂无到账记录' }}
+      </p>
+      <div v-if="!group.merged" class="line amounts">
+        <span>已收 {{ money(group.first.paidAmount) }}</span>
+        <span :class="group.first.tone">{{
+          group.first.overpaidAmount
+            ? '超收 ' + money(group.first.overpaidAmount)
+            : '待收 ' + money(group.first.unpaidAmount)
+        }}</span>
+      </div>
+    </section>
+  </el-drawer>
 </template>
 
 <script setup lang="ts">
-import {
-  User,
-  Calendar,
-  Money,
-  Document,
-  Edit,
-  Delete,
-  Folder,
-} from "@element-plus/icons-vue";
+import { computed, ref } from 'vue'
+import { Calendar, Delete, Edit, User, Wallet } from '@element-plus/icons-vue'
+import type { Contract } from '@/api/types'
+import { getStatusType, getStatusText } from '@/utils/contract-status'
 
-const props = defineProps<{
-  kitName?: string;
-  contract: any;
-}>();
-
+const props = defineProps<{ contract: Contract; kitName?: string }>()
 const emit = defineEmits<{
-  view: [id: number];
-  edit: [id: number];
-  invoice: [id: number];
-  payment: [id: number];
-  delete: [id: number];
-}>();
-
-const formatCurrency = (amount: number) => {
-  return new Intl.NumberFormat("zh-CN").format(amount || 0);
-};
-
-const getPercent = (value: number, total: number) => {
-  if (!total || total <= 0) return 0;
-  return Math.round(((value || 0) / total) * 100);
-};
-
-const getStatusType = (status: string) => {
-  const statusMap: Record<string, string> = {
-    draft: "info",
-    active: "success",
-    completed: "primary",
-    cancelled: "danger",
-  };
-  return statusMap[status] || "info";
-};
-
-const getStatusText = (status: string) => {
-  const statusMap: Record<string, string> = {
-    draft: "草稿",
-    active: "执行中",
-    completed: "已完成",
-    cancelled: "已取消",
-  };
-  return statusMap[status] || status;
-};
-
-const getBillingStatusType = (status: string) => {
-  const statusMap: Record<string, string> = {
-    pending_invoice: "warning",
-    pending_payment: "danger",
-    partial_invoice: "info",
-    completed: "success",
-  };
-  return statusMap[status] || "info";
-};
-
-const handleView = () => {
-  emit("view", props.contract.id);
-};
-
-const handleEdit = () => {
-  emit("edit", props.contract.id);
-};
-
-const handleInvoice = () => {
-  emit("invoice", props.contract.id);
-};
-
-const handlePayment = () => {
-  emit("payment", props.contract.id);
-};
-
-const handleDelete = () => {
-  emit("delete", props.contract.id);
-};
+  view: [id: number]
+  edit: [id: number]
+  invoice: [id: number]
+  payment: [id: number]
+  delete: [id: number]
+}>()
+const state = computed(
+  () => props.contract.lifecycle_status || props.contract.status
+)
+const canCollect = computed(
+  () =>
+    (props.contract.unpaidAmount ?? 0) > 0 &&
+    (props.contract.invoicedAmount ?? 0) > 0
+)
+const canInvoice = computed(
+  () =>
+    props.contract.status === 'active' &&
+    (props.contract.uninvoicedAmount ?? 0) > 0
+)
+const open = ref(false)
+const selectedId = ref<number>()
+const highlighted = ref<string | null>(null)
+function showReceipts(id?: number) {
+  selectedId.value = id
+  open.value = true
+}
+function locateReceipt() {
+  const group = receiptGroups.value.find((item) => item.selected)
+  if (group)
+    document
+      .getElementById(`receipts-${props.contract.id}-${group.id}`)
+      ?.scrollIntoView({ block: 'nearest' })
+}
+const context = computed(() =>
+  [
+    props.contract.customer?.name || '客户未填写',
+    props.contract.businessCategory?.name,
+    props.kitName,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+)
+const currency = new Intl.NumberFormat('zh-CN', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+})
+const money = (v = 0) => `¥${currency.format(v)}`
+const cents = (v: number) => Math.round(Number(v) * 100)
+function pct(v = 0, total = 0) {
+  if (total <= 0 || v <= 0) return 0
+  if (cents(v) >= cents(total)) return 100
+  return Math.min(99.9, Math.max(0.1, Math.round((v / total) * 1000) / 10))
+}
+const billingRate = computed(() =>
+  pct(props.contract.invoicedAmount, props.contract.total_amount)
+)
+const rate = computed(() =>
+  pct(
+    (props.contract.paidAmount || 0) - (props.contract.overpaidAmount || 0),
+    props.contract.invoicedAmount
+  )
+)
+const groupedBills = computed(() => {
+  const source = new Map(props.contract.invoices?.map((inv) => [inv.id, inv]))
+  const rows = (props.contract.invoiceStats || []).map((inv, index) => {
+    const receipts = (source.get(inv.id)?.payments || [])
+      .filter((p) => p.status === 'completed' && Number(p.amount) > 0)
+      .sort(
+        (a, b) =>
+          (a.payment_date || '').localeCompare(b.payment_date || '') ||
+          a.id - b.id
+      )
+    const single = receipts.length === 1 ? receipts[0] : undefined
+    const refNo = single?.reference_number?.trim()
+    const key =
+      refNo &&
+      single?.payment_method === 'bank_transfer' &&
+      single?.payment_date &&
+      single.payer_customer_id &&
+      cents(single.amount) === cents(inv.paidAmount) &&
+      !inv.unpaidAmount &&
+      !inv.overpaidAmount &&
+      cents(inv.paidAmount) === cents(inv.total_amount)
+        ? JSON.stringify([
+            refNo,
+            single.payment_date.slice(0, 10),
+            single.payment_method,
+            single.payer_customer_id,
+          ])
+        : ''
+    const tone = inv.overpaidAmount
+      ? 'purple'
+      : inv.status === 'bad_debt'
+      ? 'gray'
+      : cents(inv.paidAmount) >= cents(inv.total_amount)
+      ? 'green'
+      : inv.paidAmount
+      ? 'orange'
+      : 'red'
+    const label = inv.overpaidAmount
+      ? '超收'
+      : tone === 'gray'
+      ? '坏账'
+      : tone === 'green'
+      ? '已收齐'
+      : inv.paidAmount
+      ? '部分收款'
+      : '未收款'
+    let offset = 0
+    const arcs = (
+      receipts.length ? receipts.map((p) => p.amount) : [inv.paidAmount]
+    ).map((amount) => {
+      const size = Math.min(
+        100 - offset,
+        inv.total_amount > 0
+          ? (100 * cents(amount)) / cents(inv.total_amount)
+          : 0
+      )
+      const arc = {
+        offset,
+        length: receipts.length > 1 ? Math.max(size * 0.75, size - 1.2) : size,
+      }
+      offset += size
+      return arc
+    })
+    return {
+      ...inv,
+      receipts,
+      key,
+      tone,
+      arcs,
+      number: String(index + 1).padStart(2, '0'),
+      percent: pct(inv.paidAmount, inv.total_amount),
+      label: receipts.length > 1 ? `${receipts.length} 笔 · ${label}` : label,
+    }
+  })
+  const grouped = new Map<string, typeof rows>()
+  for (const row of rows) {
+    const key = row.key || `invoice-${row.id}`
+    const group = grouped.get(key) || []
+    group.push(row)
+    grouped.set(key, group)
+  }
+  return Array.from(grouped.values())
+})
+const bills = computed(() => groupedBills.value.flat())
+const receiptGroups = computed(() =>
+  groupedBills.value.map((items) => {
+    const first = items[0]
+    const merged = items.length > 1
+    const amount =
+      items.reduce((n, bill) => n + cents(bill.paidAmount), 0) / 100
+    const entries = merged ? [{ ...first.receipts[0], amount }] : first.receipts
+    const title = `发票 ${items.map((item) => item.number).join('、')}`
+    return {
+      id: first.id,
+      items,
+      first,
+      merged,
+      amount,
+      entries,
+      title,
+      selected: items.some((item) => item.id === selectedId.value),
+      label: merged ? '同流水合并到账' : first.label,
+    }
+  })
+)
+const identified = computed(() =>
+  bills.value.every(
+    (b) =>
+      (!b.paidAmount || b.receipts.length > 0) &&
+      b.receipts.every(
+        (r) =>
+          r.reference_number?.trim() &&
+          r.payer_customer_id &&
+          r.payment_date &&
+          r.payment_method
+      )
+  )
+)
+const receiptCount = computed(() =>
+  identified.value
+    ? receiptGroups.value.reduce((n, g) => n + g.entries.length, 0)
+    : bills.value.reduce((n, b) => n + b.receipts.length, 0)
+)
+const visible = computed(() => {
+  const longest = Math.max(
+    0,
+    ...bills.value.map((b) => money(b.total_amount).length)
+  )
+  return bills.value.slice(0, longest > 16 ? 1 : longest > 11 ? 2 : 4)
+})
+const groups = computed(() =>
+  receiptGroups.value.flatMap((group) => {
+    if (!group.merged) return []
+    const index = visible.value.findIndex((bill) => bill.id === group.id)
+    if (index < 0) return []
+    return [
+      {
+        start: index + 1,
+        size: Math.min(group.items.length, visible.value.length - index),
+        amount: group.amount,
+        complete: index + group.items.length <= visible.value.length,
+      },
+    ]
+  })
+)
 </script>
-
 <style scoped>
-.contract-link {
-  display: block;
-  color: inherit;
-  text-decoration: none;
-}
-
 .contract-card {
+  min-width: 0;
   background: var(--color-bg-container);
-  border-radius: 12px;
+  color: var(--color-text-secondary);
   border: 1px solid var(--color-border-base);
-  padding: 16px;
-  min-width: 250px;
-  transition:
-    border-color 0.2s ease,
-    box-shadow 0.2s ease;
-  position: relative;
-  overflow: hidden;
+  border-radius: 13px;
+  padding: 14px 15px 10px;
   cursor: pointer;
+  font: 13px/1.45 Arial, 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
 }
-
-.contract-card:hover {
-  border-color: var(--color-primary);
-  box-shadow: 0 2px 8px rgba(83, 58, 253, 0.08);
+.contract-card:hover,
+.contract-card:focus-within {
+  border-color: var(--color-primary-lighter);
+  box-shadow: 0 4px 15px #213a6210;
 }
-
-.card-pending_payment {
-  border-color: var(--color-danger-lighter);
-  border-width: 2px;
-}
-
-.card-pending_invoice {
-  border-color: var(--color-warning-lighter);
-  border-width: 2px;
-}
-
-.card-completed {
-  border-color: var(--color-success-lighter);
-  border-width: 2px;
-}
-
-.card-header {
+.line,
+footer,
+.primary-actions {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
-  margin-bottom: 10px;
-  gap: 8px;
-}
-
-.header-left {
-  flex: 1;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
-  margin-right: 8px;
 }
-
-.header-tags {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  align-items: flex-end;
+.clip {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.title {
+  font-size: 17px;
+  line-height: 25px;
+  text-decoration: none;
+  font-weight: 650;
+}
+.title,
+b,
+strong {
+  color: var(--color-text-primary);
+}
+.title:hover {
+  color: var(--color-primary);
+}
+.context {
+  margin: 4px 0 8px;
+}
+.line > span:last-child {
   flex-shrink: 0;
 }
-
-.contract-number {
-  font-size: 11px;
-  color: var(--color-text-muted);
-  margin-bottom: 3px;
-  font-variant-numeric: tabular-nums;
-  word-break: break-all;
-}
-
-.contract-title {
+.el-icon {
+  vertical-align: -2px;
   font-size: 15px;
-  font-weight: 600;
-  color: var(--color-text-primary);
-  line-height: 1.4;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
 }
-
-.customer-info {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 10px;
-  font-size: 12px;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.customer-name {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--color-text-regular);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.end-date {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--color-text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.category-tag {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--color-primary);
-  font-size: 13px;
-}
-
-.amount-section {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 10px 12px;
-  background: var(--color-bg-page);
-  border-radius: 8px;
-  margin-bottom: 12px;
-}
-
-.amount-label {
-  font-size: 13px;
-  color: var(--color-text-regular);
-  font-weight: 500;
-}
-
-.amount-value {
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--color-text-primary);
-  font-variant-numeric: tabular-nums;
-}
-
-.financial-overview {
-  margin-bottom: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.progress-section {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.progress-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 11px;
-  gap: 8px;
-}
-
-.progress-title {
-  color: var(--color-text-regular);
-  font-weight: 500;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.progress-value {
-  color: var(--color-text-primary);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.dual-progress-bar,
-.segmented-progress-bar {
-  display: flex;
-  height: 18px;
+section {
+  margin: 11px 0;
+  padding: 9px 12px;
   border-radius: 9px;
-  overflow: hidden;
-  background: var(--color-bg-page);
-  border: 1px solid var(--color-border-light);
+  background: var(--color-bg-hover);
 }
-
-.segmented-progress-bar.collection {
-  gap: 4px;
-  background: transparent;
-  border: none;
-  overflow: visible;
-  height: 20px;
+strong {
+  font-size: 21px;
 }
-
-.invoice-segment {
-  height: 100%;
-  background: var(--color-bg-page);
-  position: relative;
-  overflow: hidden;
-  border-radius: 4px;
-  border: 1px solid var(--color-border-base);
-  display: flex;
-  align-items: center;
-}
-
-.invoice-fill {
-  height: 100%;
-  background: var(--color-success);
-  transition: width 0.6s ease;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.segment-label {
-  font-size: 10px;
-  color: white;
-  font-weight: bold;
-  white-space: nowrap;
+.amounts {
+  flex-wrap: wrap;
   font-variant-numeric: tabular-nums;
 }
-
-.segment-label-empty {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  font-size: 10px;
-  color: var(--color-text-muted);
-  font-weight: bold;
+.amounts span,
+.amounts b {
   white-space: nowrap;
-  font-variant-numeric: tabular-nums;
 }
-
-.dual-progress-bar.billing .bar-filled {
+.amounts b {
+  font-size: 14px;
+}
+section .amounts {
+  margin: 4px 0 7px;
+}
+.track {
+  height: 5px;
+  background: var(--color-border-base);
+  border-radius: 5px;
+  overflow: hidden;
+}
+.track div {
+  height: 100%;
   background: var(--color-primary);
 }
-
-.dual-progress-bar.collection .bar-filled {
-  background: var(--color-success);
-}
-
-.dual-progress-bar.disabled,
-.segmented-progress-bar.disabled {
-  opacity: 0.6;
-  background: var(--color-bg-page);
-}
-
-.bar-filled {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: width 0.6s ease;
-  height: 100%;
-}
-
-.bar-unfilled {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: width 0.6s ease;
-  height: 100%;
-  background: transparent;
-}
-
-.bar-empty {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 10px;
-  color: var(--color-text-muted);
-}
-
-.bar-text {
-  font-size: 10px;
-  color: white;
-  font-weight: 600;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.bar-text-light {
-  font-size: 10px;
-  color: var(--color-text-muted);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.stats-footer {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 8px 0;
-  border-top: 1px dashed var(--color-border-base);
-  margin-top: 4px;
-}
-
-.stat-item {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 11px;
-  color: var(--color-text-regular);
-}
-
-.stat-item.highlight {
-  font-weight: 600;
-  color: var(--color-warning);
-}
-
-.card-actions {
-  display: flex;
-  gap: 6px;
-  padding-top: 12px;
-  border-top: 1px solid var(--color-border-light);
-}
-
-.card-actions :deep(.el-button) {
-  flex: 1;
-  padding: 8px 4px;
+.caption {
+  flex-wrap: wrap;
   font-size: 12px;
-  margin-left: 0 !important;
+}
+.caption > b {
+  font-size: 14px;
+}
+.rate {
+  margin-left: auto;
+}
+.tiles,
+.empty {
+  display: grid;
+  min-height: 113px;
+  position: relative;
+  margin: 8px 0 3px;
+}
+.empty {
+  place-items: center;
+}
+.tile {
+  background: none;
+  border: 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  cursor: pointer;
+  font: 12px/19px Arial, 'Noto Sans SC', sans-serif;
+  grid-row: 1;
+  min-width: 0;
+}
+.tile.linked,
+.tile:hover {
+  background: var(--color-bg-hover);
+  border-radius: 8px;
+}
+.tile b {
+  white-space: nowrap;
+  font-size: clamp(11px, 3.45cqw, 14px);
+}
+.index {
+  color: var(--color-text-secondary);
+}
+.ring {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  position: relative;
+  font-weight: 600;
+}
+.ring svg {
+  width: 100%;
+  position: absolute;
+  inset: 0;
+}
+.green {
+  color: #007a60;
+}
+.red {
+  color: #c43840;
+}
+.orange {
+  color: #ad5900;
+}
+.gray {
+  color: #5e6e84;
+}
+.purple {
+  color: #5638ce;
+}
+.note,
+.merged {
+  margin-top: 6px;
+  font-size: 12px;
+}
+.merged {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  text-align: center;
+  color: #00765b;
+  background: #e7f8f1;
+  align-self: end;
+  line-height: 20px;
+  margin-bottom: 9px;
+  border-radius: 6px;
+  pointer-events: none;
+  overflow-wrap: anywhere;
+}
+.merged:before {
+  content: '';
+  position: absolute;
+  top: -6px;
+  left: 24%;
+  right: 24%;
+  height: 5px;
+  border: 1px solid #52ad95;
+  border-top: none;
+}
+.sum {
+  padding: 9px 0;
+  border-top: 1px dashed var(--color-border-base);
+  border-bottom: 1px solid var(--color-border-light);
+}
+.sum b {
+  font-size: 16px;
+}
+footer {
+  padding-top: 8px;
+  flex-wrap: wrap;
+  cursor: default;
+}
+.primary-actions {
+  margin-left: auto;
+}
+footer :deep(.el-button) {
+  padding: 0 8px;
+  margin: 0;
+  font-size: 13px;
+}
+.hint {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+.selected {
+  outline: 1px solid var(--color-primary-lighter);
+}
+.allocation {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--color-border-light);
+}
+.allocation b {
+  white-space: nowrap;
+}
+.detail {
+  font-size: 14px;
+}
+.detail a {
+  overflow-wrap: anywhere;
+}
+.receipt {
+  padding: 8px 0;
+  overflow-wrap: anywhere;
+}
+.receipt b {
+  white-space: nowrap;
+}
+@container (max-width:330px) {
+  .tile {
+    font-size: 11px;
+  }
+  .note {
+    font-size: 11px;
+  }
+  .primary-actions {
+    gap: 2px;
+  }
+  footer :deep(.el-button) {
+    padding: 0 5px;
+  }
+  .amounts b {
+    font-size: 13px;
+  }
 }
 </style>

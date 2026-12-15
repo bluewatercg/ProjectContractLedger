@@ -308,6 +308,7 @@ import { Plus, Search } from "@element-plus/icons-vue";
 import { contractApi } from "@/api";
 import { useKitStore } from "@/stores/kit";
 import CustomerSelect from "@/components/CustomerSelect.vue";
+import { getStatusType, getStatusText, getBillingStatusType } from "@/utils/contract-status";
 import ContractCard from "@/components/ContractCard.vue";
 import SkeletonLoader from "@/components/SkeletonLoader.vue";
 
@@ -396,47 +397,6 @@ const getInvoicePercent = (invoicedAmount: number, totalAmount: number) => {
 const getPaymentPercent = (paidAmount: number, totalAmount: number) => {
   if (!totalAmount || totalAmount === 0) return "0";
   return (((paidAmount || 0) / totalAmount) * 100).toFixed(0);
-};
-
-// 获取合同状态类型
-const getStatusType = (status: string) => {
-  const statusMap: Record<string, string> = {
-    draft: "info",
-    active: "success",
-    pending: "info",
-    expired: "warning",
-    conflict: "danger",
-    completed: "primary",
-    cancelled: "danger",
-    expired_non_renewed: "danger",
-  };
-  return statusMap[status] || "info";
-};
-
-// 获取合同状态文本
-const getStatusText = (status: string) => {
-  const statusMap: Record<string, string> = {
-    draft: "草稿",
-    active: "履约中",
-    pending: "待生效",
-    expired: "已到期",
-    conflict: "日期待核对",
-    completed: "已完成",
-    cancelled: "已取消",
-    expired_non_renewed: "已到期-不续签",
-  };
-  return statusMap[status] || status;
-};
-
-// 获取财务状态类型
-const getBillingStatusType = (status: string) => {
-  const statusMap: Record<string, string> = {
-    pending_invoice: "warning",
-    pending_payment: "danger",
-    partial_invoice: "info",
-    completed: "success",
-  };
-  return statusMap[status] || "info";
 };
 
 // 获取行样式类
@@ -786,12 +746,24 @@ onMounted(() => {
   flex-wrap: wrap;
 }
 
-/* 卡片网格布局 - auto-fit 响应式 */
 .contracts-grid {
   display: grid;
   gap: var(--spacing-4);
-  padding: var(--spacing-3) 0;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  padding: 0 clamp(10px, 1.4vw, 20px) 18px;
+  align-items: start;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 335px), 1fr));
+}
+
+
+@media (min-width: 1280px) {
+  .contracts-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 0 12px 14px; }
+  .table-container:has(.contracts-grid) .table-toolbar { margin-bottom: 12px; padding: 10px 12px; }
+}
+@media (min-width: 1740px) {
+  .contracts-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (min-width: 2200px) {
+  .contracts-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 }
 
 /* 卡片空状态 */
