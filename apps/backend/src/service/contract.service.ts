@@ -568,7 +568,7 @@ export class ContractService {
       billingStatusText = '待收款';
     } else if (remaining) {
       billingStatus = 'partial_invoice';
-      billingStatusText = '部分开票';
+      billingStatusText = '剩余待开票';
     } else if (excess || writtenOff) {
       billingStatusText = excess ? '有超收' : '含坏账';
     }

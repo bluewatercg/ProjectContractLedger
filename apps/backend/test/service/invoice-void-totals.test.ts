@@ -73,6 +73,28 @@ describe('contract invoice balances', () => {
     expect(stats).toMatchObject({ invoicedAmount: 200, paidAmount: 200, unpaidAmount: 100, overpaidAmount: 100, uninvoicedAmount: 100, billingStatus: 'pending_payment' });
   });
 
+  it('labels a settled partial invoice as remaining to invoice', () => {
+    const stats = service.calculateFinancialStats({
+      kit_id: 1,
+      total_amount: 100000,
+      invoices: [
+        makeInvoice({
+          kit_id: 1,
+          total_amount: 30000,
+          status: 'paid',
+          payments: [{ kit_id: 1, status: 'completed', amount: 30000 }],
+        }),
+      ],
+    });
+    expect(stats).toMatchObject({
+      billingStatus: 'partial_invoice',
+      billingStatusText: '剩余待开票',
+      invoicedAmount: 30000,
+      uninvoicedAmount: 70000,
+      unpaidAmount: 0,
+    });
+  });
+
   it('retains one cent collectible after a partial write-off', () => {
     const stats = service.calculateFinancialStats(makeContract(100, [
       makeInvoice({total_amount: 100, bad_debt_amount: 10, payments: [{status:'completed', amount: 89.99}]}),

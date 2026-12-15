@@ -1,6 +1,20 @@
 # Docs 文件夹说明
 
-本文件夹包含项目的完整文档体系，涵盖API文档、部署指南、设计文档、开发指南和用户手册。
+本文件夹包含 API、部署、架构、开发和产品文档。当前实现优先阅读下列源码核对入口；后续目录表保留历史分类，其“活跃维护”“生产就绪”标签不代表所有内容均已重新核验。
+
+## 当前阅读入口
+
+| 文档 | 用途 |
+| --- | --- |
+| [项目 README](../README.md) | 功能、金额口径、开发命令和部署注意事项 |
+| [产品需求](user-guide/PRD.md) | 当前范围、订阅限制与历史规划区分 |
+| [系统架构](ARCHITECTURE.md) | 模块、数据流、认证与多实例边界 |
+| [数据库设计](development/Database_Design.md) | 实体、字段、开票计划和关联关系 |
+| [业务状态关系](user-guide/业务状态关系说明.md) | 履约、开票、分笔收款、作废和对账 |
+| [业务流程图](design/Flowchart.md) | 当前业务流程与状态分支 |
+| [界面设计规范](design/specs/Design_Spec.md) | 页面、组件、筛选、提交与预览交互 |
+
+以上入口按 2026-12-15 的当前源码同步。旧快速启动、部署说明和设计原型存在历史口径时，先核对 README 中的配置覆盖、数据库迁移及镜像配对要求；不能直接照搬默认账号、自动建表、Redis/MinIO 集成或自动续费的旧描述。
 
 ## 📁 文件夹结构
 
@@ -159,7 +173,7 @@ docs/
 ### 👨‍💻 开发者
 1. [🚀 API开发指南](development/API_Development_Guide.md) - Midway.js最佳实践
 2. [🗄️ 数据库设计](development/Database_Design.md) - 数据模型详解
-3. [🐳 Docker部署](development/Docker_Deployment.md) - 容器化部署
+3. [Docker 分离式部署](deployment/separated-deployment.md) - 配合当前 README 核对镜像、环境和迁移
 4. [🤝 贡献指南](CONTRIBUTING.md) - 如何参与项目开发
 
 ### 🛠️ 运维人员

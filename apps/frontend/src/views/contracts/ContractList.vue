@@ -56,6 +56,9 @@
           />
         </div>
       </div>
+      <p v-if="billingStatusFilter === 'partial_invoice'" class="page-subtitle">
+        已开票部分已结清，剩余合同金额尚未开票。
+      </p>
 
       <div v-if="viewMode === 'card'">
         <SkeletonLoader
@@ -368,7 +371,7 @@ const billingStatusOptions = [
   { label: "全部", value: "" },
   { label: "待开票", value: "pending_invoice" },
   { label: "待收款", value: "pending_payment" },
-  { label: "部分开票", value: "partial_invoice" },
+  { label: "剩余待开票", value: "partial_invoice" },
   { label: "已完成", value: "completed" },
 ];
 

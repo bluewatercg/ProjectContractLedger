@@ -1,36 +1,41 @@
 # 产品需求文档 (PRD) - 客户合同管理系统
 
+> 当前定位与实现基线已于 2026-12-15 对照工作树源码更新。第 3～10 章保留早期单用户产品规划，不是当前功能完成清单；其中的需求、状态图、技术候选和验收目标不能直接作为已交付结论。当前入口见[项目说明](../../README.md)、[架构说明](../ARCHITECTURE.md)和[设计规范](../design/specs/Design_Spec.md)。
+
 ## 1. 文档信息
 
 ### 1.1 版本历史
 
-| 版本号 | 日期       | 作者 | 变更说明 |
-| ------ | ---------- | ---- | -------- |
-| V1.0   | YYYY-MM-DD | Trae AI | 初始草稿 |
+| 版本 | 日期 | 说明 |
+| --- | --- | --- |
+| 初始规划 | 未记录 | 早期单用户规划，保留供需求追溯 |
+| 当前实现基线 | 2026-12-15 | 更新定位、文档链接与第 2.7 节源码基线；未将旧需求整体标为完成 |
 
 ### 1.2 文档目的
 
-本文档旨在明确客户合同管理系统的产品需求，作为产品设计、开发、测试和运营的依据。
+本文档保留产品需求的演变背景，并在第 2.7 节说明当前已存在的实现。新增需求与验收应先对照当前源码和设计规范，不能沿用旧规划中尚未实现的实体、状态或技术建议。
 
 ### 1.3 相关文档引用
 
-- [产品路线图 (Roadmap)](./Roadmap.md)
-- [用户故事地图 (User Story Map)](./User_Story_Map.md)
-- [产品评估指标框架 (Metrics Framework)](./Metrics_Framework.md)
+- [产品路线图 (Roadmap)](../development/Roadmap.md)，历史规划
+- [用户故事地图 (User Story Map)](../development/User_Story_Map.md)，历史规划
+- [产品评估指标框架 (Metrics Framework)](../development/Metrics_Framework.md)，指标设计，不代表已建立监测系统
+- [当前设计规范](../design/specs/Design_Spec.md)
+- [使用说明](../USER_GUIDE.md)
 
 ## 2. 产品概述
 
 ### 2.1 产品名称与定位
 
-- **产品名称**: 客户合同管理系统 (单用户版)
-- **产品定位**: 一款帮助单个用户高效管理客户合同全生命周期，包括客户、合同、开票和到款的工具，旨在简化管理流程、清晰记录、便捷追踪。
+- 产品名称：客户合同管理系统，仓库名 ProjectContractLedger。
+- 当前定位：面向已登录用户的多套账 Web 合同与收款台账。围绕客户、合同、开票计划、发票、支付和对账管理业务，并提供仪表板、报表、订阅续费台账、用户与套账授权管理。不是仅由操作系统账户保护的单机单用户程序。
 
-### 2.2 产品愿景与使命
+### 2.2 原始产品愿景与使命
 
 - **产品愿景**: 成为中小企业首选的智能化合同管理平台。
 - **产品使命**: 通过技术创新，简化合同管理流程，赋能企业专注于核心业务增长。
 
-### 2.3 价值主张与独特卖点 (USP)
+### 2.3 原始价值主张与独特卖点 (USP)
 
 - **价值主张**:
     - 高效管理客户信息。
@@ -40,25 +45,63 @@
     - 智能化提醒，确保关键节点不遗漏。
 - **独特卖点 (USP)**:
     - 一站式客户、合同、开票、到款管理。
-    - 简洁易用的操作界面，专为单用户优化。
+    - 简洁易用的操作界面。原“专为单用户优化”的定位已由多用户、多套账 Web 实现替代。
     - (远期) 基于AI的合同条款风险识别。
     - (可选) 与常用工具的集成能力。
 
 ### 2.4 目标平台列表
 
-- Web (主要平台，支持主流浏览器如 Chrome, Firefox, Safari, Edge)
-- 移动端 (iOS, Android - 初期以响应式Web为主，后期可考虑原生App)
+- 当前交付形态为 Web 应用，采用 Vue 3 / Element Plus 前端与 Midway / TypeORM 后端。
+- 既有界面检查只覆盖 1280px、1440px 桌面宽度。代码包含响应式样式，但不代表移动端、原生 iOS/Android 或全部浏览器已验收。
 
-### 2.5 产品核心假设
+### 2.5 原始产品核心假设
 
 - 用户需要一个简单集成的工具来管理客户、合同、开票和回款。
 - 用户具备基础的计算机操作能力。
 - 用户期望通过工具提升个人工作效率和信息管理能力。
 
-### 2.6 商业模式概述 (如适用)
+### 2.6 商业模式与订阅台账的区别
 
-- 单用户许可或订阅模式。
-- (若为内部工具，此节可标记为 "不适用")
+早期提出过单用户许可或订阅收费设想，当前源码不能证明这些商业模式已落地。现有“订阅台账”登记外部服务事项、责任人、费用和续费提醒，不是本系统的付费套餐、支付网关或自动扣款功能。
+
+### 2.7 当前实现基线
+
+以下为当前工作树的静态源码核对结果，不是生产部署或本次运行验收报告。
+
+| 领域 | 已存在的实现与边界 | 源码依据 |
+| --- | --- | --- |
+| 登录与页面入口 | 登录、注册弹窗、登录守卫、仪表板、业务分类、客户、合同、发票、支付、对账、报表、订阅、用户、套账与设置路由；登录表单有可见用户名/密码标签 | [路由](../../apps/frontend/src/router/index.ts)、[登录页](../../apps/frontend/src/views/Login.vue) |
+| 用户与套账 | 顶栏显示用户身份及当前套账；具体套账以 `X-Kit-Id` 传递，后端校验访问权。全部套账查询依赖接口显式支持，并非全局写入范围；切换详情/编辑页时回列表再刷新 | [布局](../../apps/frontend/src/layouts/MainLayout.vue)、[套账中间件](../../apps/backend/src/middleware/kit.middleware.ts) |
+| 客户资料 | 客户包含税号、银行名称、账号等字段。没有独立多套 `CustomerInvoiceInfo` 及默认开票资料模型；合作状态不应按早期规划描述成独立手动标签 | [客户实体](../../apps/backend/src/entity/customer.entity.ts) |
+| 合同 | 新建采用用途、信息、确认三步向导；支持多种合同用途、项目负责人和续签来源选择。详情含关联时间线、发票与收款、开票计划、附件 | [合同表单](../../apps/frontend/src/views/contracts/ContractForm.vue)、[详情](../../apps/frontend/src/views/contracts/ContractDetail.vue) |
+| 开票与收款 | 实际主链为客户 → 合同 → 发票 → 支付。支持开票计划分摊和实际付款方；发票首次保存取得 ID 后原页上传附件，“完成”更新已有发票并回列表；处理中拒绝重复提交，失败保留输入 | [发票表单](../../apps/frontend/src/views/invoices/InvoiceForm.vue)、[支付详情](../../apps/frontend/src/views/payments/PaymentDetail.vue)、[支付实体](../../apps/backend/src/entity/payment.entity.ts) |
+| 跨页操作 | 合同卡片及时间线编号/标题为原生路由链接；合同收款深链接在对应数据加载后定位发票与收款区。发票/支付创建页可通过查询参数预选合同或发票 | [卡片](../../apps/frontend/src/components/ContractCard.vue)、[时间线](../../apps/frontend/src/components/ContractTimeline.vue)、[合同详情](../../apps/frontend/src/views/contracts/ContractDetail.vue) |
+| 手动对账 | 明确区分未选发票、加载、错误、无已完成支付、可选与提交中状态；请求序号隔离旧查询，切换发票清除旧选择，只有已加载且选中支付时可提交 | [对账页面](../../apps/frontend/src/views/reconciliations/ReconciliationList.vue) |
+| 报表 | 合同、发票、支付、对账和财务汇总分标签页；共享筛选、图表、表格组件。加载时不显示空态，表格只保留一处空态；时间维度区桌面宽 150px | [报表入口](../../apps/frontend/src/views/reports/ReportIndex.vue)、[筛选](../../apps/frontend/src/components/ReportFilter.vue)、[表格](../../apps/frontend/src/components/ReportTable.vue)、[图表](../../apps/frontend/src/components/ReportChart.vue) |
+| 管理界面 | 套账用户授权使用最大 720px 弹窗；业务分类树处理长名称、省略/横向滚动及聚焦时操作按钮显示。不能由这些实现推定全站可访问性通过 | [套账页](../../apps/frontend/src/views/kits/KitList.vue)、[分类树](../../apps/frontend/src/views/business-categories/BusinessCategoryTree.vue) |
+| PDF | 正整数附件 ID、加载/失败重试、Blob 预览；无效旧链接给出回工作台入口，新预览直接进入且无历史时回业务列表。诊断页“无认证模式”文案不等于匿名取附件权限 | [新预览页](../../apps/frontend/src/views/SimplePdfPreview.vue)、[查看器](../../apps/frontend/src/components/SimplePdfViewer.vue)、[旧入口](../../apps/frontend/src/views/PdfPreview.vue) |
+| 设计实现 | Vue 3、Element Plus、Element Plus Icons、CSS 变量和 SFC 局部样式已替代早期静态原型约定；不以 Tailwind / FontAwesome 规范指导当前页面 | [入口与样式加载](../../apps/frontend/src/main.ts)、[主题变量](../../apps/frontend/src/styles/design-system.css) |
+
+#### 2.7.1 订阅台账的实际模型
+
+订阅列表支持搜索、启用状态筛选、分页、新建、编辑、查看、停用和恢复启用。详情显示主表到期日、起始日与时长、登记费用、负责人、续费记录及按年/月费用统计。负责人姓名可手工录入，不要求是登录用户。
+
+续费记录独立登记续费日期、下次提醒日、费用、续费方式、备注及 `once` / `daily` 模式，可上传合同与发票附件。当前前端调用 `renewal-records`，不是把费用写成一笔普通收款记录；新增生效记录会将既有生效记录改为已完成。
+
+必须保留以下边界：
+
+- 主表到期日和提醒开始日可空，未设置到期日不等于专用“永久订阅”能力。
+- 续费记录服务不会根据周期自动修改主表 `current_expiry_date` 或 `next_reminder_start_date`，登记或删除记录都不能当成主表日期自动滚动/回滚。
+- 提醒候选只取启用订阅的生效续费记录。`daily` 以记录的 `next_reminder_date` 为起点持续提醒，`once` 只在该日提醒，并查询同日推送日志去重。当前 `remind_days_before` 没有参与该查询的提前日期计算；实际送达依赖企业微信配置、调度与发送结果。
+- 费用是手工台账，不涉及扣费或付款状态验证。主表费用不是累计费用。详情有空费用提示，但统计中 `Number(null)` 仍可能计入零费用交易笔数，不能把统计页面当成审计结论。
+
+来源：[列表](../../apps/frontend/src/views/subscriptions/index.vue)、[详情](../../apps/frontend/src/views/subscriptions/detail.vue)、[订阅 API](../../apps/frontend/src/api/subscription.ts)、[订阅服务](../../apps/backend/src/service/subscription.service.ts)、[续费记录服务](../../apps/backend/src/service/subscription-renewal-record.service.ts)、[企业微信服务](../../apps/backend/src/service/wecom.service.ts)。
+
+### 2.8 第 3～10 章的历史规划边界
+
+下文保留原始用户画像、竞品示例、功能愿望、旅程、非功能目标、技术候选和验收矩阵，仅用于追溯。它们没有逐条转为当前需求或逐项验收，表中勾选也不是完成标记。
+
+尤其不能从旧文推定已有客户多套开票资料、富文本编辑、模板创建、合同提交审批、任意履约节点、邮寄/签收发票状态、付款凭证附件实体、电子签名、AI 风险识别、原生移动应用、数据仓库/BI 埋点体系，或已达到 2 秒响应、99.9% 可用性等目标。当前实体、状态、技术栈和可操作入口以第 2.7 节及所链源码为准；旧版验收标准需要重新确认适用范围后才能执行。
 
 ## 3. 用户研究
 

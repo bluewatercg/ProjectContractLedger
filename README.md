@@ -1,666 +1,234 @@
-# 🏢 ProjectContractLedger
+# ProjectContractLedger
 
-> 现代化企业级合同管理系统，让合同管理更简单、更智能！
-> Modern Enterprise Contract Management System - Make contract management simpler and smarter!
+面向客户合同、开票、分笔收款、对账及外部服务续费的管理台账。后端使用 Midway.js、Koa 和 TypeORM，前端使用 Vue 3、Element Plus 和 Pinia。
 
-[![GitHub release](https://img.shields.io/github/release/bluewatercg/projectcontractledger.svg)](https://github.com/bluewatercg/projectcontractledger/releases)
-[![Docker](https://img.shields.io/badge/docker-ready-blue.svg)](https://github.com/bluewatercg/projectcontractledger)
-[![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Node.js](https://img.shields.io/badge/node-%3E%3D16.0.0-brightgreen.svg)](https://nodejs.org/)
-
-**[English](#english-version) | [中文](#中文版本)**
-
----
+[中文](#中文版本) | [English](#english-version)
 
 ## 中文版本
 
-基于 **Midway.js + Vue3** 的现代化合同管理系统，采用前后端分离架构，专为中小企业设计，支持完整的合同生命周期管理。
+本文按 2026-12-15 的当前源码说明实现范围，不以历史版本号推断功能。生产环境实际使用的提交、镜像和数据库结构需要单独核对。
 
-## 🚀 快速部署 (推荐)
+## 核心功能
 
-### 🐳 Docker 一键部署 (最新推荐)
+| 模块 | 当前实现 |
+| --- | --- |
+| 客户与套账 | 客户名称、联系资料、税号及银行信息，套账切换与用户授权 |
+| 合同 | 合同类型、业务分类、项目负责人、履约日期、续签与不续签处理、前后合同关联、附件 |
+| 开票计划与发票 | 分期开票计划、发票分摊、部分开票、作废、坏账登记、附件 |
+| 收款 | 同一发票登记多笔收款，记录状态、支付方式和代付客户 |
+| 对账 | 按发票比对票面与收款金额，登记差异、原因和审批状态 |
+| 仪表板与报表 | 合同、发票、收款和对账统计，账龄、时间维度筛选、图表与导出 |
+| 提醒 | 合同续签、履约、待开票、待收款，以及企业微信定时或手动推送 |
+| 订阅台账 | 服务类型、责任人、续费记录、费用手工登记、合同与发票附件、once/daily 提醒 |
+| 页面交互 | 列表筛选与清空、固定操作列、表单提交防重、失败保留输入、PDF 预览及返回入口 |
 
-**使用 Docker Compose 的完整部署方案，包含数据持久化和日志管理。**
+订阅台账用于记录外部服务续费，不是支付网关，不会自动扣款。页面交互的详细范围见[界面设计规范](docs/design/specs/Design_Spec.md)。
 
-#### 开发环境部署
+## 业务流程与金额口径
+
+```mermaid
+flowchart LR
+    Customer[客户] --> Contract[合同与履约日期]
+    Contract --> Plan[分期开票计划]
+    Contract --> Invoice[发票]
+    Plan --> Allocation[开票分摊]
+    Allocation --> Invoice
+    Invoice --> Payment[一笔或多笔收款]
+    Invoice --> Reconciliation[对账与差异审批]
+    Contract --> Renewal[续签或不续签决策]
+```
+
+- 合同履约状态、发票状态、收款状态和对账状态分别管理。收款完成不等于履约完成，合同到期也不等于财务结清。
+- 合同原始状态与按日期计算的展示状态分开。当前日期按东八区业务日处理；有效合同可展示为未开始、执行中或已到期，提前标记完成但结束日仍在未来的合同会显示状态冲突。
+- 当前共享发票汇总排除 `draft`、`cancelled` 发票，只累计同套账且 `status=completed` 的收款。每张发票的待收金额为 `max(0, 含税总额 - 已完成收款 - 坏账金额)`，超收单独统计，不能抵消其他发票欠款。
+- 发票作废是保留历史的终态，不是物理删除；通过专用操作记录原因、操作人和时间，并重算关联开票计划。
+- 续签推送分别显示合同总额、已收笔数、待收发票张数与金额、待开票期数与金额。已收笔数统计收款记录，待收张数统计发票，两者不能相减作为剩余期数。
+
+业务规则见[业务状态关系](docs/user-guide/业务状态关系说明.md)，实体与字段见[数据库设计](docs/development/Database_Design.md)。
+
+## 技术栈与项目结构
+
+| 层 | 实现 |
+| --- | --- |
+| 前端 | Vue 3、TypeScript、Vite、Element Plus、Pinia、Vue Router、Axios、ECharts |
+| 后端 | Midway.js 3、Koa、TypeScript、TypeORM、JWT、Swagger |
+| 持久化 | MySQL、服务器本地附件目录 |
+| 缓存 | StatisticsService 与 ReportService 的进程内 Map 缓存，默认 TTL 为 300 秒 |
+| 部署 | 前后端独立 Dockerfile，前端 Nginx，后端 Node.js，GitHub Actions 构建并发布镜像 |
+
+仓库保留 Redis 配置，但当前统计和报表缓存不是 Redis；当前附件上传也没有接入 MinIO。不要将配置项或历史规划当成已经运行的集成。
+
+```text
+apps/backend/src/    后端控制器、服务、实体、中间件、配置与工具
+apps/backend/test/   后端测试
+apps/frontend/src/   页面、组件、API、状态管理、路由与样式
+database/            初始化 SQL 与独立迁移
+deployment/          分离式部署配置和环境模板
+docs/                产品、架构、数据库、交互和业务文档
+testing/             集成、页面和性能检查脚本
+```
+
+## 本地开发
+
+### 准备环境
+
+- 使用 Yarn 1.x 安装依赖，并准备独立的开发 MySQL 数据库。
+- 仓库后端 Dockerfile 使用 `node:18-alpine`，前端构建使用 `node:22-alpine`。这是现有构建配置，不是对运行时安全支持周期的承诺；后端 package.json 中较低的 engines 下限不代表已验证所有旧版本。
+- 数据库自动同步和自动迁移在默认配置中均关闭。首次使用需要核对初始化脚本和适用迁移；已有库先备份，不要重放初始化 SQL 或种子数据。
+
 ```bash
-# 1. 克隆项目
-git clone https://github.com/bluewatercg/projectcontractledger.git
+git clone --branch midwayjs https://github.com/bluewatercg/projectcontractledger.git
 cd projectcontractledger
-
-# 2. 启动开发环境
-cd tools/docker
-./start-dev.sh
-```
-
-#### 生产环境部署
-```bash
-# 1. 进入 Docker 目录
-cd tools/docker
-
-# 2. 配置环境变量
-cp .env.example .env
-# 编辑 .env 文件，设置数据库密码、JWT密钥等
-
-# 3. 启动生产环境
-./start-prod.sh
-```
-
-**访问地址**: http://localhost (开发环境) | http://your-server-ip (生产环境)
-
-**数据持久化**:
-- 附件存储: `./data/uploads` → `/app/uploads`
-- 应用日志: `./data/logs` → `/app/logs`
-- 数据库数据: Docker 卷自动管理
-
-### 🚀 GitHub Actions 自动部署
-
-**使用GitHub Actions自动构建的Docker镜像，支持外部MySQL和Redis的一键部署方案。**
-
-```bash
-# 1. 下载部署脚本
-wget https://raw.githubusercontent.com/bluewatercg/projectcontractledger/main/deploy-simple.sh
-chmod +x deploy-simple.sh
-
-# 2. 初始化部署环境
-./deploy-simple.sh --init
-
-# 3. 配置数据库信息（编辑 .env.external-simple 文件）
-# 填写MySQL和Redis连接信息
-
-# 4. 启动服务
-./deploy-simple.sh
-```
-
-详细部署指南: [Docker部署指南](./tools/docker/README.md) | [GitHub Actions部署指南](./docs/GitHub_Actions_部署指南.md)
-
----
-
-## ✨ 核心功能
-
-### 业务功能
-- 🏢 **客户管理** - 客户信息维护、状态管理、智能筛选
-- 📋 **合同管理** - 合同创建、状态跟踪、生命周期管理、附件上传
-- 🧾 **发票管理** - 发票开具、状态更新、关联合同、附件管理
-- 💰 **支付管理** - 支付记录、状态跟踪、自动对账
-- 📊 **统计分析** - ECharts 仪表板、收入趋势分析、业务洞察、账龄分析
-- 📎 **附件管理** - PDF/图片高效预览、拖拽上传、安全存储
-- 👤 **用户与套账** - 多用户权限控制、多套账并行管理 (Kits)
-- 🔠 **数据标准化** - 统一的枚举值名称库，确保数据一致性
-
-### 技术特性
-- ⚡ **智能缓存** - 自动缓存失效机制，数据实时更新
-- 🔄 **状态自动化** - 业务状态自动转换，减少手动操作
-- 🎯 **精准筛选** - 多维度数据筛选，提升用户体验
-- 📱 **响应式设计** - 适配各种设备，随时随地管理
-- 🔐 **安全认证** - JWT认证，权限控制，数据安全
-- 📁 **文件管理** - 支持多格式文件上传，安全存储，在线预览
-
-## 🛠 技术栈
-
-### 后端 (midway-backend)
-- **框架**: Midway v3 + Koa
-- **语言**: TypeScript
-- **数据库**: MySQL + TypeORM
-- **认证**: JWT
-- **文档**: Swagger
-- **缓存**: 内存缓存 + 自动失效机制
-
-### 前端 (midway-frontend)
-- **框架**: Vue 3 + TypeScript
-- **构建工具**: Vite
-- **UI组件**: Element Plus
-- **状态管理**: Pinia
-- **路由**: Vue Router 4
-- **HTTP客户端**: Axios
-
-## 📁 项目结构
-
-```
-ProjectContractLedger/
-├── apps/                    # 应用程序
-│   ├── backend/             # 后端服务 (端口: 8080)
-│   │   ├── src/
-│   │   │   ├── controller/  # API控制器
-│   │   │   ├── service/     # 业务逻辑层
-│   │   │   ├── entity/      # 数据实体
-│   │   │   ├── middleware/  # 中间件
-│   │   │   └── config/      # 配置文件
-│   └── frontend/            # 前端应用 (端口: 8000)
-│       ├── src/
-│       │   ├── views/       # 页面组件
-│       │   ├── components/  # 通用组件
-│       │   ├── api/         # API接口
-│       │   └── stores/      # 状态管理
-├── database/               # 数据库相关
-├── docs/                   # 项目文档
-│   ├── api/               # API文档
-│   ├── user-guide/        # 用户指南
-│   ├── development/       # 开发文档
-│   └── ...                # 其他文档
-├── tools/                  # 工具脚本
-│   ├── backup/            # 备份和恢复工具
-│   ├── maintenance/       # 维护和调试工具
-│   └── ...               # 其他工具
-├── config/                # 配置文件
-│   └── templates/         # 环境配置模板
-├── scripts/               # 构建和部署脚本
-└── deployment/            # 部署配置
-```
-
-## 🚀 快速开始
-
-### 环境要求
-- Node.js >= 16.0.0
-- MySQL >= 5.7
-- Yarn >= 1.22.0 (推荐)
-
-### 1. 克隆项目
-```bash
-git clone https://github.com/bluewatercg/projectcontractledger.git
-cd projectcontractledger
-```
-
-### 2. 安装依赖
-```bash
-# 自动安装所有依赖
 yarn install-all
 ```
 
-### 3. 配置环境
+### 配置后端
+
+本地模式使用 [config.local.ts](apps/backend/src/config/config.local.ts)，其中数据库主机、端口、用户名和库名会覆盖默认配置。先改为自己的开发库；仅设置 `DB_HOST` 等变量并不会覆盖这些固定值。不要直接连接文件中预置的远端地址。
+
+在启动后端的终端设置以下环境变量：
+
+| 变量 | 要求 |
+| --- | --- |
+| `DB_PASSWORD` | 自己的开发库密码 |
+| `JWT_SECRET` | 至少 32 个字符的独立随机密钥，可用 `openssl rand -base64 48` 生成 |
+| `INITIAL_ADMIN_PASSWORD` | 首次创建 admin 时至少 12 位；已有 admin 不会因此重置密码 |
+| `UPLOAD_DIR` | 当前用户可写的附件目录，避免本地误用默认 `/app/uploads` |
+| `WECOM_ENABLED` | 开发环境保持 `false`，避免发送真实提醒 |
+
+生产启动入口 `bootstrap.js` 会读取工作目录的 `.env`。开发命令不经过该入口，不能假定 `.env.local` 会自动生效；上述变量应明确传入后端进程。
+
+### 启动前后端
+
+分别打开两个终端。
+
 ```bash
-# 复制环境配置文件
-cp apps/backend/.env.local.template apps/backend/.env.local
-# 编辑配置文件，填写数据库信息
+# 终端一，已配置后端环境变量
+cd apps/backend
+yarn dev
 ```
 
-### 4. 启动服务
 ```bash
-# Windows
-scripts/dev/start-simple.bat
-
-# Windows PowerShell (推荐)
-yarn start-ps
-
-# Linux/Mac
-yarn start-sh
+# 终端二，从仓库根目录执行
+cd apps/frontend
+yarn dev
 ```
 
-### 5. 访问应用
-- 前端应用: http://localhost:8000
-- 后端API: http://localhost:8080
-- API文档: http://localhost:8080/api-docs
+前端默认访问 `http://localhost:8000`，后端为 `http://localhost:8080`，Swagger 为后端的 `/api-docs`。前端 `/api` 开发代理默认连接 `localhost:8080`，可通过 `VITE_API_TARGET` 调整。
 
-### 6. 首次管理员账户
-管理员用户名为 `admin`。空数据库首次启动前，在 `apps/backend/.env` 中设置至少 12 位的 `INITIAL_ADMIN_PASSWORD`；系统不会创建默认密码。
+首次管理员用户名是 `admin`，没有默认密码。数据库必须先具备应用所需结构，设置初始密码不会自动建表。
 
-## 🎯 业务流程
+### 构建与检查命令
 
-### 完整业务流程
-```
-客户创建 → 合同签订 → 发票开具 → 支付记录 → 合同完成
-    ↓         ↓         ↓         ↓         ↓
-  活跃状态   执行中     已发送     已完成    已完成
-```
+| 工作目录 | 命令 | 用途 |
+| --- | --- | --- |
+| 仓库根目录 | `yarn build-all` | 依次构建后端和前端 |
+| `apps/backend` | `yarn build` | 编译后端 |
+| `apps/backend` | `yarn lint` | 检查后端规范 |
+| `apps/backend` | `yarn test test/service/reminder.service.test.ts --runInBand` | 运行指定提醒测试文件 |
+| `apps/frontend` | `yarn build` | 构建前端静态资源 |
+| `apps/frontend` | `yarn typecheck` | 单独执行 Vue/TypeScript 类型检查 |
 
-### 状态自动转换
-- **合同状态**: 草稿 → 执行中 → 已完成
-- **发票状态**: 草稿 → 已发送 → 已支付
-- **支付状态**: 待处理 → 已完成 → 失败
+前端 `yarn lint` 带有 `--fix`，会修改文件；不能把它当只读检查。前端构建也不等于类型检查或浏览器验收。
 
-## 🔧 最新功能更新
+## Docker 分离式部署
 
-### v3.0.0 (2026-01-13) - 深度功能扩展与性能飞跃
+使用现有[分离式 Compose](deployment/docker-compose.separated.yml)及其[环境模板](deployment/.env.separated.template)。该配置连接外部 MySQL，不会替你创建业务数据库。
 
-#### 👤 用户管理模块
-- ✅ **全功能CRUD**: 支持用户创建、编辑、状态管理及物理/逻辑删除
-- ✅ **权限控制**: 前后端联动的权限校验，确保数据访问安全
-- ✅ **界面集成**: 独立的管理视图与侧边栏快速入口
-
-#### 📊 财务深度分析
-- ✅ **账龄分析**: 自动计算应收账款账龄，辅助财务决策
-- ✅ **可视化增强**: 集成 ECharts，提供直观的收入趋势与发票分布图表
-- ✅ **实时统计**: 数据库级查询优化，实时反映最新业务指标
-
-#### ⚡ 极致用户体验
-- ✅ **无限滚动**: 全局列表（客户、合同、发票等）支持大数据量流畅加载
-- ✅ **智能提醒**: 消息跳转精准定位，业务闭环操作更便捷
-- ✅ **细节优化**: 完善 due_date 账期管理，优化表单联想输入
-
-#### 🔧 系统底座与标准化
-- ✅ **OpenAPI 3.0**: 完整支持，方便 API 调用与联调
-- ✅ **环境兼容性**: 优化 Docker 与 Shell 脚本，兼容不同操作系统的部署需求
-
-### v2.2.0 (2025-08-26) - 构建优化与文档整理
-
-#### 🔧 构建系统优化
-- ✅ **Docker多架构支持**: 优化了ARM64和AMD64双平台构建
-- ✅ **依赖安装优化**: 解决了yarn网络超时问题，提供多重安装策略
-- ✅ **构建缓存优化**: 改进GitHub Actions缓存机制
-- ✅ **网络连接优化**: 增加连接超时配置和重试机制
-
-#### 📚 文档系统重构
-- ✅ **文档结构整理**: 删除7个重复和过时文档，建立统一文档规范
-- ✅ **导航优化**: 创建文档导航中心，提供清晰的使用路径
-- ✅ **多语言支持**: 优化中英双语文档结构
-- ✅ **维护效率**: 降低文档维护成本，建立定期更新机制
-
-#### 🐛 代码质量提升
-- ✅ **ESLint配置**: 完善前后端ESLint配置，统一代码规范
-- ✅ **TypeScript修复**: 修复装饰器导入和对象字面量语法问题
-- ✅ **依赖管理**: 优化包管理器配置，提升安装成功率
-
-### v2.1.0 (2025-06-16) - 附件管理功能
-
-#### 📎 附件管理系统
-- ✅ **文件上传**: 支持拖拽上传，实时进度显示
-- ✅ **文件格式**: 支持 PDF、JPG、JPEG、PNG 格式
-- ✅ **文件预览**: PDF 和图片在线预览功能
-- ✅ **安全控制**: 文件类型白名单，大小限制 (10MB)
-- ✅ **存储管理**: 本地存储，Docker 卷持久化
-- ✅ **权限控制**: 基于 JWT 的文件访问控制
-
-#### 🔧 Docker 部署优化
-- ✅ **数据映射**: 附件和日志目录映射到宿主机
-- ✅ **启动脚本**: 提供开发和生产环境一键启动脚本
-- ✅ **监控工具**: 系统监控和备份脚本
-- ✅ **环境配置**: 完善的环境变量配置模板
-
-### v2.0.0 (2024-12-13) - 重大更新
-
-#### 🎯 智能筛选优化
-- ✅ **开票页面**: 支持草稿状态合同的客户筛选
-- ✅ **支付页面**: 支持草稿状态发票的客户筛选
-- ✅ **统一筛选逻辑**: 确保业务流程的连贯性
-
-#### ⚡ 缓存失效机制
-- ✅ **自动缓存清除**: 数据变更时自动清除相关缓存
-- ✅ **实时数据更新**: 统计数据实时反映最新状态
-- ✅ **性能优化**: 减少不必要的数据库查询
-
-#### 🎨 用户体验提升
-- ✅ **发票选择优化**: 显示开票时间和金额，更贴近实际使用
-- ✅ **API路由统一**: 开发和生产环境配置一致
-- ✅ **依赖注入修复**: 解决DataSource注入问题
-
-#### 🔄 业务逻辑完善
-- ✅ **状态转换**: 创建发票时自动将合同状态从草稿转为执行中
-- ✅ **数据关联**: 完善客户、合同、发票、支付的关联关系
-- ✅ **业务验证**: 增强数据一致性和业务规则验证
-
-## 📊 核心API接口
-
-### 认证相关
-- `POST /api/v1/auth/login` - 用户登录
-- `POST /api/v1/auth/refresh` - 刷新Token
-
-### 业务管理
-- `GET /api/v1/customers` - 客户列表（支持智能筛选）
-- `GET /api/v1/contracts` - 合同列表
-- `GET /api/v1/invoices` - 发票列表
-- `GET /api/v1/payments` - 支付记录
-- `GET /api/v1/statistics/dashboard` - 仪表板统计
-
-### 附件管理
-- `POST /api/v1/contracts/{id}/attachments` - 上传合同附件
-- `GET /api/v1/contracts/{id}/attachments` - 获取合同附件列表
-- `DELETE /api/v1/contracts/{id}/attachments/{attachmentId}` - 删除合同附件
-- `POST /api/v1/invoices/{id}/attachments` - 上传发票附件
-- `GET /api/v1/invoices/{id}/attachments` - 获取发票附件列表
-- `DELETE /api/v1/invoices/{id}/attachments/{attachmentId}` - 删除发票附件
-- `GET /api/v1/attachments/{attachmentId}/download` - 下载附件文件
-
-### 缓存管理
-- `DELETE /api/v1/statistics/cache/clear` - 清除统计缓存
-
-## 🔍 故障排除
-
-### 常见问题
-
-1. **新建合同后开票页面找不到客户**
-   - ✅ 已修复：现在支持草稿状态合同的客户筛选
-
-2. **创建发票后支付页面找不到客户**
-   - ✅ 已修复：现在支持草稿状态发票的客户筛选
-
-3. **统计数据不更新**
-   - ✅ 已修复：实现自动缓存失效机制
-
-4. **开发环境API调用失败**
-   - ✅ 已修复：统一开发和生产环境API路由配置
-
-5. **Docker构建失败（ARM64平台）**
-   - ✅ 已修复：优化yarn安装策略，支持多重重试机制
-   - 解决方案：增加网络超时配置，提供NPM备用安装方案
-
-6. **ESLint配置错误**
-   - ✅ 已修复：统一前后端ESLint配置，提供完整的配置模板
-   - 解决方案：自动创建.gitignore和.eslintrc.json文件
-
-### 开发调试
 ```bash
-# 检查后端服务状态
-curl http://localhost:8080/api/v1/statistics/dashboard
-
-# 清除缓存
-curl -X DELETE http://localhost:8080/api/v1/statistics/cache/clear
-
-# 查看日志
-tail -f apps/backend/logs/midway-core.log
+# 从仓库根目录执行，只复制配置，不启动服务
+cp deployment/.env.separated.template deployment/.env.separated
 ```
 
-## 📚 文档导航
+编辑环境文件和 Compose 中的镜像引用，完成以下配置后再启动：
 
-### 🚀 快速开始
-- [⚡ **快速入门指南**](./docs/QUICK_START.md) - 5分钟快速体验系统
-- [📖 **用户指南**](./docs/USER_GUIDE.md) - 完整的使用指南（开发、部署、常用命令）
-- [🛠️ **开发环境设置**](./docs/DEVELOPMENT_SETUP.md) - 详细的开发环境配置指南
-- [🔧 故障排除](./docs/TROUBLESHOOTING.md) - 常见问题解决方案
+1. 填入数据库连接、`JWT_SECRET`、首次管理员密码和限定的 `CORS_ORIGINS`。未启用真实通知前设置 `WECOM_ENABLED=false`。
+2. `BACKEND_HOST` 必须能从前端容器访问。桥接网络中的 `localhost` 指前端容器自身，不是后端。容器内后端固定监听 8080；调整宿主机端口时同步核对前端使用的后端地址与端口。
+3. 模板默认镜像标签是 `latest`。部署时将前后端固定到同一已验证提交对应的标签或各自 digest，不能仅凭 `latest` 或版本文字判断它们是一对。
+4. 备份现有数据库和附件，核对新增实体字段所需迁移。初始化 SQL 不是每次升级都能重复执行的总迁移。
 
-### 📖 详细文档
-- [📁 **完整文档索引**](./docs/README.md) - 所有文档的分类索引和导航（已重构）
-- [🚀 **部署文档中心**](./docs/deployment/README.md) - 完整的部署方案导航
-- [产品需求文档](./docs/user-guide/PRD.md) - 系统设计和功能规划
-- [业务逻辑说明](./docs/user-guide/业务状态关系说明.md) - 业务流程和状态管理
-- [API开发指南](./docs/development/API_Development_Guide.md) - 后端开发详细指南
-
-> 📝 **文档系统已重构**: 删除了7个重复/过时文档，建立统一规范，提供清晰导航。详见[Markdown整理报告](./MARKDOWN_ORGANIZATION_SUMMARY.md)。
-
-## 🤝 贡献指南
-
-1. Fork项目
-2. 创建功能分支 (`git checkout -b feature/AmazingFeature`)
-3. 提交更改 (`git commit -m 'Add some AmazingFeature'`)
-4. 推送到分支 (`git push origin feature/AmazingFeature`)
-5. 创建Pull Request
-
-## 📄 许可证
-
-MIT License - 详见 [LICENSE](LICENSE) 文件
-
-## 🎯 使用场景
-
-### 适用行业
-- 🏢 **服务业**: 咨询、设计、培训等服务合同管理
-- 🏭 **制造业**: 供应商合同、采购合同管理
-- 🏗️ **建筑业**: 工程合同、分包合同管理
-- 💼 **贸易业**: 销售合同、代理合同管理
-
-### 典型用户
-- **财务人员**: 发票管理、收款跟踪、财务报表
-- **销售人员**: 客户管理、合同跟进、业绩统计
-- **项目经理**: 合同执行、进度跟踪、成本控制
-- **管理层**: 业务概览、决策支持、趋势分析
-
-## 🔧 高级配置
-
-### 环境变量配置
-```env
-# 应用配置
-NODE_ENV=production
-PORT=8080
-
-# 数据库配置
-DB_HOST=your-mysql-host
-DB_PORT=3306
-DB_USERNAME=your-username
-DB_PASSWORD=your-password
-DB_DATABASE=contract_ledger
-
-# Redis配置（可选）
-REDIS_HOST=your-redis-host
-REDIS_PORT=6379
-REDIS_PASSWORD=your-redis-password
-
-# JWT配置
-JWT_SECRET=
-# Generate with: openssl rand -base64 48
-JWT_EXPIRES_IN=7d
-
-# 文件存储配置
-MINIO_ENDPOINT=https://oss.huijg.cn
-MINIO_BUCKET=qiji/ProjectContractLedger
-```
-
-### 性能优化
-- **缓存策略**: 统计数据缓存5分钟，自动失效
-- **分页查询**: 默认每页10条，支持自定义
-- **索引优化**: 关键字段建立索引，提升查询性能
-- **连接池**: 数据库连接池优化，支持高并发
-
-## 📈 监控与运维
-
-### Docker 环境管理
 ```bash
-# 系统监控
-cd tools/docker
-./monitor.sh
-
-# 数据备份
-./backup.sh
-
-# 查看容器状态
-docker-compose ps
-
-# 查看资源使用
-docker stats
-
-# 构建多架构镜像（开发者）
-docker buildx build --platform linux/amd64,linux/arm64 -t your-image:latest .
-
-# 检查构建缓存
-docker buildx du
+docker compose --env-file deployment/.env.separated -f deployment/docker-compose.separated.yml config --quiet
+docker compose --env-file deployment/.env.separated -f deployment/docker-compose.separated.yml pull backend frontend
+docker compose --env-file deployment/.env.separated -f deployment/docker-compose.separated.yml up -d backend frontend
+docker compose --env-file deployment/.env.separated -f deployment/docker-compose.separated.yml ps
 ```
 
-### 日志管理
+默认宿主机前端端口为 8000，后端为 8080；附件和日志分别使用 `backend_uploads`、`backend_logs` 命名卷。外部数据库不在这些卷内。不要用 `down -v` 作为常规更新步骤。
+
+[GitHub Actions 镜像工作流](.github/workflows/docker-build-push.yml)分别发布前后端镜像，当前目标平台为 `linux/amd64`。镜像发布成功不表示生产服务器已经更新，也不表示两项独立作业构成一次原子发布。
+
+## 提醒与订阅的实现边界
+
+- 默认企业微信计划是工作日 09:00，表达式 `0 9 * * 1-5`。调度跟随后端进程时区，部署配置使用 `TZ=Asia/Shanghai`。自动推送使用 `WECOM_KIT_ID`；手动推送由认证后的套账上下文确定。
+- Webhook 可配置完整的 `WECOM_WEBHOOK_URL`，或使用 `WECOM_WEBHOOK_KEY`。现有 Compose 只传递 key，使用完整 URL 时需显式补充对应环境变量。
+- 订阅 `once/daily` 提醒依据生效续费记录的 `next_reminder_date`，不是仅根据主表到期日或 `remind_days_before` 判断。
+- 当前续费主流程写入续费记录，不自动滚动主表 `current_expiry_date` 或 `next_reminder_start_date`。机器人里关于自动滚动的旧文案不能视为已实现能力。
+- 未设置到期日不等于存在专用“永久订阅”状态。订阅费用空值的统计限制见[产品需求文档](docs/user-guide/PRD.md)。
+- 缓存和推送互斥标记均在单个进程内，多实例并不自动获得共享失效或跨实例推送去重。
+
+## 核心 API
+
+除认证白名单与健康检查等接口外，业务请求需要 `Authorization: Bearer ...`。显式选择套账使用 `X-Kit-Id`，中间件检查格式与用户授权；具体跨套账查询和写入边界仍以对应控制器、服务校验为准。
+
+| 方法与路径 | 用途 |
+| --- | --- |
+| `POST /api/v1/auth/login` | 登录 |
+| `GET /api/v1/customers` | 客户列表 |
+| `GET /api/v1/contracts` | 合同列表 |
+| `POST /api/v1/contracts/:id/renew` | 确认续签 |
+| `POST /api/v1/contracts/:id/non-renew` | 确认不续签 |
+| `POST /api/v1/invoices/:id/void` | 作废发票 |
+| `GET /api/v1/payments` | 分笔收款记录 |
+| `GET /api/v1/statistics/dashboard` | 仪表板统计 |
+| `POST /api/v1/statistics/cache/clear` | 清除统计缓存 |
+| `POST /api/v1/subscriptions/:id/renewal-records` | 登记订阅续费 |
+| `POST /api/v1/wecom/push` | 手动发送企业微信提醒 |
+| `GET /api/v1/attachments/:attachmentId/download` | 下载附件 |
+
+完整参数以 [controller 源码](apps/backend/src/controller/)和运行实例的 Swagger 为准，不能将界面隐藏按钮当成服务端授权。
+
+## 运维与常见问题
+
 ```bash
-# Docker 环境日志
-tail -f tools/docker/data/logs/app.log
-tail -f tools/docker/data/logs/error.log
-
-# 容器日志
-docker-compose logs -f app
-docker-compose logs -f mysql
-
-# 传统部署日志
-tail -f apps/backend/logs/midway-core.log
-tail -f apps/backend/logs/common-error.log
-```
-
-### 健康检查
-```bash
-# 检查服务状态
+# 查看健康信息中的数据库状态，不能只看 HTTP 是否返回 200
 curl http://localhost:8080/health
 
-# 检查数据库连接
-curl http://localhost:8080/api/v1/statistics/dashboard
-
-# 检查缓存状态
-curl http://localhost:8080/api/v1/statistics/cache/status
-
-# Docker 环境健康检查
-docker-compose exec app wget --spider http://localhost/health
+# 查看分离式部署的服务日志
+docker compose --env-file deployment/.env.separated -f deployment/docker-compose.separated.yml logs --tail 100 backend frontend
 ```
 
-### 备份策略
-- **数据库备份**: 使用 `./backup.sh` 脚本每日自动备份
-- **附件备份**: 自动备份 `data/uploads` 目录
-- **日志备份**: 自动备份并清理旧日志文件
-- **配置备份**: 环境配置文件版本控制
+- 数据库连错时先确认运行模式，尤其是 `config.local.ts` 对环境变量的覆盖。升级出现缺列时核对目标库结构和迁移，不要打开 `synchronize` 让线上库自动改表。
+- 统计不一致时先核对套账、筛选日期、发票是否作废、收款是否完成，再检查相关进程内缓存。
+- 备份需覆盖外部 MySQL、附件卷及受保护的运行配置。仓库中的备份脚本不等于已经配置定时任务；真实密钥和环境文件不要提交到版本库。
+- HTTPS 证书、TLS 策略、数据库备份与监控由部署环境配置，仓库应用代码不能证明这些措施已经在生产启用。
 
-## 🚀 扩展开发
+## 文档导航
 
-### 添加新功能模块
-1. **后端开发**:
-   ```typescript
-   // 1. 创建实体
-   @Entity()
-   export class NewEntity {
-     @PrimaryGeneratedColumn()
-     id: number;
-   }
+| 文档 | 内容 |
+| --- | --- |
+| [文档索引](docs/README.md) | 当前阅读入口与历史文档边界 |
+| [产品需求](docs/user-guide/PRD.md) | 当前实现、订阅限制及保留的历史规划 |
+| [系统架构](docs/ARCHITECTURE.md) | 模块、调用关系、持久化与部署边界 |
+| [数据库设计](docs/development/Database_Design.md) | 实际实体、字段与关联 |
+| [业务状态关系](docs/user-guide/业务状态关系说明.md) | 履约、开票、收款和对账口径 |
+| [业务流程图](docs/design/Flowchart.md) | 合同、分期、收款、续签和订阅流程 |
+| [界面设计规范](docs/design/specs/Design_Spec.md) | 实际页面、组件及交互规则 |
 
-   // 2. 创建服务
-   @Provide()
-   export class NewService {
-     // 业务逻辑
-   }
+## 历史版本与贡献
 
-   // 3. 创建控制器
-   @Controller('/api/v1/new')
-   export class NewController {
-     // API接口
-   }
-   ```
+历史发布记录见 [CHANGELOG.md](CHANGELOG.md) 和仓库 Releases。历史 README 的版本号、完成清单与性能宣传不能代替当前实现或部署证据。
 
-2. **前端开发**:
-   ```vue
-   <!-- 1. 创建页面组件 -->
-   <template>
-     <div class="new-page">
-       <!-- 页面内容 -->
-     </div>
-   </template>
+提交改动前核对套账边界、日期和金额口径，运行受影响模块的最小检查；修改业务行为时同步上述现有文档。问题反馈通过仓库 Issues，提交代码通过 Pull Request。
 
-   <script setup lang="ts">
-   // 2. 添加业务逻辑
-   </script>
-   ```
+## 许可证
 
-3. **路由配置**:
-   ```typescript
-   // 添加到 router/index.ts
-   {
-     path: '/new',
-     component: () => import('@/views/NewPage.vue')
-   }
-   ```
+[包清单](package.json)的 `license` 字段标注为 MIT；当前仓库没有独立的 LICENSE 文件。
 
-### 自定义组件开发
-- **表单组件**: 基于Element Plus封装
-- **表格组件**: 支持分页、排序、筛选
-- **图表组件**: 基于ECharts的数据可视化
-- **上传组件**: 支持MinIO文件存储
+## English version
 
-## 📞 支持与社区
+ProjectContractLedger tracks customers, contracts, invoice plans, invoices, installment receipts, reconciliations and external-service renewals. It uses Midway.js/Koa/TypeORM with a Vue 3 frontend.
 
-### 获取帮助
-- 📖 [在线文档](https://github.com/bluewatercg/projectcontractledger/wiki)
-- 🐛 [问题反馈](https://github.com/bluewatercg/projectcontractledger/issues)
-- 💬 [讨论区](https://github.com/bluewatercg/projectcontractledger/discussions)
+Contract fulfillment and financial settlement are separate. Receipts are recorded manually; subscription renewals do not charge payment methods or automatically advance the subscription master expiry date. Statistics and reports currently use process-local caches, not Redis, and attachments use local storage, not MinIO.
 
-### 贡献代码
-- 🔧 [开发指南](./docs/development/API_Development_Guide.md)
-- 📋 [代码规范](./docs/development/Code_Standards.md)
-- 🧪 [测试指南](./testing/docs/Testing_Guide.md)
-
-### 版本发布
-- 📦 [发布说明](https://github.com/bluewatercg/projectcontractledger/releases)
-- 🗺️ [开发路线图](./docs/user-guide/Roadmap.md)
-- 📊 [更新日志](./CHANGELOG.md)
-
----
-
-**ProjectContractLedger** - 让合同管理更简单、更智能！
-
-> 🌟 如果这个项目对您有帮助，请给我们一个Star！
-
----
-
-## English Version
-
-**ProjectContractLedger** is a modern enterprise-level contract management system designed specifically for small and medium-sized enterprises. Built with **Midway.js + Vue3** and featuring a complete frontend-backend separation architecture, it provides comprehensive contract lifecycle management.
-
-### 🚀 Quick Deployment
-
-#### 🐳 Docker One-Click Deployment (Recommended)
-
-**Complete deployment solution using Docker Compose with data persistence and log management.**
-
-##### Development Environment
-```bash
-# 1. Clone the project
-git clone https://github.com/bluewatercg/projectcontractledger.git
-cd projectcontractledger
-
-# 2. Start development environment
-cd tools/docker
-./start-dev.sh
-```
-
-##### Production Environment
-```bash
-# 1. Enter Docker directory
-cd tools/docker
-
-# 2. Configure environment variables
-cp .env.example .env
-# Edit .env file, set database password, JWT key, etc.
-
-# 3. Start production environment
-./start-prod.sh
-```
-
-**Access URLs**: 
-- Development: http://localhost
-- Production: http://your-server-ip
-
-### ✨ Core Features
-
-#### Business Functions
-- 🏢 **Customer Management** - Customer information maintenance, status management, intelligent filtering
-- 📋 **Contract Management** - Contract creation, status tracking, lifecycle management, attachment upload
-- 🧾 **Invoice Management** - Invoice issuance, status updates, contract association, attachment management
-- 💰 **Payment Management** - Payment records, status tracking, automatic reconciliation
-- 📄 **Statistical Analysis** - Real-time dashboard, revenue analysis, business insights
-- 📎 **Attachment Management** - File upload, preview, download, secure storage
-
-#### Technical Features
-- ⚡ **Smart Caching** - Automatic cache invalidation mechanism, real-time data updates
-- 🔄 **Status Automation** - Automatic business status transitions, reduced manual operations
-- 🎯 **Precise Filtering** - Multi-dimensional data filtering, enhanced user experience
-- 📱 **Responsive Design** - Adapts to various devices, manage anytime, anywhere
-- 🔐 **Security Authentication** - JWT authentication, access control, data security
-- 📁 **File Management** - Multi-format file upload support, secure storage, online preview
-
-### 🛠 Technology Stack
-
-#### Backend (Midway-backend)
-- **Framework**: Midway v3 + Koa
-- **Language**: TypeScript
-- **Database**: MySQL + TypeORM
-- **Authentication**: JWT
-- **Documentation**: Swagger
-- **Caching**: Memory cache + automatic invalidation mechanism
-
-#### Frontend (Midway-frontend)
-- **Framework**: Vue 3 + TypeScript
-- **Build Tool**: Vite
-- **UI Components**: Element Plus
-- **State Management**: Pinia
-- **Routing**: Vue Router 4
-- **HTTP Client**: Axios
-
-### 📚 Documentation
-
-For detailed documentation, please visit:
-- [Quick Start Guide](./docs/QUICK_START.md)
-- [User Guide](./docs/USER_GUIDE.md)
-- [Development Setup](./docs/DEVELOPMENT_SETUP.md)
-- [Deployment Guide](./docs/DEPLOYMENT_GUIDE.md)
-- [API Documentation](./docs/api/)
-- [Troubleshooting](./docs/TROUBLESHOOTING.md)
-
-### 🤝 Contributing
-
-We welcome contributions! Please see our [Contributing Guide](./docs/CONTRIBUTING.md) for details.
-
-### 📄 License
-
-MIT License - see [LICENSE](LICENSE) file for details.
-
----
-
-**ProjectContractLedger** - Make contract management simpler and smarter!
-
-> 🌟 If this project helps you, please give us a Star!
+Use the setup and deployment sections above together with the current architecture and design documents. Database migrations are explicit, no default admin password is provided, and a published image is not proof of a completed production deployment.
