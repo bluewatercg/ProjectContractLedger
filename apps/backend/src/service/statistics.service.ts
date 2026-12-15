@@ -184,6 +184,7 @@ export class StatisticsService {
    */
   invalidateContractCache(): void {
     this.invalidateDashboardCache();
+    this.reportService.clearCache();
     console.log('Contract-related cache invalidated');
   }
 

@@ -1,47 +1,52 @@
 <template>
-  <div class="report-index">
+  <div class="report-index" :key="kit.currentKitId ?? -1">
     <div class="page-header">
       <h1 class="page-title">报表中心</h1>
     </div>
 
-    <el-tabs v-model="activeTab" type="card" @tab-change="handleTabChange">
-      <el-tab-pane label="合同报表" name="contract">
-        <ContractReport v-if="activeTab === 'contract'" />
+    <el-tabs v-model="activeTab" :class="{ operating: kind }" type="card" @tab-change="handleTabChange">
+      <el-tab-pane label="合同报表" name="contract" lazy>
+        <ContractReport />
       </el-tab-pane>
 
-      <el-tab-pane label="发票报表" name="invoice">
-        <InvoiceReport v-if="activeTab === 'invoice'" />
+      <el-tab-pane label="发票报表" name="invoice" lazy>
+        <InvoiceReport />
       </el-tab-pane>
 
-      <el-tab-pane label="支付报表" name="payment">
-        <PaymentReport v-if="activeTab === 'payment'" />
+      <el-tab-pane label="支付报表" name="payment" lazy>
+        <PaymentReport />
       </el-tab-pane>
 
-      <el-tab-pane label="对账报表" name="reconciliation">
-        <ReconciliationReport v-if="activeTab === 'reconciliation'" />
+      <el-tab-pane label="对账报表" name="reconciliation" lazy>
+        <ReconciliationReport />
       </el-tab-pane>
 
-      <el-tab-pane label="财务汇总" name="financial">
-        <FinancialSummary v-if="activeTab === 'financial'" />
+      <el-tab-pane label="财务汇总" name="financial" lazy>
+        <FinancialSummary />
       </el-tab-pane>
+      <el-tab-pane v-for="(report, key) in reports" :key="key" :name="key" :label="report.label" lazy />
     </el-tabs>
+    <OperationsReport v-show="kind" :kind="kind" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, nextTick } from 'vue'
+import { computed, ref, nextTick } from 'vue'
+import { useKitStore } from '@/stores/kit'
+import type { ReportKind } from '@/api/operations'
+import OperationsReport from './OperationsReport.vue'
+import { reports } from './operations'
 import ContractReport from './ContractReport.vue'
 import InvoiceReport from './InvoiceReport.vue'
 import PaymentReport from './PaymentReport.vue'
 import ReconciliationReport from './ReconciliationReport.vue'
 import FinancialSummary from './FinancialSummary.vue'
 
-// State
+const kit = useKitStore()
 const activeTab = ref('contract')
+const kind = computed(() => activeTab.value in reports ? activeTab.value as ReportKind : null)
 
-// Methods
-const handleTabChange = (tabName: string) => {
-  console.log('Tab changed to:', tabName)
+const handleTabChange = () => {
   nextTick(() => {
     window.dispatchEvent(new Event('resize'))
   })
@@ -72,6 +77,14 @@ const handleTabChange = (tabName: string) => {
 
 :deep(.el-tab-pane) {
   height: 100%;
+}
+
+.report-index :deep(.el-tabs.operating) {
+  flex: none;
+}
+
+.operating :deep(.el-tabs__content) {
+  display: none;
 }
 
 @media (max-width: 767px) {

@@ -1,6 +1,6 @@
 import { Provide } from '@midwayjs/core';
 import { InjectEntityModel } from '@midwayjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, SelectQueryBuilder } from 'typeorm';
 import { Contract } from '../entity/contract.entity';
 import { invoiceSummary, issuedInvoice } from '../utils/invoice-summary';
 import { businessDay, lifecycleSql } from '../utils/contract-lifecycle';
@@ -94,13 +94,7 @@ export class ReportService {
       baseQuery.andWhere('contract.kit_id = :kitId', { kitId });
     }
 
-    if (startDate) {
-      baseQuery.andWhere('contract.start_date >= :startDate', { startDate });
-    }
-
-    if (endDate) {
-      baseQuery.andWhere('contract.start_date <= :endDate', { endDate });
-    }
+    this.applyDateRange(baseQuery, 'contract.start_date', startDate, endDate);
 
     // 获取汇总数据
     const summaryQuery = baseQuery.clone();
@@ -175,13 +169,7 @@ export class ReportService {
       baseQuery.andWhere('invoice.kit_id = :kitId', { kitId });
     }
 
-    if (startDate) {
-      baseQuery.andWhere('invoice.issue_date >= :startDate', { startDate });
-    }
-
-    if (endDate) {
-      baseQuery.andWhere('invoice.issue_date <= :endDate', { endDate });
-    }
+    this.applyDateRange(baseQuery, 'invoice.issue_date', startDate, endDate);
 
     const summary = await invoiceSummary(baseQuery);
 
@@ -231,13 +219,7 @@ export class ReportService {
       baseQuery.andWhere('payment.kit_id = :kitId', { kitId });
     }
 
-    if (startDate) {
-      baseQuery.andWhere('payment.payment_date >= :startDate', { startDate });
-    }
-
-    if (endDate) {
-      baseQuery.andWhere('payment.payment_date <= :endDate', { endDate });
-    }
+    this.applyDateRange(baseQuery, 'payment.payment_date', startDate, endDate);
 
     // 获取汇总数据
     const summaryQuery = baseQuery.clone();
@@ -311,17 +293,12 @@ export class ReportService {
       baseQuery.andWhere('reconciliation.kit_id = :kitId', { kitId });
     }
 
-    if (startDate) {
-      baseQuery.andWhere('reconciliation.reconciled_at >= :startDate', {
-        startDate,
-      });
-    }
-
-    if (endDate) {
-      baseQuery.andWhere('reconciliation.reconciled_at <= :endDate', {
-        endDate,
-      });
-    }
+    this.applyDateRange(
+      baseQuery,
+      'reconciliation.reconciled_at',
+      startDate,
+      endDate
+    );
 
     // 获取汇总数据
     const summaryQuery = baseQuery.clone();
@@ -441,18 +418,11 @@ export class ReportService {
       query.andWhere('contract.kit_id = :kitId', { kitId });
     }
 
-    if (startDate) {
-      query.andWhere('contract.start_date >= :startDate', { startDate });
-    }
-
-    if (endDate) {
-      query.andWhere('contract.start_date <= :endDate', { endDate });
-    }
+    this.applyDateRange(query, 'contract.start_date', startDate, endDate);
 
     // 根据时间维度分组
-    const dateFormat = this.getDateFormat(groupBy);
     query
-      .select(`DATE_FORMAT(contract.start_date, '${dateFormat}')`, 'period')
+      .select(this.periodSql('contract.start_date', groupBy), 'period')
       .addSelect('COUNT(*)', 'count')
       .addSelect('SUM(contract.total_amount)', 'amount')
       .groupBy('period')
@@ -480,13 +450,7 @@ export class ReportService {
       query.andWhere('contract.kit_id = :kitId', { kitId });
     }
 
-    if (startDate) {
-      query.andWhere('contract.start_date >= :startDate', { startDate });
-    }
-
-    if (endDate) {
-      query.andWhere('contract.start_date <= :endDate', { endDate });
-    }
+    this.applyDateRange(query, 'contract.start_date', startDate, endDate);
 
     query
       .setParameter('today', businessDay())
@@ -540,18 +504,11 @@ export class ReportService {
       query.andWhere('invoice.kit_id = :kitId', { kitId });
     }
 
-    if (startDate) {
-      query.andWhere('invoice.issue_date >= :startDate', { startDate });
-    }
-
-    if (endDate) {
-      query.andWhere('invoice.issue_date <= :endDate', { endDate });
-    }
+    this.applyDateRange(query, 'invoice.issue_date', startDate, endDate);
 
     // 根据时间维度分组
-    const dateFormat = this.getDateFormat(groupBy);
     query
-      .select(`DATE_FORMAT(invoice.issue_date, '${dateFormat}')`, 'period')
+      .select(this.periodSql('invoice.issue_date', groupBy), 'period')
       .addSelect('COUNT(*)', 'count')
       .addSelect('SUM(invoice.total_amount)', 'amount')
       .groupBy('period')
@@ -581,13 +538,7 @@ export class ReportService {
       query.andWhere('invoice.kit_id = :kitId', { kitId });
     }
 
-    if (startDate) {
-      query.andWhere('invoice.issue_date >= :startDate', { startDate });
-    }
-
-    if (endDate) {
-      query.andWhere('invoice.issue_date <= :endDate', { endDate });
-    }
+    this.applyDateRange(query, 'invoice.issue_date', startDate, endDate);
 
     query
       .select('invoice.status', 'status')
@@ -643,18 +594,11 @@ export class ReportService {
       query.andWhere('payment.kit_id = :kitId', { kitId });
     }
 
-    if (startDate) {
-      query.andWhere('payment.payment_date >= :startDate', { startDate });
-    }
-
-    if (endDate) {
-      query.andWhere('payment.payment_date <= :endDate', { endDate });
-    }
+    this.applyDateRange(query, 'payment.payment_date', startDate, endDate);
 
     // 根据时间维度分组
-    const dateFormat = this.getDateFormat(groupBy);
     query
-      .select(`DATE_FORMAT(payment.payment_date, '${dateFormat}')`, 'period')
+      .select(this.periodSql('payment.payment_date', groupBy), 'period')
       .addSelect('COUNT(*)', 'count')
       .addSelect('SUM(payment.amount)', 'amount')
       .groupBy('period')
@@ -690,13 +634,7 @@ export class ReportService {
       query.andWhere('payment.kit_id = :kitId', { kitId });
     }
 
-    if (startDate) {
-      query.andWhere('payment.payment_date >= :startDate', { startDate });
-    }
-
-    if (endDate) {
-      query.andWhere('payment.payment_date <= :endDate', { endDate });
-    }
+    this.applyDateRange(query, 'payment.payment_date', startDate, endDate);
 
     query
       .select('payment.payment_method', 'method')
@@ -750,23 +688,16 @@ export class ReportService {
       query.andWhere('reconciliation.kit_id = :kitId', { kitId });
     }
 
-    if (startDate) {
-      query.andWhere('reconciliation.reconciled_at >= :startDate', {
-        startDate,
-      });
-    }
-
-    if (endDate) {
-      query.andWhere('reconciliation.reconciled_at <= :endDate', { endDate });
-    }
+    this.applyDateRange(
+      query,
+      'reconciliation.reconciled_at',
+      startDate,
+      endDate
+    );
 
     // 根据时间维度分组
-    const dateFormat = this.getDateFormat(groupBy);
     query
-      .select(
-        `DATE_FORMAT(reconciliation.reconciled_at, '${dateFormat}')`,
-        'period'
-      )
+      .select(this.periodSql('reconciliation.reconciled_at', groupBy), 'period')
       .addSelect('COUNT(*)', 'count')
       .groupBy('period')
       .orderBy('period', 'ASC');
@@ -799,15 +730,12 @@ export class ReportService {
       query.andWhere('reconciliation.kit_id = :kitId', { kitId });
     }
 
-    if (startDate) {
-      query.andWhere('reconciliation.reconciled_at >= :startDate', {
-        startDate,
-      });
-    }
-
-    if (endDate) {
-      query.andWhere('reconciliation.reconciled_at <= :endDate', { endDate });
-    }
+    this.applyDateRange(
+      query,
+      'reconciliation.reconciled_at',
+      startDate,
+      endDate
+    );
 
     query
       .select('reconciliation.status', 'status')
@@ -838,22 +766,32 @@ export class ReportService {
     }));
   }
 
-  /**
-   * 获取日期格式化字符串
-   */
-  private getDateFormat(groupBy: string): string {
-    switch (groupBy) {
-      case 'day':
-        return '%Y-%m-%d';
-      case 'month':
-        return '%Y-%m';
-      case 'quarter':
-        return '%Y-Q%q';
-      case 'year':
-        return '%Y';
-      default:
-        return '%Y-%m';
+  private applyDateRange<T>(
+    query: SelectQueryBuilder<T>,
+    column: string,
+    startDate?: string,
+    endDate?: string
+  ) {
+    if (startDate) query.andWhere(`${column} >= :startDate`, { startDate });
+    if (!endDate) return;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+      query.andWhere(`${column} <= :endDate`, { endDate });
+      return;
     }
+    const nextDay = new Date(endDate);
+    nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+    query.andWhere(`${column} < :endExclusive`, {
+      endExclusive: nextDay.toISOString().slice(0, 10),
+    });
+  }
+
+  private periodSql(column: string, groupBy: string): string {
+    if (groupBy === 'quarter') {
+      return `CONCAT(YEAR(${column}), '-Q', QUARTER(${column}))`;
+    }
+    const format =
+      groupBy === 'day' ? '%Y-%m-%d' : groupBy === 'year' ? '%Y' : '%Y-%m';
+    return `DATE_FORMAT(${column}, '${format}')`;
   }
 
   /**
