@@ -58,6 +58,7 @@ import type { Customer } from '@/api/types'
 // Props
 interface Props {
   modelValue?: number | null
+  initialCustomer?: Customer | null
   placeholder?: string
   width?: string
   disabled?: boolean
@@ -221,7 +222,9 @@ const handleVisibleChange = async (visible: boolean) => {
 // 组件初始化
 const initialize = async () => {
   // 如果有预设值，先加载对应的客户信息
-  if (props.modelValue) {
+  if (props.initialCustomer && props.initialCustomer.id === props.modelValue) {
+    customers.value = [props.initialCustomer]
+  } else if (props.modelValue) {
     await loadCustomerById(props.modelValue)
   }
 }

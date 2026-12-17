@@ -5,9 +5,13 @@
       <div>
         <el-button @click="goBack">返回</el-button>
         <el-button type="primary" @click="editContract">编辑</el-button>
+        <ContractRenewalButton
+          v-if="contract && contract.id === contractId"
+          :contract="contract"
+        />
         <template v-if="showRenewalActions">
-          <el-button type="success" @click="handleConfirmRenew"
-            >确认续签</el-button
+          <el-button type="success" title="仅记录续签意向，不创建新合同" @click="handleConfirmRenew"
+            >仅确认续签意向</el-button
           >
           <el-button type="danger" @click="showNonRenewDialog = true"
             >确认不续签</el-button
@@ -333,6 +337,7 @@ import FileUpload from "@/components/FileUpload.vue";
 import AttachmentList from "@/components/AttachmentList.vue";
 import ContractInvoicePlanPanel from "@/components/ContractInvoicePlanPanel.vue";
 import ContractRelationPanel from "@/components/ContractRelationPanel.vue";
+import ContractRenewalButton from "@/components/ContractRenewalButton.vue";
 const router = useRouter();
 const route = useRoute();
 const kitStore = useKitStore();

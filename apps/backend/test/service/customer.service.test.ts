@@ -1,4 +1,4 @@
-import { DataSource, EntitySchema } from 'typeorm';
+import { DataSource, EntityManager, EntitySchema } from 'typeorm';
 import { Contract } from '../../src/entity/contract.entity';
 import { Customer } from '../../src/entity/customer.entity';
 import { Invoice } from '../../src/entity/invoice.entity';
@@ -29,11 +29,15 @@ const customerSchema = new EntitySchema<Customer>({
 
 const contractSchema = new EntitySchema<Contract>({
   name: 'Contract',
+  tableName: 'contracts',
   target: Contract,
   columns: {
     id: { type: Number, primary: true, generated: true },
     kit_id: { type: Number },
     customer_id: { type: Number },
+    previous_contract_id: { type: Number, nullable: true },
+    contract_type: { type: String, nullable: true },
+    created_at: { type: 'datetime', createDate: true },
     contract_number: { type: String, nullable: true },
     title: { type: String, nullable: true },
     project_owner: { type: String, nullable: true },
@@ -43,6 +47,8 @@ const contractSchema = new EntitySchema<Contract>({
   },
   relations: {
     customer: { type: 'many-to-one', target: 'Customer', joinColumn: { name: 'customer_id' } },
+    previousContract: { type: 'many-to-one', target: 'Contract', joinColumn: { name: 'previous_contract_id' } },
+    successorContracts: { type: 'one-to-many', target: 'Contract', inverseSide: 'previousContract' },
     invoices: { type: 'one-to-many', target: 'Invoice', inverseSide: 'contract' },
   },
 });
@@ -152,6 +158,38 @@ describe('customer cooperation status', () => {
       expect((await search()).items.map(item => item.id)).toEqual([second.id]);
       await contracts.contractRepository.delete([first.id, second.id]);
     });
+  });
+
+  it('links a renewal only once to a valid source in the same customer and kit', async () => {
+    const contracts = new ContractService();
+    contracts.contractRepository = db.getRepository(Contract);
+    contracts.customerRepository = db.getRepository(Customer);
+    const data = {
+      customer_id: 1, contract_type: 'renewal', title: '新一期', total_amount: 100,
+      start_date: '2027-06-01', end_date: '2028-05-31', previous_contract_id: 1,
+    };
+    // SQLite does not support SELECT FOR UPDATE.
+    const findOne = EntityManager.prototype.findOne;
+    const lock = jest.spyOn(EntityManager.prototype, 'findOne').mockImplementation(
+      function (this: EntityManager, entity, options) {
+        return findOne.call(this, entity, { ...options, lock: undefined });
+      }
+    );
+    try {
+      await expect(contracts.createContract({ ...data, previous_contract_id: null }, 1, 1)).rejects.toThrow('旧合同');
+      await expect(contracts.createContract({ ...data, customer_id: 2 }, 1, 1)).rejects.toThrow('旧合同');
+      await expect(contracts.createContract(data, 2, 1)).rejects.toThrow('旧合同');
+      await expect(contracts.createContract({ ...data, customer_id: 4, previous_contract_id: 5 }, 1, 1)).rejects.toThrow('旧合同');
+      const created = await contracts.createContract(data, 1, 1);
+      expect(created).toMatchObject({ status: 'draft', previous_contract_id: 1, title: '新一期' });
+      await expect(contracts.getPreviousContractOptions(1, undefined, 1)).resolves.toEqual([]);
+      const page = await contracts.getContracts({ customerId: 1, sortBy: 'id', sortOrder: 'ASC' }, 1);
+      expect(page.items).toMatchObject([{ id: 1, status: 'active', successorCount: 1 }, { id: created.id, successorCount: 0 }]);
+      await expect(contracts.createContract(data, 1, 1)).rejects.toThrow('已续签');
+    } finally {
+      lock.mockRestore();
+      await contracts.contractRepository.delete({ previous_contract_id: 1 });
+    }
   });
 
   it('shows an executing contract and its real end date on the list and detail', async () => {

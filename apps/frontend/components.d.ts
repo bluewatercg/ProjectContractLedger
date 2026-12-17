@@ -12,6 +12,7 @@ declare module 'vue' {
     ContractCard: typeof import('./src/components/ContractCard.vue')['default']
     ContractInvoicePlanPanel: typeof import('./src/components/ContractInvoicePlanPanel.vue')['default']
     ContractRelationPanel: typeof import('./src/components/ContractRelationPanel.vue')['default']
+    ContractRenewalButton: typeof import('./src/components/ContractRenewalButton.vue')['default']
     ContractSelect: typeof import('./src/components/ContractSelect.vue')['default']
     ContractTimeline: typeof import('./src/components/ContractTimeline.vue')['default']
     CustomerContractGroups: typeof import('./src/components/CustomerContractGroups.vue')['default']

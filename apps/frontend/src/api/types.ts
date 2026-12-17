@@ -147,6 +147,8 @@ export interface ContractInvoicePlan {
 }
 
 export interface Contract {
+  kit_id?: number
+  successorCount?: number
   lifecycle_status?: string
   id: number
   contract_number: string
@@ -230,6 +232,7 @@ export interface ContractChain extends ContractTimeline {}
 
 export interface CreateContractDto {
   customer_id: number
+  previous_contract_id?: number | null
   title: string
   project_owner?: string | null
   description?: string

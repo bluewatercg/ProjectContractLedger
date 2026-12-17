@@ -169,6 +169,7 @@
       <el-button text :icon="Edit" @click="emit('edit', contract.id)"
         >编辑</el-button
       >
+      <ContractRenewalButton :contract="contract" text />
       <el-button
         text
         class="remove"
@@ -264,6 +265,7 @@ import { computed, ref } from 'vue'
 import { Calendar, Delete, Edit, User, Wallet } from '@element-plus/icons-vue'
 import type { Contract } from '@/api/types'
 import { getStatusType, getStatusText } from '@/utils/contract-status'
+import ContractRenewalButton from '@/components/ContractRenewalButton.vue'
 
 const props = defineProps<{ contract: Contract; kitName?: string }>()
 const emit = defineEmits<{

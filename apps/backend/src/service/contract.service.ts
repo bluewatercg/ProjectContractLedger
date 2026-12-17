@@ -15,6 +15,8 @@ import { businessDay, lifecycleSql, lifecycleStatus } from '../utils/contract-li
 import { cents } from '../utils/invoice-summary';
 import { DateUtil } from '../utils/date.util';
 
+const renewalSourceStatuses = ['active', 'completed'];
+
 @Provide()
 export class ContractService {
   @InjectEntityModel(Contract)
@@ -312,7 +314,9 @@ export class ContractService {
       business_category_id: createContractDto.business_category_id ?? null,
     });
 
-    const savedContract = await this.contractRepository.save(contract);
+    const savedContract = contract.contract_type === 'renewal'
+      ? await this.saveRenewal(contract)
+      : await this.contractRepository.save(contract);
 
     // 同步企业活跃度
     await this.syncCustomerStatus(contract.customer_id);
@@ -324,6 +328,30 @@ export class ContractService {
 
     // 格式化返回数据，处理日期字段
     return this.formatContractResponse(savedContract);
+  }
+
+  private async saveRenewal(contract: Contract): Promise<Contract> {
+    const id = contract.previous_contract_id;
+    if (!id || !Number.isSafeInteger(id) || id < 1 || !contract.customer_id) {
+      throw new Error('请选择需要续签的旧合同');
+    }
+    return this.contractRepository.manager.transaction(async manager => {
+      const previous = await manager.findOne(Contract, {
+        select: { id: true },
+        where: {
+          id,
+          kit_id: contract.kit_id,
+          customer_id: contract.customer_id,
+          status: In(renewalSourceStatuses),
+        },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!previous) throw new Error('旧合同不可续签，请重新选择');
+      if (await manager.countBy(Contract, { previous_contract_id: id })) {
+        throw new Error('该旧合同已续签，请勿重复创建');
+      }
+      return manager.save(contract);
+    });
   }
 
   /**
@@ -352,6 +380,7 @@ export class ContractService {
     const queryBuilder = this.contractRepository
       .createQueryBuilder('contract')
       .leftJoinAndSelect('contract.customer', 'customer')
+      .loadRelationCountAndMap('contract.successorCount', 'contract.successorContracts')
       .leftJoinAndSelect('contract.invoices', 'invoice')
       .leftJoinAndSelect('invoice.payments', 'payment');
 
@@ -512,6 +541,9 @@ export class ContractService {
         { currentContractId }
       );
     } else {
+      queryBuilder.andWhere('contract.status IN (:...statuses)', {
+        statuses: renewalSourceStatuses,
+      });
       queryBuilder.andWhere(
         'NOT EXISTS (SELECT 1 FROM contracts linked WHERE linked.previous_contract_id = contract.id)'
       );

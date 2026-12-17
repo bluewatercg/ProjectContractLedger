@@ -2,12 +2,12 @@
   <div class="page-container">
     <div class="contract-form-container animate-fade-in">
       <div class="form-header">
-        <h2 class="form-title">{{ isEdit ? "编辑合同" : "新建合同" }}</h2>
+        <h2 class="form-title">{{ isEdit ? "编辑合同" : form.contract_type === "renewal" ? "新建续签合同" : "新建合同" }}</h2>
         <p class="form-description">
           {{
             isEdit
               ? "修改合同信息，确保所有必填项准确无误"
-              : "按向导分三步完成合同录入"
+              : selectedCustomer ? `客户：${selectedCustomer.name}` : "按向导分三步完成合同录入"
           }}
         </p>
       </div>
@@ -66,7 +66,7 @@
           </el-radio-group>
           <div class="step-actions">
             <el-button @click="goBack">取消</el-button>
-            <el-button type="primary" @click="nextStep">下一步</el-button>
+            <el-button type="primary" :disabled="loading" @click="nextStep">下一步</el-button>
           </div>
         </div>
 
@@ -85,9 +85,47 @@
               >
                 <CustomerSelect
                   v-model="form.customer_id"
+                  :initial-customer="selectedCustomer"
                   placeholder="请选择客户（支持搜索）"
                   @change="handleCustomerChange"
                 />
+              </el-form-item>
+
+              <el-form-item
+                v-if="form.contract_type === 'renewal'"
+                label="被续签的旧合同"
+                prop="previous_contract_id"
+                :rules="[{ required: true, message: '请选择需要续签的旧合同', trigger: 'change' }]"
+                class="form-item-full"
+              >
+                <el-select
+                  v-model="form.previous_contract_id"
+                  filterable
+                  clearable
+                  :disabled="!form.customer_id"
+                  :placeholder="form.customer_id ? '请选择被续签的旧合同' : '请先选择客户'"
+                  style="width: 100%"
+                  :loading="oldContractsLoading"
+                  no-data-text="该客户暂无可续签的合同"
+                >
+                  <el-option
+                    v-for="c in oldContracts"
+                    :key="c.id"
+                    :label="`${c.contract_number} - ${c.title}`"
+                    :value="c.id"
+                  />
+                </el-select>
+                <div v-if="oldContractsFailed" class="form-tip" role="alert">
+                  旧合同加载失败
+                  <el-button link type="primary" @click="fetchOldContracts()">重试</el-button>
+                </div>
+                <div v-else-if="!isEdit" class="form-tip" role="status">
+                  <el-icon><InfoFilled /></el-icon>
+                  <span v-if="renewalSource">
+                    原合同到期日：{{ renewalSource.end_date || '未填写' }}。请核对金额和条款，并填写新合同期限。
+                  </span>
+                  <span v-else>选择旧合同后自动带入基本信息、金额、条款和续签设置，已修改的内容会保留。</span>
+                </div>
               </el-form-item>
 
               <el-form-item
@@ -173,49 +211,6 @@
             </div>
           </div>
 
-          <!-- 续签来源（仅续签类型显示） -->
-          <div v-if="form.contract_type === 'renewal'" class="form-section">
-            <h3 class="section-title">
-              <el-icon><Link /></el-icon>
-              续签来源
-            </h3>
-            <div class="form-grid">
-              <el-form-item
-                label="被续签的旧合同"
-                prop="previous_contract_id"
-                :rules="[
-                  {
-                    required: true,
-                    validator: () => previousContractId ? true : new Error('请选择需要续签的旧合同'),
-                    message: '请选择需要续签的旧合同',
-                    trigger: 'change',
-                  },
-                ]"
-                class="form-item-full"
-              >
-                <el-select
-                  v-model="previousContractId"
-                  filterable
-                  clearable
-                  placeholder="请选择同一客户下已到期或已完成的旧合同"
-                  style="width: 100%"
-                  :loading="oldContractsLoading"
-                >
-                  <el-option
-                    v-for="c in oldContracts"
-                    :key="c.id"
-                    :label="`${c.contract_number} - ${c.title}`"
-                    :value="c.id"
-                  />
-                </el-select>
-                <div class="form-tip">
-                  <el-icon><InfoFilled /></el-icon>
-                  续签合同将继承旧合同的客户与业务脉络，便于追溯合同历史
-                </div>
-              </el-form-item>
-            </div>
-          </div>
-
           <!-- 续签配置（仅续签类型或主合同显示） -->
           <div
             v-if="
@@ -274,7 +269,7 @@
                 class="form-item-full"
               >
                 <el-select
-                  v-model="previousContractId"
+                  v-model="form.previous_contract_id"
                   filterable
                   clearable
                   placeholder="可选：关联已到期或已完成的旧合同"
@@ -597,9 +592,8 @@ import {
   Money,
   Refresh,
   Memo,
-  Link,
 } from "@element-plus/icons-vue";
-import { contractApi } from "@/api";
+import { contractApi, customerApi } from "@/api";
 import { attachmentApi } from "@/api/attachment";
 import { useKitStore } from "@/stores/kit";
 import type {
@@ -627,10 +621,9 @@ const attachmentsLoading = ref(false);
 
 const step = ref(0);
 
-const previousContractId = ref<number | null>(null);
-const oldContracts = ref<
-  Array<{ id: number; contract_number: string; title: string }>
->([]);
+const oldContracts = ref<Contract[]>([]);
+const oldContractsFailed = ref(false);
+let oldContractsRequest = 0;
 const oldContractsLoading = ref(false);
 
 const selectedCustomer = ref<Customer | null>(null);
@@ -646,24 +639,29 @@ const safeNumber = (value: any): number => {
 
 const balances = computed(() => new Map((contractData.value?.invoiceStats ?? []).map((item) => [item.id, item])));
 
+const renewalFields = (source?: Contract) => ({
+  title: source?.title ?? "",
+  project_owner: source?.project_owner ?? "",
+  business_category_id: source?.business_category_id ?? undefined,
+  description: source?.description ?? "",
+  total_amount: safeNumber(source?.total_amount),
+  terms: source?.terms ?? "",
+  is_renewable: source?.is_renewable ?? false,
+  renewal_reminder_days: source?.renewal_reminder_days || "30",
+});
+
 const form = reactive<CreateContractDto>({
   customer_id: 0,
-  title: "",
-  project_owner: "",
-  description: "",
-  total_amount: 0,
+  previous_contract_id: null,
+  ...renewalFields(),
   start_date: "",
   end_date: "",
-  is_renewable: false,
-  renewal_reminder_days: "30",
-  terms: "",
   notes: "",
-  business_category_id: undefined,
   contract_type: "main",
 });
 
 const rules: FormRules = {
-  customer_id: [{ required: true, message: "请选择客户", trigger: "change" }],
+  customer_id: [{ type: "number", min: 1, required: true, message: "请选择客户", trigger: "change" }],
   title: [{ required: true, message: "请输入合同标题", trigger: "blur" }],
   total_amount: [
     { required: true, message: "请输入合同金额", trigger: "blur" },
@@ -685,10 +683,23 @@ const contractTypeText = computed(() => {
   return map[form.contract_type || "main"] || "主合同";
 });
 
+const renewalSource = computed(() =>
+  oldContracts.value.find(c => c.id === form.previous_contract_id)
+);
+
+watch(renewalSource, (source, previous) => {
+  if (isEdit.value) return;
+  const before = renewalFields(previous);
+  const next = renewalFields(source);
+  for (const key of Object.keys(next) as (keyof typeof next)[]) {
+    if ((form[key] ?? undefined) === before[key]) {
+      Object.assign(form, { [key]: next[key] });
+    }
+  }
+});
+
 const renewalOldContractTitle = computed(() => {
-  const found = oldContracts.value.find(
-    (c) => c.id === previousContractId.value
-  );
+  const found = renewalSource.value;
   return found ? `${found.contract_number} - ${found.title}` : "-";
 });
 
@@ -712,11 +723,8 @@ const handleCustomerChange = (
 ) => {
   form.customer_id = _customerId || 0;
   selectedCustomer.value = customer;
-  previousContractId.value = null;
-  oldContracts.value = [];
-  if (_customerId) {
-    fetchOldContracts();
-  }
+  form.previous_contract_id = null;
+  fetchOldContracts();
 };
 
 const formatCurrency = (amount: number) =>
@@ -815,9 +823,6 @@ const fetchContract = async () => {
         renewal_reminder_days: contract.renewal_reminder_days || "30",
         contract_type: contract.contract_type || "main",
       });
-      if (contract.previous_contract_id) {
-        previousContractId.value = contract.previous_contract_id;
-      }
     }
   } catch (error) {
     console.error("Failed to fetch contract:", error);
@@ -827,37 +832,46 @@ const fetchContract = async () => {
   }
 };
 
-const fetchOldContracts = async () => {
-  if (!form.customer_id) {
-    oldContracts.value = [];
-    return;
-  }
+const fetchOldContracts = async (sourceId?: number) => {
+  const request = ++oldContractsRequest;
+  const customerId = form.customer_id;
+  oldContracts.value = [];
+  oldContractsFailed.value = false;
+  oldContractsLoading.value = false;
+  if (!customerId || (!isEdit.value && form.contract_type !== 'renewal')) return;
   try {
     oldContractsLoading.value = true;
     const response = await contractApi.getPreviousContractOptions({
-      customerId: form.customer_id,
+      customerId,
       currentContractId: isEdit.value ? contractId.value : undefined,
       viewAll: kitStore.viewAllKits,
     });
-    if (response.success && response.data) {
-      oldContracts.value = (response.data as Contract[]).map((c) => ({
-        id: c.id,
-        contract_number: c.contract_number,
-        title: c.title,
-      }));
+    if (request !== oldContractsRequest) return;
+    const kitId = kitStore.currentKitId || selectedCustomer.value?.kit_id;
+    oldContracts.value = (response.data || []).filter(c =>
+      c.customer_id === customerId && (!kitId || c.kit_id === kitId)
+    );
+    if (sourceId) {
+      if (oldContracts.value.some(c => c.id === sourceId)) {
+        form.previous_contract_id = sourceId;
+      } else {
+        ElMessage.warning('该合同已续签或不可用，请重新选择旧合同');
+      }
     }
   } catch (error) {
+    if (request !== oldContractsRequest) return;
+    oldContractsFailed.value = true;
     console.error("Failed to fetch old contracts:", error);
   } finally {
-    oldContractsLoading.value = false;
+    if (request === oldContractsRequest) oldContractsLoading.value = false;
   }
 };
 
 watch(
   () => form.contract_type,
   (type) => {
-    if (type !== "renewal") {
-      if (!isEdit.value) previousContractId.value = null;
+    if (!isEdit.value && type !== "renewal") {
+      form.previous_contract_id = null;
     }
   }
 );
@@ -882,6 +896,9 @@ const validateStep = async (s: number): Promise<boolean> => {
 const nextStep = async () => {
   const ok = await validateStep(step.value);
   if (!ok) return;
+  if (step.value === 0 && form.contract_type === 'renewal' && !oldContracts.value.length) {
+    fetchOldContracts();
+  }
   step.value++;
 };
 
@@ -890,6 +907,7 @@ const prevStep = () => {
 };
 
 const handleSubmit = async () => {
+  if (loading.value || submitting.value) return;
   if (!isEdit.value && step.value < 2) {
     const ok = await validateStep(step.value);
     if (!ok) return;
@@ -897,20 +915,21 @@ const handleSubmit = async () => {
     return;
   }
   if (!formRef.value) return;
+  submitting.value = true;
   try {
     await formRef.value.validate();
   } catch {
+    submitting.value = false;
     return;
   }
   try {
-    submitting.value = true;
     const submitData: any = {
       ...form,
+      previous_contract_id: form.previous_contract_id ?? null,
       project_owner: form.project_owner?.trim() || null,
       start_date: formatDate(form.start_date),
       end_date: formatDate(form.end_date),
     };
-    submitData.previous_contract_id = previousContractId.value || null;
 
     let response;
     if (isEdit.value) {
@@ -987,13 +1006,41 @@ const handleDeleteAttachment = async (attachmentId: number) => {
   }
 };
 
+const queryId = (value: unknown) =>
+  typeof value === 'string' && /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value))
+    ? Number(value) : undefined;
+
 onMounted(async () => {
   if (isEdit.value) {
     await fetchContract();
     await fetchOldContracts();
     await fetchAttachments();
-  } else if (form.customer_id) {
-    await fetchOldContracts();
+    return;
+  }
+
+  const customerId = queryId(route.query.customerId);
+  if (!customerId) return;
+  const sourceId = queryId(route.query.previousContractId);
+  try {
+    loading.value = true;
+    const { data: customer } = await customerApi.getCustomerById(customerId, {
+      viewAll: kitStore.viewAllKits,
+    });
+    if (customer?.id !== customerId || (kitStore.currentKitId && customer.kit_id !== kitStore.currentKitId)) {
+      ElMessage.warning('当前套账下无法使用该客户，请重新选择');
+      return;
+    }
+    selectedCustomer.value = customer;
+    form.customer_id = customer.id;
+    if (sourceId) {
+      form.contract_type = 'renewal';
+      step.value = 1;
+      await fetchOldContracts(sourceId);
+    }
+  } catch (error) {
+    console.error('Failed to load selected customer:', error);
+  } finally {
+    loading.value = false;
   }
 });
 </script>

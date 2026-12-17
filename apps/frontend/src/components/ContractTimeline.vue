@@ -23,6 +23,12 @@
           <span>¥{{ formatCurrency(item.total_amount) }}</span>
           <span>{{ formatDate(item.start_date) }} 至 {{ formatDate(item.end_date) }}</span>
         </div>
+        <ContractRenewalButton
+          v-if="!compact && index === items.length - 1"
+          :contract="item"
+          size="small"
+          link
+        />
       </div>
     </div>
   </div>
@@ -30,6 +36,7 @@
 
 <script setup lang="ts">
 import type { ContractTimelineItem } from '@/api/types'
+import ContractRenewalButton from '@/components/ContractRenewalButton.vue'
 
 defineProps<{
   items: ContractTimelineItem[]

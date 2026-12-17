@@ -449,6 +449,90 @@ async function contracts(page) {
   return { allKitIdentityAndResetScope: 'pass', cardAndTimelineKeyboardLinks: 'pass', delayedPaymentAnchor: 'pass', renewalEditAndCreateRequiredSource: 'pass', multilineConfirmation: 'pass' };
 }
 
+async function renewals(page) {
+  const s = activeState;
+  const account = { ...customer, id: 22, name: '合同客户乙' };
+  const first = { ...contract(100), customer_id: account.id, customer: account, title: '维护服务',
+    project_owner: '李四', total_amount: '6800.50', terms: '按月维护', renewal_reminder_days: '60' };
+  const second = { ...first, id: 101, contract_number: 'CT-101', title: '技术支持', total_amount: 4200, terms: '按季服务' };
+  const detail = { ...account, contracts: [first, second], standaloneContracts: [first, second] };
+  const customerPath = `/customers/${account.id}`;
+  const title = 'input[placeholder="请输入合同标题"]';
+  const amount = 'input[placeholder="请输入合同金额"]';
+  const source = '.contract-form-container .el-form-item:nth-child(2) .el-select';
+  const field = selector => page.$eval(selector, el => el.value);
+  const options = () => s.reply('GET', '/contracts/previous-options', { body: ok([first, second]) });
+  const writes = () => s.requests.filter(r => r.method !== 'GET').length;
+  const before = writes();
+
+  s.reply('GET', customerPath, { body: ok(detail) });
+  await go(page, customerPath, '.contracts-section .contract-card');
+  s.reply('GET', customerPath, { body: ok(detail) });
+  await button(page, '新建合同', '.contracts-section');
+  await textHas(page, account.name, '.form-description');
+  await gone(page, '.contract-form-container .el-loading-mask');
+  await page.click('.purpose-group .el-radio-button:nth-child(4)');
+  const candidates = options();
+  await button(page, '下一步', '.step-actions');
+  await candidates.finished;
+  await textHas(page, account.name, '.form-grid .el-select');
+  assert.equal(await field(title), '');
+  await choose(page, source, first.contract_number);
+  assert.equal(await field(title), first.title);
+  assert.equal(Number(await field(amount)), 6800.5);
+  await fill(page, title, '手填的新标题');
+  await choose(page, source, second.contract_number);
+  assert.equal(await field(title), '手填的新标题');
+  assert.equal(Number(await field(amount)), second.total_amount);
+  assert.equal(await field('textarea[placeholder="请输入合同条款"]'), second.terms);
+  s.reply('GET', customerPath, { body: ok(detail) });
+  await button(page, '取消', '.step-actions');
+  await visible(page, '.contracts-section .contract-card');
+
+  s.reply('GET', customerPath, { body: ok(detail) });
+  options();
+  await button(page, '续签此合同', '.contracts-section .contract-card');
+  await page.waitForFunction((selector, expected) => document.querySelector(selector)?.value === expected,
+    { timeout: 5000 }, title, first.title);
+  await gone(page, '.contract-form-container .el-loading-mask');
+  await textHas(page, first.contract_number, source);
+  assert.equal(writes(), before);
+  for (const name of ['开始日期', '结束日期']) assert.equal(await field(`input[placeholder="请选择${name}"]`), '');
+  assert.equal(await field('textarea[placeholder="请输入备注信息"]'), '');
+  await screenshot(page, 'contract-renewal-prefilled');
+  await fill(page, 'input[placeholder="请选择开始日期"]', '2027-01-01');
+  await fill(page, 'input[placeholder="请选择结束日期"]', '2027-12-31');
+  await button(page, '下一步', '.step-actions');
+  await textHas(page, first.contract_number, '.el-descriptions');
+  assert.equal(await description(page, '客户'), account.name);
+  assert.equal(await description(page, '项目负责人'), first.project_owner);
+  await button(page, '确认并保存', '.step-actions');
+  await page.waitForFunction(() => location.pathname === '/contracts');
+  const saved = s.requests.filter(r => r.method === 'POST' && r.route === '/contracts').at(-1).body;
+  assert.equal(writes(), before + 1);
+  assert.equal(saved.customer_id, account.id);
+  assert.equal(saved.previous_contract_id, first.id);
+  assert.equal(saved.contract_type, 'renewal');
+  assert.equal(saved.total_amount, 6800.5);
+  assert.equal(saved.renewal_reminder_days, '60');
+  assert.equal(saved.start_date, '2027-01-01');
+  assert.equal(saved.end_date, '2027-12-31');
+  for (const key of ['id', 'contract_number', 'invoices', 'invoice_plans', 'paidAmount', 'status']) {
+    assert.equal(saved[key], undefined);
+  }
+
+  s.reply('GET', customerPath, { body: ok(detail) });
+  s.reply('GET', '/contracts/previous-options', { body: ok([second]) });
+  await go(page, `/contracts/create?customerId=${account.id}&previousContractId=${first.id}`, title);
+  assert.equal(await field(title), '');
+  await button(page, '下一步', '.step-actions');
+  await textHas(page, '请选择需要续签的旧合同', '.el-form-item__error');
+  assert.equal(writes(), before + 1);
+  assert.equal(s.pageErrors.length, 0);
+  assert.equal(s.unexpected.length, 0);
+  return { customer: 'pass', switchSource: 'pass', cancel: 'pass', directRenewal: 'pass', unavailableSource: 'pass' };
+}
+
 async function common(page) {
   const s = activeState;
   for (const width of [1280, 1440]) {
@@ -568,4 +652,4 @@ async function common(page) {
   return { desktopWidths: [1280, 1440], transferDialog: 'pass', categoryKeyboardOverflow: 'pass', reportDimensions: 40, loadingEmptySuccessAndPrint: 'pass', dashboardAndPdf: 'pass', uncaughtErrors: 0 };
 }
 
-module.exports = { setup, finance, reconciliations, contracts, common, origin };
+module.exports = { setup, finance, reconciliations, contracts, renewals, common, origin };

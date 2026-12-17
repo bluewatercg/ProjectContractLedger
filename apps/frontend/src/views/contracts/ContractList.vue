@@ -258,6 +258,7 @@
                     @click="editContract(row.id)"
                     >编辑</el-button
                   >
+                  <ContractRenewalButton :contract="row" size="small" plain />
                   <el-button
                     v-if="row.uninvoicedAmount > 0 && row.status === 'active'"
                     size="small"
@@ -313,6 +314,7 @@ import { useKitStore } from "@/stores/kit";
 import CustomerSelect from "@/components/CustomerSelect.vue";
 import { getStatusType, getStatusText, getBillingStatusType } from "@/utils/contract-status";
 import ContractCard from "@/components/ContractCard.vue";
+import ContractRenewalButton from "@/components/ContractRenewalButton.vue";
 import SkeletonLoader from "@/components/SkeletonLoader.vue";
 
 const router = useRouter();
