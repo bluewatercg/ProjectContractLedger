@@ -452,7 +452,8 @@ async function contracts(page) {
 async function renewals(page) {
   const s = activeState;
   const account = { ...customer, id: 22, name: '合同客户乙' };
-  const first = { ...contract(100), customer_id: account.id, customer: account, title: '维护服务',
+  const first = { ...contract(20), customer_id: account.id, customer: account, title: '维护服务',
+    business_category_id: 5,
     project_owner: '李四', total_amount: '6800.50', terms: '按月维护', renewal_reminder_days: '60' };
   const second = { ...first, id: 101, contract_number: 'CT-101', title: '技术支持', total_amount: 4200, terms: '按季服务' };
   const detail = { ...account, contracts: [first, second], standaloneContracts: [first, second] };
@@ -491,6 +492,8 @@ async function renewals(page) {
 
   s.reply('GET', customerPath, { body: ok(detail) });
   options();
+  const categoryTree = [{ id: 1, name: '服务', children: [{ id: 5, name: '年度维护' }] }, { id: 6, name: '咨询' }];
+  s.reply('GET', '/business-categories', { body: ok(categoryTree) });
   await button(page, '续签此合同', '.contracts-section .contract-card');
   await page.waitForFunction((selector, expected) => document.querySelector(selector)?.value === expected,
     { timeout: 5000 }, title, first.title);
@@ -506,6 +509,15 @@ async function renewals(page) {
   await textHas(page, first.contract_number, '.el-descriptions');
   assert.equal(await description(page, '客户'), account.name);
   assert.equal(await description(page, '项目负责人'), first.project_owner);
+  assert.equal(await description(page, '业务分类'), '年度维护');
+  s.reply('GET', '/business-categories', { body: ok(categoryTree) });
+  await button(page, '上一步', '.step-actions');
+  const categoryControl = '.contract-form-container .el-form-item:nth-child(3) .el-select';
+  await textHas(page, '年度维护', categoryControl);
+  await choose(page, categoryControl, '咨询');
+  await button(page, '下一步', '.step-actions');
+  await textHas(page, first.contract_number, '.el-descriptions');
+  assert.equal(await description(page, '业务分类'), '咨询');
   await button(page, '确认并保存', '.step-actions');
   await page.waitForFunction(() => location.pathname === '/contracts');
   const saved = s.requests.filter(r => r.method === 'POST' && r.route === '/contracts').at(-1).body;
@@ -513,6 +525,7 @@ async function renewals(page) {
   assert.equal(saved.customer_id, account.id);
   assert.equal(saved.previous_contract_id, first.id);
   assert.equal(saved.contract_type, 'renewal');
+  assert.equal(saved.business_category_id, 6);
   assert.equal(saved.total_amount, 6800.5);
   assert.equal(saved.renewal_reminder_days, '60');
   assert.equal(saved.start_date, '2027-01-01');

@@ -134,8 +134,10 @@
                 class="form-item-full"
               >
                 <BusinessCategorySelect
+                  ref="categorySelect"
                   v-model="form.business_category_id"
                   placeholder="请选择业务分类（可选）"
+                  @change="(_, category) => selectedCategory = category"
                 />
               </el-form-item>
 
@@ -324,9 +326,12 @@
           <div class="step-actions">
             <el-button @click="goBack">取消</el-button>
             <el-button v-if="!isEdit" @click="prevStep">上一步</el-button>
-            <el-button v-if="!isEdit" type="primary" @click="nextStep"
-              >下一步</el-button
-            >
+            <el-button
+              v-if="!isEdit"
+              type="primary"
+              :disabled="!!form.business_category_id && categorySelect?.loading"
+              @click="nextStep"
+            >下一步</el-button>
             <el-button
               v-else
               type="primary"
@@ -597,6 +602,7 @@ import { contractApi, customerApi } from "@/api";
 import { attachmentApi } from "@/api/attachment";
 import { useKitStore } from "@/stores/kit";
 import type {
+  BusinessCategory,
   CreateContractDto,
   UpdateContractDto,
   Customer,
@@ -627,6 +633,8 @@ let oldContractsRequest = 0;
 const oldContractsLoading = ref(false);
 
 const selectedCustomer = ref<Customer | null>(null);
+const categorySelect = ref<InstanceType<typeof BusinessCategorySelect>>();
+const selectedCategory = ref<BusinessCategory | null>(null);
 
 const isEdit = computed(() => !!route.params.id);
 const contractId = computed(() => Number(route.params.id));
@@ -711,10 +719,11 @@ const customerDisplayName = computed(() => {
 });
 
 const businessCategoryName = computed(() => {
-  return (
-    contractData.value?.businessCategory?.name ||
-    (form.business_category_id ? `分类 #${form.business_category_id}` : "")
-  );
+  const id = form.business_category_id;
+  if (!id) return "";
+  if (selectedCategory.value?.id === id) return selectedCategory.value.name;
+  const original = renewalSource.value?.businessCategory;
+  return original?.id === id ? original.name : "分类不可用";
 });
 
 const handleCustomerChange = (

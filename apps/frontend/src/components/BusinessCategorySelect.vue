@@ -10,7 +10,6 @@
     :loading="loading"
     check-strictly
     :render-after-expand="false"
-    @change="handleChange"
   />
 </template>
 
@@ -47,10 +46,7 @@ watch(selectedValue, (newValue) => {
   emit('update:modelValue', newValue)
 })
 
-const handleChange = (value: number | null) => {
-  const category = findCategoryById(categories.value, value)
-  emit('change', value, category)
-}
+defineExpose({ loading })
 
 const findCategoryById = (list: BusinessCategory[], id: number | null): BusinessCategory | null => {
   if (!id) return null
@@ -63,6 +59,10 @@ const findCategoryById = (list: BusinessCategory[], id: number | null): Business
   }
   return null
 }
+
+watch([selectedValue, categories], ([value, tree]) => {
+  emit('change', value, findCategoryById(tree, value))
+})
 
 const fetchCategories = async () => {
   try {
