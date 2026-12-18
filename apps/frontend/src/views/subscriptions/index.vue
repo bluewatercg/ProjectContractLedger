@@ -3,18 +3,18 @@
     <header class="subscription-page-header">
       <div class="subscription-heading">
         <h2 class="subscription-title">订阅台账 <span class="ledger-count">{{ store.pagination.total }} 项</span></h2>
-        <p class="subscription-subtitle">集中管理订阅事项、负责人和续费提醒。</p>
+
       </div>
       <el-button type="primary" @click="showCreateDialog">新增订阅</el-button>
     </header>
 
     <section class="subscription-panel" aria-label="订阅列表">
       <el-form :model="searchForm" class="subscription-toolbar ledger-filters" label-position="top" @submit.prevent="handleSearch">
-        <el-form-item label="搜索事项" class="ledger-search">
-          <el-input v-model="searchForm.search" placeholder="事项名称 / 主体 / 备注" clearable />
+        <el-form-item class="ledger-search">
+          <el-input v-model="searchForm.search" aria-label="搜索事项" placeholder="搜索事项名称、所属主体或备注" clearable />
         </el-form-item>
-        <el-form-item label="启用状态" class="ledger-status">
-          <el-select v-model="searchForm.status" placeholder="全部状态" clearable>
+        <el-form-item class="ledger-status">
+          <el-select v-model="searchForm.status" aria-label="启用状态" placeholder="全部状态" clearable>
             <el-option label="启用" value="active" />
             <el-option label="停用" value="inactive" />
           </el-select>
@@ -40,7 +40,7 @@
         <el-table-column label="所属主体 / 服务商" min-width="145">
           <template #default="{ row }">
             <div class="ledger-cell-text">{{ row.subject || '—' }}</div>
-            <div class="ledger-secondary">服务商：{{ row.provider || '—' }}</div>
+            <div class="ledger-secondary">{{ row.provider || '—' }}</div>
           </template>
         </el-table-column>
         <el-table-column label="负责人" min-width="120">
@@ -55,15 +55,15 @@
             <div class="ledger-secondary subscription-number">{{ row.reminder_mode === 'none' ? '不提醒' : `${row.reminder_mode === 'once' ? '单次' : '每天'}：${row.next_reminder_start_date || '—'}` }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="费用（元）" width="118" align="right">
+        <el-table-column label="费用（元）" min-width="140" align="right">
           <template #default="{ row }"><span class="subscription-number">{{ row.fee == null ? '—' : Number(row.fee).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }}</span></template>
         </el-table-column>
-        <el-table-column label="状态" width="88">
+        <el-table-column label="状态" width="96">
           <template #default="{ row }">
             <el-tag :type="row.status === 'active' ? 'success' : 'info'" size="small">{{ row.status === 'active' ? '已启用' : '已停用' }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="160" fixed="right">
+        <el-table-column label="操作" width="172" fixed="right">
           <template #default="{ row }">
             <div class="ledger-row-actions">
               <el-button link type="primary" @click="viewDetail(row)">查看</el-button>
@@ -104,10 +104,10 @@
         :rules="rules" 
         ref="formRef"
         label-position="top"
-        class="ledger-edit-form"
+        class="subscription-form-grid"
         :disabled="formSubmitting"
       >
-        <el-form-item label="事项名称" prop="name">
+        <el-form-item label="订阅名称" prop="name">
           <el-input v-model="form.name" placeholder="请输入事项名称" />
         </el-form-item>
         <el-form-item label="事项类型" prop="type_id">
@@ -147,7 +147,7 @@
         <el-form-item label="费用">
           <el-input-number v-model="form.fee" :precision="2" :step="100" placeholder="请输入费用" style="width: 100%" />
         </el-form-item>
-        <el-form-item label="备注" class="ledger-form-wide">
+        <el-form-item label="备注" class="subscription-form-wide">
           <el-input
             v-model="form.notes"
             type="textarea"
@@ -168,7 +168,7 @@
       <template #footer>
         <el-button @click="dialogVisible = false" :disabled="formSubmitting">取消</el-button>
         <el-button type="primary" @click="submitForm" :loading="formSubmitting">
-          {{ isEditing ? '更新' : '创建' }}
+          {{ isEditing ? '更新' : '保存订阅' }}
         </el-button>
       </template>
     </el-dialog>
@@ -352,12 +352,8 @@ onMounted(() => {
 .ledger-notes { padding: 16px 24px; background: var(--color-bg-hover); }
 .ledger-notes p { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ledger-pagination { padding: 18px 20px; overflow-x: auto; border-top: 1px solid var(--color-border-lighter); }
-.ledger-edit-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 20px; }
-.ledger-edit-form :deep(.el-form-item) { min-width: 0; }
-.ledger-form-wide { grid-column: 1 / -1; }
 
 @media (max-width: 640px) {
-  .ledger-edit-form { grid-template-columns: minmax(0, 1fr); }
   .ledger-search { width: 100%; }
   .ledger-status { flex: 1; min-width: 140px; }
 }

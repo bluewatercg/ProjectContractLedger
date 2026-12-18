@@ -1,52 +1,38 @@
 <template>
-  <div class="user-list-container">
-    <div class="page-header">
-      <h2>用户管理</h2>
-      <el-button type="primary" @click="handleCreate">
-        <el-icon><Plus /></el-icon> 新建用户
-      </el-button>
-    </div>
-
-    <!-- 搜索栏 -->
-    <div class="search-bar">
-      <el-form :inline="true" :model="searchForm" class="search-form">
-        <el-form-item label="用户名">
-          <el-input v-model="searchForm.username" placeholder="请输入用户名" clearable @keyup.enter="handleSearch" />
-        </el-form-item>
-        <el-form-item label="邮箱">
-          <el-input v-model.trim="searchForm.email" placeholder="请输入邮箱" clearable @keyup.enter="handleSearch" />
-        </el-form-item>
-
-        <el-form-item label="角色">
-          <el-select v-model="searchForm.role" placeholder="请选择角色" clearable style="width: 150px">
-            <el-option label="管理员" value="admin" />
-            <el-option label="普通用户" value="user" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="状态">
-          <el-select v-model="searchForm.status" placeholder="请选择状态" clearable style="width: 150px">
-            <el-option label="启用" value="active" />
-            <el-option label="禁用" value="inactive" />
-          </el-select>
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" @click="handleSearch">查询</el-button>
-          <el-button @click="handleReset">重置</el-button>
-        </el-form-item>
-      </el-form>
-    </div>
-
-    <!-- 数据表格 -->
-    <div class="table-container">
-      <el-table :data="tableData" v-loading="loading" border style="width: 100%">
-        <el-table-column prop="id" label="ID" width="80" align="center" />
-        <el-table-column prop="username" label="用户名" min-width="120" />
-        <el-table-column prop="email" label="邮箱" min-width="200" show-overflow-tooltip />
-        <el-table-column prop="full_name" label="姓名" min-width="120" />
-        <el-table-column prop="phone" label="电话" min-width="140" />
+  <div class="page-container">
+    <header class="page-header">
+      <div><h2 class="page-title">用户管理</h2><p>管理系统账号、用户角色与启用状态</p></div>
+      <el-button type="primary" @click="handleCreate"><el-icon><Plus /></el-icon>新建用户</el-button>
+    </header>
+    <section class="users">
+      <form class="filters" @submit.prevent="handleSearch">
+        <el-input v-model="searchForm.username" aria-label="用户名" placeholder="搜索用户名" clearable />
+        <el-input v-model.trim="searchForm.email" aria-label="邮箱" placeholder="搜索邮箱" clearable />
+        <el-select v-model="searchForm.role" aria-label="角色" placeholder="全部角色" clearable>
+          <el-option label="管理员" value="admin" />
+          <el-option label="普通用户" value="user" />
+        </el-select>
+        <el-select v-model="searchForm.status" aria-label="状态" placeholder="全部状态" clearable>
+          <el-option label="启用" value="active" />
+          <el-option label="禁用" value="inactive" />
+        </el-select>
+        <el-button type="primary" native-type="submit">查询</el-button>
+        <el-button link type="primary" @click="handleReset">重置</el-button>
+      </form>
+      <el-table :data="tableData" v-loading="loading" row-key="id">
+        <el-table-column prop="username" label="用户名" min-width="148">
+          <template #default="{ row }">
+            <div class="user"><span class="initial">{{ (row.full_name || row.username).slice(0, 1) }}</span>{{ row.username }}</div>
+            <small>ID：{{ row.id }}</small>
+          </template>
+        </el-table-column>
+        <el-table-column prop="full_name" label="姓名" min-width="110" />
+        <el-table-column prop="email" label="邮箱 / 电话" min-width="200">
+          <template #default="{ row }">{{ row.email }}<small>{{ row.phone }}</small></template>
+        </el-table-column>
         <el-table-column prop="role" label="角色" width="100" align="center">
           <template #default="{ row }">
-            <el-tag :type="row.role === 'admin' ? 'danger' : 'info'">
+            <el-tag :type="row.role === 'admin' ? 'primary' : 'info'">
               {{ row.role === 'admin' ? '管理员' : '普通用户' }}
             </el-tag>
           </template>
@@ -63,16 +49,16 @@
             {{ formatDate(row.created_at) }}
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="200" align="center" fixed="right">
+        <el-table-column label="操作" width="126" align="center" fixed="right">
           <template #default="{ row }">
-            <el-button type="primary" link size="small" @click="handleEdit(row)">编辑</el-button>
-            <el-button type="danger" link size="small" @click="handleDelete(row)">删除</el-button>
+            <el-button type="primary" link @click="handleEdit(row)">编辑</el-button>
+            <el-button type="danger" link @click="handleDelete(row)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
 
       <!-- 分页 -->
-      <div class="pagination-container">
+      <div class="pager">
         <el-pagination
           v-model:current-page="pagination.currentPage"
           v-model:page-size="pagination.pageSize"
@@ -83,7 +69,7 @@
           @current-change="handleCurrentChange"
         />
       </div>
-    </div>
+    </section>
   </div>
 </template>
 
@@ -208,35 +194,23 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.user-list-container {
-  padding: 20px;
-  background-color: #fff;
-  border-radius: 4px;
-}
-
-.page-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 20px;
-}
-
-.page-header h2 {
-  margin: 0;
-  font-size: 20px;
-  color: #303133;
-}
-
-.search-bar {
-  background-color: #f5f7fa;
-  padding: 18px 20px 0;
-  margin-bottom: 20px;
-  border-radius: 4px;
-}
-
-.pagination-container {
-  margin-top: 20px;
-  display: flex;
-  justify-content: flex-end;
+p { margin: 6px 0 0; color: var(--color-text-secondary); font-size: 14px; line-height: 1.6; }
+.users { min-width: 0; background: white; border: 1px solid var(--color-border-base); border-radius: 14px; padding: 18px 23px; }
+.filters, .user { display: flex; align-items: center; gap: 12px; }
+.filters { flex-wrap: wrap; margin-bottom: 18px; }
+.filters .el-input { width: min(100%, 190px); }
+.filters .el-select { width: 149px; }
+.filters .el-button { margin: 0; }
+.el-table { --el-table-header-bg-color: #f5f7fc; --el-table-header-text-color: #4e6485; --el-table-text-color: var(--color-text-primary); border: 1px solid var(--color-border-base); border-radius: 10px; }
+:deep(.el-table td) { padding: 12px 0; }
+:deep(.el-table .cell) { overflow-wrap: anywhere; }
+.initial { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%; color: var(--color-primary); background: #f1efff; }
+small { display: block; color: var(--color-text-secondary); }
+.user + small { padding-left: 44px; }
+.pager { overflow-x: auto; margin-top: 18px; }
+.el-pagination { width: max-content; margin-left: auto; }
+@media (max-width: 600px) {
+  .users { padding: 12px; }
+  .filters .el-select, .filters .el-input { flex: 1 1 125px; }
 }
 </style>

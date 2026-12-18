@@ -1,15 +1,15 @@
 <template>
   <div class="page-container">
-    <div class="contract-form-container animate-fade-in">
-      <div class="form-header">
-        <h2 class="form-title">{{ isEdit ? "编辑合同" : form.contract_type === "renewal" ? "新建续签合同" : "新建合同" }}</h2>
-        <p class="form-description">
-          {{
-            isEdit
-              ? "修改合同信息，确保所有必填项准确无误"
-              : selectedCustomer ? `客户：${selectedCustomer.name}` : "按向导分三步完成合同录入"
-          }}
-        </p>
+    <div class="contract-editor" :class="{split: isEdit || (step === 1 && renewalSource)}">
+      <div class="page-header">
+        <div>
+          <h2 class="page-title">{{ isEdit ? '编辑合同' : step === 2 ? (form.contract_type === 'renewal' ? '核对续签资料' : '核对合同资料') : step === 1 ? `新建${contractTypeText}` : '新建合同' }}</h2>
+          <p v-if="isEdit">{{ contractData?.contract_number }}</p>
+          <p v-else-if="selectedCustomer">客户：{{ selectedCustomer.name }}</p>
+        </div>
+        <el-button v-if="isEdit" @click="$router.push(`/contracts/${contractId}`)">返回合同详情</el-button>
+        <el-button v-else-if="step === 0" @click="$router.push('/contracts')">返回合同列表</el-button>
+        <el-button v-else @click="goBack">取消</el-button>
       </div>
 
       <!-- 三步向导（仅新建模式） -->
@@ -20,23 +20,23 @@
         align-center
         class="wizard-steps"
       >
-        <el-step title="合同用途" description="选择本合同的业务用途" />
-        <el-step title="填写信息" description="按用途录入合同要素" />
-        <el-step title="确认提交" description="核对无误后保存" />
+        <el-step title="合同用途" />
+        <el-step title="填写信息" />
+        <el-step title="确认提交" />
       </el-steps>
 
       <el-form
         ref="formRef"
         :model="form"
         :rules="rules"
-        label-width="140px"
+        label-position="top"
         v-loading="loading"
       >
         <!-- Step 1: 合同用途 -->
         <div v-if="!isEdit && step === 0" class="form-section">
           <h3 class="section-title">
             <el-icon><Document /></el-icon>
-            合同用途
+            选择合同用途
           </h3>
           <el-radio-group v-model="form.contract_type" class="purpose-group">
             <el-radio-button label="main">
@@ -81,7 +81,6 @@
               <el-form-item
                 label="客户"
                 prop="customer_id"
-                class="form-item-full"
               >
                 <CustomerSelect
                   v-model="form.customer_id"
@@ -131,7 +130,6 @@
               <el-form-item
                 label="业务分类"
                 prop="business_category_id"
-                class="form-item-full"
               >
                 <BusinessCategorySelect
                   ref="categorySelect"
@@ -141,6 +139,14 @@
                 />
               </el-form-item>
 
+              <el-form-item label="项目负责人" prop="project_owner">
+                <el-input
+                  v-model="form.project_owner"
+                  placeholder="选填，例如张三负责销售和回款，李四负责实施"
+                  maxlength="255"
+                  clearable
+                />
+              </el-form-item>
               <el-form-item
                 label="合同标题"
                 prop="title"
@@ -149,14 +155,7 @@
                 <el-input v-model="form.title" placeholder="请输入合同标题" />
               </el-form-item>
 
-              <el-form-item label="项目负责人" prop="project_owner" class="form-item-full">
-                <el-input
-                  v-model="form.project_owner"
-                  placeholder="选填，例如张三负责销售和回款，李四负责实施"
-                  maxlength="255"
-                  clearable
-                />
-              </el-form-item>
+
 
               <el-form-item
                 label="合同描述"
@@ -176,9 +175,9 @@
           <div class="form-section">
             <h3 class="section-title">
               <el-icon><Money /></el-icon>
-              金额与日期
+              金额与期限
             </h3>
-            <div class="form-grid">
+            <div class="form-grid dates">
               <el-form-item label="合同金额" prop="total_amount">
                 <el-input-number
                   v-model="form.total_amount"
@@ -213,7 +212,7 @@
             </div>
           </div>
 
-          <!-- 续签配置（仅续签类型或主合同显示） -->
+          <!-- 续签设置（仅续签类型或主合同显示） -->
           <div
             v-if="
               form.contract_type === 'renewal' ||
@@ -225,20 +224,19 @@
           >
             <h3 class="section-title">
               <el-icon><Refresh /></el-icon>
-              续签配置
+              续签设置
             </h3>
             <div class="form-grid">
               <el-form-item
                 label="是否续签"
                 prop="is_renewable"
-                class="form-item-full"
               >
                 <el-radio-group v-model="form.is_renewable">
                   <el-radio :label="false"
-                    >否，一次性合同（如开发项目、咨询服务等）</el-radio
+                    >一次性合同</el-radio
                   >
                   <el-radio :label="true"
-                    >是，需要续签（如运维服务、年度支持等）</el-radio
+                    >需要续签</el-radio
                   >
                 </el-radio-group>
               </el-form-item>
@@ -247,7 +245,6 @@
                 v-if="form.is_renewable"
                 label="续签提醒"
                 prop="renewal_reminder_days"
-                class="form-item-full"
               >
                 <el-select
                   v-model="form.renewal_reminder_days"
@@ -338,7 +335,7 @@
               :loading="submitting"
               @click="handleSubmit"
             >
-              {{ submitting ? "保存中..." : "保存" }}
+              {{ submitting ? "保存中..." : "保存修改" }}
             </el-button>
           </div>
         </template>
@@ -347,9 +344,9 @@
         <div v-if="!isEdit && step === 2" class="form-section">
           <h3 class="section-title">
             <el-icon><Memo /></el-icon>
-            确认合同信息
+            合同信息
           </h3>
-          <el-descriptions :column="2" border>
+          <el-descriptions :column="2">
             <el-descriptions-item label="合同用途">{{
               contractTypeText
             }}</el-descriptions-item>
@@ -402,6 +399,7 @@
               <div class="confirmation-multiline">{{ form.notes }}</div>
             </el-descriptions-item>
           </el-descriptions>
+          <p v-if="form.contract_type === 'renewal'">保存后创建新合同，原合同及其收款记录保持不变。</p>
           <div class="step-actions">
             <el-button @click="goBack">取消</el-button>
             <el-button @click="prevStep">上一步</el-button>
@@ -410,26 +408,13 @@
               :loading="submitting"
               @click="handleSubmit"
             >
-              {{ submitting ? "保存中..." : "确认并保存" }}
+              {{ submitting ? "保存中..." : form.contract_type === "renewal" ? "创建续签合同" : "创建合同" }}
             </el-button>
           </div>
         </div>
       </el-form>
-
-      <!-- 编辑模式下显示发票和收款信息 -->
-      <div
-        v-if="
-          isEdit &&
-          contractData &&
-          contractData.invoices &&
-          contractData.invoices.length > 0
-        "
-        class="mt-8"
-      >
-        <el-divider content-position="left">
-          <h3 class="text-lg font-semibold">关联发票及收款情况</h3>
-        </el-divider>
-
+      <aside v-if="isEdit && contractData">
+        <h3>开票与收款</h3>
         <div class="stats-container">
           <div class="stat-card stat-card-blue">
             <div class="stat-label">正式发票数</div>
@@ -461,6 +446,29 @@
             </div>
           </div>
         </div>
+
+      </aside>
+      <aside v-else-if="!isEdit && step === 1 && renewalSource">
+        <h3>续签来源</h3>
+        <p>{{ renewalSource.contract_number }}</p>
+        <strong>{{ renewalSource.title }}</strong>
+        <p>原合同金额</p>
+        <strong>¥{{ formatCurrency(safeNumber(renewalSource.total_amount)) }}</strong>
+        <p>原合同到期日</p>
+        <strong>{{ renewalSource.end_date || '-' }}</strong>
+      </aside>
+
+      <!-- 编辑模式下显示发票和收款信息 -->
+      <div
+        v-if="
+          isEdit &&
+          contractData &&
+          contractData.invoices &&
+          contractData.invoices.length > 0
+        "
+        class="mt-8"
+      >
+          <h3 class="text-lg font-semibold">发票与收款明细</h3>
 
         <el-table
           :data="contractData?.invoices || []"
@@ -554,18 +562,14 @@
         "
         class="mt-8"
       >
-        <el-divider content-position="left">
-          <h3 class="text-lg font-semibold">关联发票及收款情况</h3>
-        </el-divider>
+          <h3 class="text-lg font-semibold">发票与收款明细</h3>
         <div class="text-center py-8 text-gray-500">
           <p>该合同暂无关联发票</p>
         </div>
       </div>
 
       <div v-if="isEdit && contractData" class="mt-8">
-        <el-divider content-position="left">
           <h3 class="text-lg font-semibold">合同附件</h3>
-        </el-divider>
 
         <div class="mb-4">
           <FileUpload
@@ -1049,520 +1053,33 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.confirmation-multiline {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.contract-form-container {
-  max-width: 1100px;
-  margin: 0 auto;
-  background: var(--color-bg-container);
-  border-radius: 12px;
-  border: 1px solid var(--color-border-base);
-  box-shadow: 0 1px 3px rgba(13, 37, 61, 0.04);
-  padding: 28px 32px 36px;
-  font-family: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "PingFang SC",
-    "Microsoft YaHei", sans-serif;
-}
-
-.form-header {
-  margin-bottom: 24px;
-  border-bottom: 1px solid var(--color-border-base);
-  padding-bottom: 16px;
-}
-
-.form-title {
-  font-size: 20px;
-  font-weight: 600;
-  color: var(--color-text-primary);
-  margin: 0 0 6px 0;
-  letter-spacing: -0.01em;
-}
-
-.form-description {
-  font-size: 14px;
-  color: var(--color-text-muted);
-  margin: 0;
-}
-
-.wizard-steps {
-  margin-bottom: 28px;
-  padding: 16px;
-  background: var(--color-bg-page);
-  border-radius: 12px;
-  border: 1px solid var(--color-border-base);
-}
-
-.wizard-steps :deep(.el-step__title) {
-  color: var(--color-text-regular);
-  font-weight: 500;
-}
-
-.wizard-steps :deep(.el-step__description) {
-  color: var(--color-text-muted);
-  font-size: 12px;
-}
-
-.wizard-steps :deep(.el-step__head.is-finish .el-step__icon),
-.wizard-steps :deep(.el-step__head.is-process .el-step__icon) {
-  border-color: var(--color-primary);
-  color: var(--color-primary);
-}
-
-.wizard-steps :deep(.el-step__head.is-finish .el-step__title),
-.wizard-steps :deep(.el-step__head.is-process .el-step__title) {
-  color: var(--color-primary);
-}
-
-.wizard-steps :deep(.el-step__line) {
-  background-color: var(--color-border-base);
-}
-
-.wizard-steps :deep(.el-step__head.is-finish .el-step__line) {
-  background-color: var(--color-primary);
-}
-
-.form-section {
-  margin-bottom: 24px;
-  padding: 20px 24px;
-  background: var(--color-bg-container);
-  border-radius: 12px;
-  border: 1px solid var(--color-border-base);
-}
-
-.section-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--color-text-primary);
-  margin: 0 0 16px 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.section-title .el-icon {
-  color: var(--color-primary);
-}
-
-.form-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px 24px;
-}
-
-.form-item-full {
-  grid-column: 1 / -1;
-  min-width: 0;
-}
-
-.form-tip {
-  font-size: 12px;
-  color: var(--color-text-muted);
-  margin-top: 4px;
-  display: flex;
-  align-items: flex-start;
-  gap: 4px;
-  line-height: 1.5;
-}
-
-.currency-symbol {
-  color: var(--color-text-muted);
-  font-size: 14px;
-  font-variant-numeric: tabular-nums;
-}
-
-.purpose-group {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 10px;
-}
-
-.purpose-group .el-radio-button {
-  width: 100%;
-}
-
-.purpose-group :deep(.el-radio-button__inner) {
-  width: 100%;
-  text-align: left;
-  border-radius: 12px !important;
-  border: 1px solid var(--color-border-base) !important;
-  box-shadow: none !important;
-  padding: 14px 16px;
-  background: var(--color-bg-container);
-  color: var(--color-text-regular);
-  transition: border-color 0.15s, background 0.15s;
-  white-space: normal;
-  line-height: 1.4;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.purpose-group :deep(.el-radio-button__inner):hover {
-  border-color: var(--color-primary-light) !important;
-}
-
-.purpose-group
-  :deep(.el-radio-button__original-radio:checked + .el-radio-button__inner) {
-  background: var(--color-bg-active);
-  border-color: var(--color-primary) !important;
-  color: var(--color-primary);
-  box-shadow: none !important;
-}
-
-.purpose-label {
-  font-weight: 500;
-  font-size: 14px;
-}
-
-.purpose-desc {
-  font-size: 12px;
-  color: var(--color-text-muted);
-  font-weight: 400;
-  line-height: 1.5;
-  white-space: normal;
-  word-break: break-word;
-}
-
-.purpose-group
-  :deep(.el-radio-button__original-radio:checked + .el-radio-button__inner)
-  .purpose-desc {
-  color: var(--color-primary);
-  opacity: 0.8;
-}
-
-.step-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  margin-top: 20px;
-  padding-top: 16px;
-  border-top: 1px solid var(--color-border-base);
-}
-
-.step-actions :deep(.el-button),
-.form-actions :deep(.el-button) {
-  border-radius: 999px;
-  font-weight: 500;
-  padding: 8px 20px;
-}
-
-.step-actions :deep(.el-button--primary),
-.form-actions :deep(.el-button--primary) {
-  background: var(--color-primary);
-  border-color: var(--color-primary);
-}
-
-.step-actions :deep(.el-button--primary:hover),
-.form-actions :deep(.el-button--primary:hover) {
-  background: var(--color-primary-light);
-  border-color: var(--color-primary-light);
-}
-
-.form-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  margin-top: 24px;
-  padding-top: 20px;
-  border-top: 1px solid var(--color-border-base);
-}
-
-.stats-container {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  gap: 12px;
-  margin-bottom: 20px;
-}
-
-.stat-card {
-  padding: 16px 12px;
-  border-radius: 12px;
-  text-align: center;
-  background: var(--color-bg-container);
-  border: 1px solid var(--color-border-base);
-  color: var(--color-text-regular);
-}
-
-.stat-label {
-  font-size: 12px;
-  color: var(--color-text-muted);
-  margin-bottom: 6px;
-}
-
-.stat-value {
-  font-size: 18px;
-  font-weight: 600;
-  color: var(--color-text-primary);
-  font-variant-numeric: tabular-nums;
-}
-
-.stat-card-blue .stat-value {
-  color: var(--color-primary);
-}
-.stat-card-green .stat-value {
-  color: var(--el-color-success);
-}
-.stat-card-purple .stat-value {
-  color: var(--color-accent);
-}
-.stat-card-orange .stat-value {
-  color: var(--el-color-warning);
-}
-.stat-card-red .stat-value {
-  color: var(--el-color-danger);
-}
-
-.payment-item {
-  padding: 10px 0;
-  border-bottom: 1px solid var(--color-border-base);
-}
-
-.payment-item:last-child {
-  border-bottom: none;
-}
-
-.payment-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.payment-amount {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.amount-text {
-  font-weight: 600;
-  color: var(--color-text-primary);
-  font-variant-numeric: tabular-nums;
-}
-
-.date-text {
-  font-size: 12px;
-  color: var(--color-text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.payment-tags {
-  display: flex;
-  gap: 6px;
-}
-
-.reference-number {
-  font-size: 12px;
-  color: var(--color-text-muted);
-  margin-top: 4px;
-}
-
-.payment-summary {
-  font-size: 12px;
-  color: var(--color-text-regular);
-  margin-top: 6px;
-  font-variant-numeric: tabular-nums;
-}
-
-.invoice-link {
-  font-weight: 500;
-  color: var(--color-primary);
-}
-
-.animate-fade-in {
-  animation: fadeIn 0.25s ease-out;
-}
-
-@keyframes fadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-:deep(.el-descriptions) {
-  --el-descriptions-item-bordered-label-background: var(--color-bg-page);
-}
-
-:deep(.el-descriptions__label) {
-  color: var(--color-text-muted);
-  font-weight: 500;
-}
-
-:deep(.el-descriptions__content) {
-  color: var(--color-text-regular);
-}
-
-:deep(.el-input-number) {
-  width: 100%;
-}
-
-:deep(.el-form-item__label) {
-  color: var(--color-text-regular);
-  font-weight: 500;
-}
-:deep(.el-radio__label),
-:deep(.el-checkbox__label) {
-  color: var(--color-text-regular);
-  white-space: normal;
-  word-break: break-word;
-}
-
-:deep(.el-radio__input.is-checked .el-radio__inner) {
-  background: var(--color-primary);
-  border-color: var(--color-primary);
-}
-
-:deep(.el-radio__input.is-checked + .el-radio__label) {
-  color: var(--color-primary);
-}
-
-:deep(.el-divider__text) {
-  color: var(--color-text-primary);
-  font-weight: 600;
-  background: var(--color-bg-container);
-}
-
-:deep(.el-table) {
-  --el-table-border-color: var(--color-border-base);
-  --el-table-header-bg-color: var(--color-bg-page);
-  --el-table-header-text-color: var(--color-text-regular);
-  --el-table-text-color: var(--color-text-regular);
-  border-radius: 12px;
-  overflow: hidden;
-}
-
-:deep(.el-table th.el-table__cell) {
-  font-weight: 600;
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.02em;
-  color: var(--color-text-muted);
-}
-
-:deep(.el-tag) {
-  border-radius: 999px;
-}
-
-.mt-8 {
-  margin-top: 32px;
-}
-.mb-4 {
-  margin-bottom: 16px;
-}
-.py-8 {
-  padding-top: 32px;
-  padding-bottom: 32px;
-}
-.text-center {
-  text-align: center;
-}
-.text-lg {
-  font-size: 16px;
-}
-.text-sm {
-  font-size: 13px;
-}
-.font-semibold {
-  font-weight: 600;
-}
-@media (max-width: 768px) {
-  .contract-form-container {
-    padding: 16px;
-    border-radius: 8px;
-  }
-
-  .form-title {
-    font-size: 18px;
-  }
-
-  .form-section {
-    padding: 16px;
-    border-radius: 8px;
-  }
-
-  .form-grid {
-    grid-template-columns: 1fr;
-    gap: 12px;
-  }
-
-  :deep(.el-form-item) {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-
-  :deep(.el-form-item__label) {
-    width: auto !important;
-    margin-bottom: 4px;
-  }
-
-  :deep(.el-form-item__content) {
-    margin-left: 0 !important;
-    width: 100%;
-  }
-
-  :deep(.el-radio-group) {
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  :deep(.el-radio) {
-    margin-right: 0;
-  }
-
-  .purpose-group {
-    grid-template-columns: 1fr;
-  }
-
-  .stats-container {
-    grid-template-columns: repeat(2, 1fr);
-  }
-
-  .stat-value {
-    font-size: 16px;
-  }
-
-  .step-actions,
-  .form-actions {
-    flex-wrap: wrap;
-  }
-
-  .payment-header {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-
-  .wizard-steps {
-    padding: 12px;
-  }
-
-  .wizard-steps :deep(.el-step__title) {
-    font-size: 13px;
-  }
-
-  .wizard-steps :deep(.el-step__description) {
-    display: none;
-  }
-}
-
-@media (max-width: 480px) {
-  .contract-form-container {
-    padding: 12px;
-  }
-
-  .form-section {
-    padding: 12px;
-  }
-
-  .stats-container {
-    grid-template-columns: 1fr;
-  }
-}
+.contract-editor { display:grid; align-items:start; grid-template-columns:minmax(0,1fr); gap:20px; overflow-wrap:anywhere; }
+.contract-editor.split { grid-template-columns:minmax(0,1fr) 27%; }
+.page-header, .wizard-steps, .mt-8 { grid-column:1/-1; margin:0; }
+.el-form, .mt-8, aside { background: var(--color-bg-container); border: 1px solid var(--color-border-base); border-radius: 14px; padding:22px; min-width:0; }
+.wizard-steps { width:min(720px,100%); margin:0 auto; }
+.form-section + .form-section, .step-actions { border-top:1px solid var(--color-border-base); padding-top:18px; }
+.section-title, h3 { margin:0 0 18px; font-size:17px; display:flex; align-items:center; gap:8px; }
+.section-title .el-icon { color:var(--color-primary); }
+.form-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:20px; }
+.form-grid.dates { grid-template-columns:repeat(auto-fit,minmax(min(178px,100%),1fr)); }
+.form-item-full { grid-column:1/-1; }
+.form-tip, p, .stat-label { color:var(--color-text-secondary); font-size:13px; line-height:1.7; margin:6px 0; }
+.purpose-group { display:grid; gap:14px; grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr)); margin:26px 0; }
+.purpose-group .el-radio-button { height:100%; }
+.purpose-group :deep(.el-radio-button__inner) { width:100%; height:100%; padding:24px 16px; white-space:normal; line-height:1.7; text-align:left; border-radius:12px; border:1px solid var(--color-border-base); }
+.purpose-group :deep(.is-active .el-radio-button__inner) { background:var(--el-color-primary-light-9); color:var(--color-primary); border-color:var(--color-primary); box-shadow:none; }
+.purpose-label { display:block; font-size:17px; font-weight:600; margin-bottom:10px; }
+.purpose-desc { color:var(--color-text-secondary); }
+.step-actions { display:flex; gap:10px; flex-wrap:wrap; justify-content:flex-end; }
+.step-actions .el-button { margin:0; }
+.confirmation-multiline { white-space:pre-wrap; }
+.el-descriptions :deep(table) { table-layout:fixed; }
+.stat-value { font-size:18px; font-weight:600; font-variant-numeric:tabular-nums; margin-bottom:18px; }
+.payment-item { padding:8px 0; border-bottom:1px solid var(--color-border-base); }
+.payment-amount, .payment-tags { display:flex; flex-wrap:wrap; gap:8px; }
+.invoice-link { color:var(--color-primary); cursor:pointer; }
+.mb-4 { margin-bottom:16px; }
+@media(max-width:920px) { .contract-editor.split { grid-template-columns:minmax(0,1fr); } }
+@media(max-width:650px) { .form-grid { grid-template-columns:minmax(0,1fr); } }
 </style>

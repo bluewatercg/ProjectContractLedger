@@ -1,7 +1,6 @@
 <template>
   <div class="report-chart">
-    <el-card shadow="never">
-      <template #header>
+
         <div class="chart-header">
           <span class="chart-title">{{ title }}</span>
           <div class="chart-actions">
@@ -18,7 +17,7 @@
             </el-radio-group>
           </div>
         </div>
-      </template>
+
 
       <div v-loading="loading" class="report-chart-container" :style="{ minHeight: height }">
         <div
@@ -29,7 +28,7 @@
         ></div>
         <el-empty v-if="!loading && isEmpty" description="暂无数据" />
       </div>
-    </el-card>
+
   </div>
 </template>
 
@@ -308,18 +307,25 @@ watch(() => currentChartType.value, () => {
 <style scoped>
 .report-chart {
   margin-bottom: 20px;
+  min-width: 0;
+  padding: 18px 20px 8px;
+  border: 1px solid var(--color-border-base);
+  border-radius: 14px;
+  background: var(--el-bg-color);
 }
 
 .chart-header {
   display: flex;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
   align-items: center;
 }
 
 .chart-title {
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 600;
-  color: #303133;
+  color: var(--color-text-primary);
 }
 
 .report-chart-container {

@@ -2,8 +2,11 @@
   <div v-loading="loading" class="page-container">
     <header class="page-header">
       <div>
-        <h2 class="page-title">收款详情 <span v-if="payment">· PAY-{{ payment.id }}</span></h2>
-        <p v-if="payment" class="page-description">{{ payerName(payment) }} · {{ payment.reference_number || '未填写流水号' }}</p>
+        <h2 class="page-title">收款详情 <template v-if="payment">
+          <el-tag :type="payment.status === 'completed' ? 'success' : 'info'">{{ statusText[payment.status || ''] }}</el-tag>
+          <small>PAY-{{ payment.id }}</small>
+        </template></h2>
+        <p v-if="payment" class="page-description">{{ payerName(payment) }} ／ 银行流水号 {{ payment.reference_number || '未填写流水号' }}</p>
       </div>
       <div class="header-actions">
         <el-button @click="router.back()">返回</el-button>
@@ -14,8 +17,13 @@
       </div>
     </header>
     <template v-if="payment">
-      <ReceiptSummary :amount="payment.amount" :totals="totals" />
-      <section class="table-container">
+      <ReceiptSummary :amount="payment.amount" :totals="totals">
+        <template #receipt>{{ payment.payment_date?.slice(0, 10) }} · {{ methods[payment.payment_method] }}</template>
+        <template #contracts>{{ payment.allocations?.length || 0 }} 行分配明细</template>
+        <template #bills>{{ totals.invoiced ? '已关联发票' : '尚未关联发票' }}</template>
+        <template #reminder>{{ totals.remaining > 0 ? (payment.reminder_date ? payment.reminder_date.slice(0, 10) + ' 提醒' : '未设置提醒') : totals.remaining === 0 ? '已全部分配' : '请调整分配金额' }}</template>
+      </ReceiptSummary>
+      <section class="sheet">
         <h3>关联明细</h3>
         <el-table :data="payment.allocations" empty-text="尚未分配到合同">
           <el-table-column label="合同 / 客户" min-width="180">
@@ -27,42 +35,50 @@
           <el-table-column label="关联发票" min-width="155">
             <template #default="{ row }">
               <el-link v-if="row.invoice_id" type="primary" @click="router.push(`/invoices/${row.invoice_id}`)">{{ row.invoice?.invoice_number || `发票 #${row.invoice_id}` }}</el-link>
+              <span v-else>未关联</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="收款计划" min-width="130">
+            <template #default="{ row }">{{ row.plan?.phase_name || (row.plan_id ? `计划 #${row.plan_id}` : '未指定') }}</template>
+          </el-table-column>
+          <el-table-column label="分配金额" align="right" min-width="130">
+            <template #default="{ row }">{{ money(row.amount) }}</template>
+          </el-table-column>
+          <el-table-column label="操作" fixed="right" width="166">
+            <template #default="{ row }">
+              <el-button v-if="row.invoice_id" link type="primary" @click="router.push(`/invoices/${row.invoice_id}`)">查看发票</el-button>
               <template v-else>
                 <el-button link type="primary" @click="allocate">补选关联发票</el-button>
                 <el-button link @click="router.push(`/invoices/create?contractId=${row.contract_id}`)">开票</el-button>
               </template>
             </template>
           </el-table-column>
-          <el-table-column label="收款期次" min-width="130">
-            <template #default="{ row }">{{ row.plan?.phase_name || (row.plan_id ? `计划 #${row.plan_id}` : '未指定') }}</template>
-          </el-table-column>
-          <el-table-column label="分配金额" align="right" min-width="130">
-            <template #default="{ row }">{{ money(row.amount) }}</template>
-          </el-table-column>
         </el-table>
-        <p v-if="totals.remaining > 0">待分配余额 {{ money(totals.remaining) }} · {{ payment.reminder_date?.slice(0, 10) || '未设置提醒' }}
+        <p class="reminder" v-if="totals.remaining > 0">待分配余额 {{ money(totals.remaining) }} · {{ payment.reminder_date?.slice(0, 10) || '未设置提醒' }}
           <el-button link type="primary" @click="allocate">修改提醒日期</el-button>
         </p>
       </section>
-      <section class="table-container">
-        <h3>收款信息</h3>
-        <el-descriptions :column="2" border>
-          <el-descriptions-item label="实际付款方">{{ payerName(payment) }}</el-descriptions-item>
-          <el-descriptions-item label="所属套账">{{ kit.currentKit?.name }}</el-descriptions-item>
-          <el-descriptions-item label="到账日期">{{ payment.payment_date?.slice(0, 10) }}</el-descriptions-item>
-          <el-descriptions-item label="收款方式">{{ methods[payment.payment_method] }}</el-descriptions-item>
-          <el-descriptions-item label="到账状态">{{ statusText[payment.status || ''] }}</el-descriptions-item>
-          <el-descriptions-item label="核对状态">
-            <CheckStatus :status="payment.check_status" />
-            <el-button link type="primary" @click="router.push({ path: '/reconciliations', query: { paymentId: payment.id } })">前往核对</el-button>
-          </el-descriptions-item>
-          <el-descriptions-item label="登记时间">{{ payment.created_at }}</el-descriptions-item>
-          <el-descriptions-item label="更新时间">{{ payment.updated_at }}</el-descriptions-item>
-          <el-descriptions-item label="备注" :span="2">{{ payment.notes || '—' }}</el-descriptions-item>
-        </el-descriptions>
-      </section>
-      <CheckHistory :payment-id="payment.id" />
-      <section v-if="payment.history?.length" class="table-container">
+      <div class="columns">
+        <section class="sheet">
+          <h3>收款信息</h3>
+          <el-descriptions :column="2">
+            <el-descriptions-item label="实际付款方">{{ payerName(payment) }}</el-descriptions-item>
+            <el-descriptions-item label="所属套账">{{ kit.currentKit?.name }}</el-descriptions-item>
+            <el-descriptions-item label="到账日期">{{ payment.payment_date?.slice(0, 10) }}</el-descriptions-item>
+            <el-descriptions-item label="收款方式">{{ methods[payment.payment_method] }}</el-descriptions-item>
+            <el-descriptions-item label="到账状态">{{ statusText[payment.status || ''] }}</el-descriptions-item>
+            <el-descriptions-item label="核对状态">
+              <CheckStatus :status="payment.check_status" />
+              <el-button link type="primary" @click="router.push({ path: '/reconciliations', query: { paymentId: payment.id } })">前往核对</el-button>
+            </el-descriptions-item>
+            <el-descriptions-item label="登记时间">{{ payment.created_at }}</el-descriptions-item>
+            <el-descriptions-item label="更新时间">{{ payment.updated_at }}</el-descriptions-item>
+            <el-descriptions-item label="备注" :span="2">{{ payment.notes || '—' }}</el-descriptions-item>
+          </el-descriptions>
+        </section>
+        <CheckHistory :payment-id="payment.id" />
+      </div>
+      <section v-if="payment.history?.length" class="sheet">
         <h3>修改记录</h3>
         <el-table :data="payment.history">
           <el-table-column prop="created_at" label="修改时间" min-width="180" />
@@ -115,9 +131,16 @@ watch(() => kit.currentKitId, async kitId => {
 </script>
 
 <style scoped>
-.page-header { flex-wrap: wrap; gap: 12px; }
-section.table-container { padding: 20px; margin-bottom: 18px; }
+.page-container { min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.page-header, .page-title, .header-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.page-header .el-button { margin: 0; }
+.page-description { margin: 6px 0 0; color: var(--color-text-secondary); font-size: 14px; }
+:deep(.el-table .cell) { white-space: normal; overflow-wrap: anywhere; word-break: normal; }
+.sheet { padding: 20px; min-width: 0; background: white; border: 1px solid var(--color-border-base); border-radius: 14px; }
+.columns { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 18px; margin: 18px 0; }
 h3 { margin: 0 0 18px; font-size: 16px; }
-small { display: block; color: var(--color-text-secondary); }
-p { font-size: 14px; }
+small { display: block; color: var(--color-text-secondary); font-size: 13px; font-weight: 400; }
+.reminder { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 12px; background: #fff8eb; color: #995e10; margin: 14px 0 0; font-size: 14px; }
+:deep(.el-descriptions__table) { table-layout: fixed; }
+@media (max-width: 960px) { .columns { grid-template-columns: minmax(0, 1fr); } }
 </style>

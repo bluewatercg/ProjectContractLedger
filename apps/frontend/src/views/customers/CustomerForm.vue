@@ -2,16 +2,18 @@
   <div class="page-container">
     <div class="page-header">
       <h2 class="page-title">{{ isEdit ? '编辑客户' : '新建客户' }}</h2>
+      <el-button @click="goBack">返回客户列表</el-button>
     </div>
     
-    <div class="form-container">
+    <div class="customer-layout">
       <el-form
         ref="formRef"
         :model="form"
         :rules="rules"
-        label-width="100px"
+        label-position="top"
         v-loading="loading"
       >
+        <h3>基本信息</h3>
         <el-form-item label="客户名称" prop="name">
           <el-input v-model="form.name" placeholder="请输入客户名称" />
         </el-form-item>
@@ -28,7 +30,7 @@
           <el-input v-model="form.email" placeholder="请输入邮箱地址" />
         </el-form-item>
         
-        <el-form-item label="地址" prop="address">
+        <el-form-item class="wide" label="联系地址" prop="address">
           <el-input
             v-model="form.address"
             type="textarea"
@@ -37,7 +39,8 @@
           />
         </el-form-item>
         
-        <el-form-item label="税号" prop="tax_number">
+        <h3>开票信息</h3>
+        <el-form-item class="wide" label="纳税人识别号" prop="tax_number">
           <el-input v-model="form.tax_number" placeholder="请输入税务登记号" />
         </el-form-item>
         
@@ -49,7 +52,8 @@
           <el-input v-model="form.bank_name" placeholder="请输入开户银行" />
         </el-form-item>
         
-        <el-form-item label="备注" prop="notes">
+        <h3>备注</h3>
+        <el-form-item class="wide" label="客户备注" prop="notes">
           <el-input
             v-model="form.notes"
             type="textarea"
@@ -61,10 +65,23 @@
         <div class="form-actions">
           <el-button @click="goBack">取消</el-button>
           <el-button type="primary" :loading="submitting" @click="handleSubmit">
-            {{ submitting ? '保存中...' : '保存' }}
+            {{ submitting ? '保存中...' : isEdit ? '保存修改' : '创建客户' }}
           </el-button>
         </div>
       </el-form>
+      <aside>
+        <section>
+          <h3>客户名片</h3>
+          <strong>{{ form.name || '待填写客户名称' }}</strong>
+          <p>联系人　{{ form.contact_person || '-' }}</p>
+          <p>{{ form.phone }}　{{ form.email }}</p>
+        </section>
+        <section>
+          <h3>填写提示</h3>
+          <p>合作状态随关联合同自动更新。</p>
+          <p>开票资料请按客户提供的开票信息核对。</p>
+        </section>
+      </aside>
     </div>
   </div>
 </template>
@@ -175,48 +192,14 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.page-container {
-  padding: 20px;
-}
-
-.page-header {
-  margin-bottom: 20px;
-}
-
-.page-title {
-  font-size: 24px;
-  font-weight: 600;
-  color: #303133;
-  margin: 0;
-}
-
-.form-container {
-  background: white;
-  padding: 30px;
-  border-radius: 8px;
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.1);
-  max-width: 800px;
-}
-
-.form-tip {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 8px;
-  font-size: 13px;
-  color: #909399;
-}
-
-.form-tip .el-icon {
-  font-size: 14px;
-}
-
-.form-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 12px;
-  margin-top: 30px;
-  padding-top: 20px;
-  border-top: 1px solid #ebeef5;
-}
+.customer-layout { display:grid; grid-template-columns:minmax(0,1fr) 28%; gap:20px; align-items:start; }
+.el-form, section { background: var(--color-bg-container); border: 1px solid var(--color-border-base); border-radius: 14px; padding:22px; overflow-wrap:anywhere; }
+.el-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:20px; }
+h3, .wide, .form-actions { grid-column:1/-1; }
+h3 { font-size:17px; margin:0 0 18px; }
+.el-form h3:not(:first-child), .form-actions { border-top:1px solid var(--color-border-base); padding-top:18px; }
+.form-actions { text-align:right; }
+section { margin-bottom:16px; }
+p { color:var(--color-text-secondary); line-height:1.8; font-size:14px; }
+@media(max-width:850px) { .customer-layout,.el-form { grid-template-columns:minmax(0,1fr); } }
 </style>

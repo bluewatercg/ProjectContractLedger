@@ -27,9 +27,10 @@ const modules = computed(() => {
 </script>
 <style scoped>
 .modules { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; }
-article { background: var(--el-bg-color); border: 1px solid var(--el-border-color-lighter); border-radius: 12px; padding: 22px; display: flex; flex-direction: column; }
-header,footer { display: flex; justify-content: space-between; }
+article { background: var(--el-bg-color); border: 1px solid var(--color-border-base); border-radius: 14px; padding: 22px; display: flex; flex-direction: column; }
+header,footer { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: space-between; }
 h3 { margin: 0; font-size: 17px; }
+dt { color: var(--color-text-secondary); }
 dl { display: grid; grid-template-columns: auto auto; gap: 17px; margin: 24px 0; font-size: 14px; }
 dd { margin: 0; text-align: right; font-weight: 600; overflow-wrap: anywhere; }
 footer { border-top: 1px solid var(--el-border-color-light); margin: auto 0 12px; padding-top: 16px; }

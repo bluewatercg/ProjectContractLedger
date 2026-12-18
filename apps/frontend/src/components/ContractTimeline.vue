@@ -14,6 +14,7 @@
       <div class="node-body">
         <div class="node-topline">
           <router-link :to="`/contracts/${item.id}`" class="contract-number" @click.stop>{{ item.contract_number }}</router-link>
+          <span v-if="item.isCurrent" class="current-label">当前合同</span>
           <el-tag size="small" :type="getStatusType(item.status)">
             {{ getStatusText(item.status) }}
           </el-tag>
@@ -125,7 +126,7 @@ a.contract-title {
   justify-content: center;
   background: #f4f6f8;
   border: 1px solid #cfd7e2;
-  color: #606266;
+  color: var(--color-text-secondary);
   font-size: 12px;
   font-weight: 600;
 }
@@ -152,23 +153,24 @@ a.contract-title {
 }
 
 .timeline-node:hover .node-body {
-  border-color: #409eff;
+  border-color: var(--color-primary);
   box-shadow: 0 4px 12px rgba(64, 158, 255, 0.12);
 }
 
 .timeline-node.current .marker-dot {
-  background: #409eff;
-  border-color: #409eff;
+  background: var(--color-primary);
+  border-color: var(--color-primary);
   color: #fff;
 }
 
 .timeline-node.current .node-body {
-  border-color: #409eff;
-  background: #ecf5ff;
+  border-color: var(--color-primary);
+  background: #f6f5ff;
 }
 
 .node-topline {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 8px;
@@ -176,15 +178,13 @@ a.contract-title {
 
 .contract-number {
   font-weight: 700;
-  color: #303133;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
 }
 
 .contract-title {
   margin-top: 6px;
-  color: #303133;
+  color: var(--color-text-primary);
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
@@ -195,15 +195,17 @@ a.contract-title {
   gap: 4px;
   margin-top: 8px;
   font-size: 12px;
-  color: #606266;
+  color: var(--color-text-secondary);
 }
 
+.current-label { color: var(--color-primary); font-size: 12px; }
 .compact {
-  grid-auto-columns: minmax(180px, 1fr);
+  grid-auto-columns: minmax(245px, 1fr);
 }
 
 .compact .node-body {
-  padding: 8px 10px;
+  padding: 18px;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 767px) {

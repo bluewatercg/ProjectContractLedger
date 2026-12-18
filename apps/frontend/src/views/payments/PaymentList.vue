@@ -10,16 +10,20 @@
         <el-button type="primary" @click="router.push('/payments/create')">登记收款</el-button>
       </div>
     </div>
-    <ReceiptSummary :amount="summary.amount" :totals="summary.totals" label="本页到账" />
-    <div class="table-container">
-      <div class="table-toolbar">
-        <div class="table-search">
+    <ReceiptSummary :amount="summary.amount" :totals="summary.totals" label="本页到账">
+      <template #receipt>按实际到账日期统计</template>
+      <template #contracts>含未关联发票的分配</template>
+      <template #bills>已分配金额中的开票部分</template>
+      <template #reminder>含部分分配的余额</template>
+    </ReceiptSummary>
+    <div class="ledger">
+      <div class="filters">
           <el-tag v-if="filters.contractId" closable @close="filters.contractId = undefined; search()">合同 #{{ filters.contractId }}</el-tag>
           <el-input v-model="filters.keyword" clearable placeholder="付款方、收款编号或流水号" style="width: 230px" @keyup.enter="search" @clear="search" />
           <el-select v-model="filters.unallocated" clearable placeholder="全部分配状态" @change="search">
             <el-option label="待分配（含部分）" :value="true" />
           </el-select>
-          <el-select v-model="filters.checkStatus" clearable placeholder="全部核对状态" @change="search">
+          <el-select v-model="filters.checkStatus" clearable placeholder="全部对账状态" @change="search">
             <el-option v-for="(label, key) in checks" :key="key" :value="key" :label="label" />
           </el-select>
           <InvoiceSelect :key="kit.currentKitId || 0" v-model="invoiceId" placeholder="发票筛选" width="160px" @change="(id: number | null) => { invoiceId = id; search() }" />
@@ -27,23 +31,22 @@
             <el-option v-for="(label, key) in statusText" :key="key" :value="key" :label="label" />
           </el-select>
           <el-button type="primary" @click="search">查询</el-button>
-          <el-button link @click="reset">重置</el-button>
-        </div>
+          <el-button link type="primary" @click="reset">重置</el-button>
       </div>
       <el-table v-loading="loading" :data="payments" row-key="id">
-        <el-table-column label="收款编号 / 日期" width="145">
+        <el-table-column label="收款编号 / 日期" width="130">
           <template #default="{ row }">
             <el-link type="primary" @click="router.push(`/payments/${row.id}`)">PAY-{{ row.id }}</el-link>
             <small>{{ row.payment_date?.slice(0, 10) }}</small>
           </template>
         </el-table-column>
-        <el-table-column label="实际付款方 / 流水号" min-width="185">
+        <el-table-column label="付款方 / 流水号" min-width="165">
           <template #default="{ row }">{{ payerName(row) }}<small>{{ row.reference_number || methods[row.payment_method] }}</small></template>
         </el-table-column>
         <el-table-column label="到账金额" min-width="135" align="right">
           <template #default="{ row }"><strong>{{ money(row.amount) }}</strong><small v-if="row.status !== 'completed'">{{ statusText[row.status] }}</small></template>
         </el-table-column>
-        <el-table-column label="关联业务" min-width="160">
+        <el-table-column label="关联业务" min-width="132">
           <template #default="{ row }">
             <span v-if="!row.allocations?.length">未分配</span>
             <template v-else>
@@ -59,16 +62,18 @@
             <small v-if="row.remaining && row.reminder_date">{{ row.reminder_date.slice(0, 10) }} 提醒</small>
           </template>
         </el-table-column>
-        <el-table-column label="核对状态" min-width="142">
+        <el-table-column label="核对状态" min-width="104">
           <template #default="{ row }"><CheckStatus :status="row.check_status" /></template>
         </el-table-column>
-        <el-table-column label="操作" width="220" fixed="right">
+        <el-table-column label="操作" width="146" fixed="right">
           <template #default="{ row }">
-            <el-button link type="primary" @click="router.push(`/payments/${row.id}`)">查看</el-button>
-            <el-button link type="primary" @click="router.push(`/payments/${row.id}/edit?allocate=1`)">分配</el-button>
-            <el-button link type="primary" @click="router.push('/reconciliations')">核对</el-button>
-            <el-button link @click="router.push(`/payments/${row.id}/edit`)">编辑</el-button>
-            <el-button v-if="row.check_status === 'unchecked'" link type="danger" @click="remove(row.id)">删除</el-button>
+            <div class="operations">
+              <el-button link type="primary" @click="router.push(`/payments/${row.id}`)">查看</el-button>
+              <el-button link type="primary" @click="router.push(`/payments/${row.id}/edit?allocate=1`)">分配</el-button>
+              <el-button link type="primary" @click="router.push('/reconciliations')">核对</el-button>
+              <el-button link @click="router.push(`/payments/${row.id}/edit`)">编辑</el-button>
+              <el-button v-if="row.check_status === 'unchecked'" link type="danger" @click="remove(row.id)">删除</el-button>
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -154,9 +159,21 @@ load()
 </script>
 
 <style scoped>
-.table-search :deep(.el-select) { width: 155px; }
-small { display: block; color: var(--color-text-secondary); }
-.pending { color: #985c08; }
-.el-pagination { justify-content: flex-end; padding: 18px; overflow-x: auto; }
-.page-header { flex-wrap: wrap; gap: 12px; }
+.page-container { min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.page-header, .page-title, .header-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.page-header .el-button { margin: 0; }
+.page-description { margin: 6px 0 0; color: var(--color-text-secondary); font-size: 14px; }
+:deep(.el-table .cell) { white-space: normal; overflow-wrap: anywhere; word-break: normal; }
+.ledger { padding: 18px 20px; background: white; border: 1px solid var(--color-border-base); border-radius: 14px; }
+.filters, .operations { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
+.filters { margin-bottom: 16px; }
+.filters > * { max-width: 100%; }
+.filters :deep(.el-select) { width: 144px; }
+.filters .el-button, .operations .el-button { margin: 0; }
+.operations { gap: 4px 8px; }
+.el-table { font-size: 13px; }
+small { display: block; margin-top: 4px; color: var(--color-text-secondary); }
+.pending { color: #a96107; }
+.el-pagination { justify-content: safe flex-end; margin-top: 18px; overflow-x: auto; }
+.el-pagination :deep(.el-pagination__total) { margin-right: auto; }
 </style>

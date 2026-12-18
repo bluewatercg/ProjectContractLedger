@@ -3,7 +3,7 @@
     <header class="toolbar">
       <div>
         <h2>{{ preview ? '企业微信提醒预览' : tasks ? '待处理事项' : '仪表板' }}</h2>
-        <small>{{ kit.currentKit?.name }} · {{ preview ? '合同续签提醒' : `截至 ${today}` }}</small>
+        <small>{{ kit.currentKit?.name }}　·　{{ preview ? '合同续签提醒' : `截至 ${displayDate}` }}</small>
       </div>
       <div class="actions">
         <el-select v-if="home" v-model="year" aria-label="统计年份" style="width:116px" @change="refresh">
@@ -116,6 +116,7 @@ const route = useRoute()
 const kit = useKitStore()
 const businessDate = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
 const today = ref(businessDate())
+const displayDate = computed(() => today.value.replace('-', ' 年 ').replace('-', ' 月 ') + ' 日')
 const currentYear = Number(today.value.slice(0, 4))
 const year = ref(currentYear)
 const years = ref([currentYear])
@@ -190,9 +191,11 @@ const ring = computed(() => {
 })
 const trendEl = ref<HTMLElement>()
 let chart: echarts.ECharts | undefined
+const chartSize = new ResizeObserver(() => chart?.resize())
 function drawTrend(rows: { revenue: number; payments: number }[]) {
   if (!trendEl.value) return
   chart = echarts.init(trendEl.value)
+  chartSize.observe(trendEl.value)
   const series = (['revenue', 'payments'] as const).map((key, index) => {
     const data = [0, 0, 0, 0]
     rows.forEach((month, i) => { data[Math.floor(i / 3)] += Math.round(month[key] * 100) })
@@ -202,12 +205,12 @@ function drawTrend(rows: { revenue: number; payments: number }[]) {
     xAxis: {type: 'category', data: ['第一季度','第二季度','第三季度','第四季度'], axisTick: {show:false}, axisLine: {lineStyle: {color:'#dde2ec'}}, axisLabel:{color:'#65718a'}},
     yAxis: {type: 'value', splitLine:{lineStyle:{type:'dashed',color:'#e7ebf3'}}, axisLabel:{formatter:(n: number) => n >= 10000 ? `${n / 10000}万` : n}}, series })
 }
-const resize = () => chart?.resize()
 let version = 0
 async function refresh() {
   const request = ++version
   failure.value = ''
   busy.value = true
+  chartSize.disconnect()
   chart?.dispose()
   chart = undefined
   try {
@@ -269,25 +272,46 @@ watch([() => kit.currentKitId, () => route.query.view], ([id], [previous]) => {
 onMounted(() => {
   if (/^[1-9]\d{3}$/.test(String(route.query.year))) year.value = Number(route.query.year)
   refresh()
-  window.addEventListener('resize', resize)
 })
 onUnmounted(() => {
   version++
+  chartSize.disconnect()
   chart?.dispose()
-  window.removeEventListener('resize', resize)
 })
 </script>
 
 <style scoped>
-.dashboard{--accent:#543bf5;--line:#e4e8f0;--muted:#63728a;color:#112740;font-size:14px;font-variant-numeric:tabular-nums;min-width:0}
+.dashboard { --accent: var(--color-primary); --line: var(--color-border-base); --muted: var(--color-text-secondary); }
 header,footer,.row,.actions,.legend,.item,.buckets>div,article p,.preview p{display:flex;align-items:center;justify-content:space-between;gap:12px}
 header,footer{flex-wrap:wrap}.toolbar{margin-bottom:24px}.actions{flex-wrap:wrap}.actions .el-button{margin:0}
-h2,h3,p{margin:0}h2{font-size:26px;margin-bottom:6px}h3{font-size:17px}small{display:block;color:var(--muted);font-size:12px;line-height:1.75}
+h2, h3, p { margin: 0; }
+h2 { font-size: 26px; line-height: 1.4; margin-bottom: 6px; }
+h3 { font-size: 17px; }
+small { display: block; color: var(--muted); font-size: 12px; line-height: 1.65; }
+.toolbar small { font-size: 14px; line-height: 1.5; }
 a,button:not(.el-button){color:var(--accent);font:inherit;font-size:13px;font-weight:600;cursor:pointer;text-decoration:none}button:not(.el-button){border:0;background:none;padding:7px 0}a:hover,button:not(.el-button):hover{text-decoration:underline}
 .panel{min-width:0;background:white;border:1px solid var(--line);border-radius:14px;padding:22px 24px;box-shadow:0 2px 5px #18245104}
 .totals,.quick,.pair{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px;margin-bottom:18px}.pair{grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}
-.totals{overflow:hidden;gap:0;padding:0}.totals>div{padding:22px;position:relative}.totals>div:first-child{background:linear-gradient(120deg,#faf9ff,#f0edff);color:#362c67}.totals>div+div:before{content:'';position:absolute;left:0;top:18%;height:64%;border-left:1px solid var(--line)}
-.totals span,.legend span,.buckets span,.quick a{display:flex;align-items:center;gap:8px}.totals span,.legend,.preview p{color:#53627a;font-size:13px}.totals strong{display:block;font-size:clamp(18px,1.75vw,26px);letter-spacing:-.03em;overflow-wrap:anywhere;margin:12px 0 5px}.red{color:#c63442}.green{color:#008268}.amber{color:#985b09}
+.totals { overflow: hidden; gap: 0; padding: 0; }
+.totals > div { min-width: 0; padding: 21px 23px 19px; position: relative; }
+.totals > div:first-child { background: linear-gradient(110deg, #faf9ff, #f2efff); color: #302658; isolation: isolate; }
+.totals > div:first-child::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0 23%;
+  height: 34%;
+  z-index: -1;
+  opacity: .6;
+  background: url('/ledger-wave.svg') bottom right / 100% 100% no-repeat;
+}
+.totals > div:first-child span { color: var(--accent); }
+.totals > div + div::before { content: ''; position: absolute; left: 0; top: 22px; bottom: 22px; border-left: 1px solid var(--line); }
+.totals span, .legend span, .buckets span, .quick a { display: flex; align-items: center; gap: 8px; }
+.totals span, .legend, .preview p { color: #53627a; font-size: 13px; }
+.totals strong { display: block; font-size: clamp(18px, 1.8vw, 26px); line-height: 1.28; letter-spacing: -.5px; overflow-wrap: anywhere; margin: 10px 0 8px; }
+.red { color: var(--color-danger); }
+.green { color: var(--color-success); }
+.amber { color: #985b09; }
 .quick a{padding:14px 18px;gap:14px;color:inherit}.quick a:hover{border-color:#b6adff;text-decoration:none}.quick a>:last-child{margin-left:auto;color:var(--muted)}
 .badge,em,.date{color:var(--accent);background:#f1eeff;border-radius:9px}.badge{width:34px;height:34px;font-size:17px;flex:none}.mint{background:#e6f8f2;color:#007a61}.blue{background:#eaf3ff;color:#2865b0}.gold{background:#fff5df;color:#a35b00}.rose{background:#ffedf0;color:#c63442}em{font-weight:600;padding:5px 9px;margin-left:8px;font-style:normal;font-size:12px}
 .chart,.aging{height:186px;margin-top:10px}.aging{display:flex;align-items:center;justify-content:space-between;gap:26px}.ring{width:min(36%,148px);aspect-ratio:1;border-radius:50%;display:grid;place-items:center}.ring>div{width:79%;height:79%;display:flex;justify-content:center;align-items:center;flex-direction:column;background:white;border-radius:50%;font-size:20px}.buckets{flex:1;font-size:13px}.buckets>div{padding:7px 0}.buckets span,.legend{font-size:12px}i:not(.el-icon){width:8px;height:8px;border-radius:100%;background:var(--accent)}.legend span+span i{background:#009579}

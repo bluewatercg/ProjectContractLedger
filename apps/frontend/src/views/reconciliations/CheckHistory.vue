@@ -61,7 +61,7 @@ watch([() => props.paymentId, () => props.revision, () => kit.currentKitId], asy
 </script>
 
 <style scoped>
-.check-history { overflow-wrap: anywhere; padding: 18px 20px; background: white; border: 1px solid var(--color-border-light); border-radius: 12px; }
+.check-history { min-width: 0; overflow-wrap: anywhere; padding: 18px 20px; background: white; border: 1px solid var(--color-border-base); border-radius: 14px; }
 h3 { font-size: 16px; margin: 0 0 20px; }
 p { font-size: 13px; color: var(--color-text-secondary); margin: 6px 0; white-space: pre-line; }
 .el-timeline { padding-left: 4px; }

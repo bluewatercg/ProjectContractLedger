@@ -18,7 +18,12 @@ const contract = id => ({
   invoice_plans: [plan],
   contractTimeline: { chainId: 'fixture-chain', contractCount: 2, totalAmount: 2000, activeAmount: 1000, hasBrokenLink: false, hasCycle: false, items: [{ id: 100, contract_number: 'CT-100', title: '上一期合同', total_amount: 1000, status: 'completed', start_date: '2025-01-01', end_date: '2025-12-31' }, { id, contract_number: `CT-${id}`, title: '当前合同', total_amount: 1000, status: 'active', isCurrent: true }] },
 });
-const receipt = (id, invoiceId, status = 'completed') => ({ id, invoice_id: invoiceId, amount: 100, payment_date: '2026-12-10', payment_method: 'bank_transfer', reference_number: `receipt-${invoiceId}`, status, created_at: stamp, updated_at: stamp });
+const receipt = (id, invoiceId, status = 'completed') => ({
+  id, invoice_id: invoiceId, amount: 100, payment_date: '2026-12-10', payment_method: 'bank_transfer',
+  reference_number: `receipt-${invoiceId}`, status, created_at: stamp, updated_at: stamp,
+  revision: 1, check_status: 'unchecked',
+  allocations: [{ contract_id: 101, invoice_id: invoiceId, amount: 100, contract: contract(101), invoice: { invoice_number: `INV-${invoiceId}` } }],
+});
 const invoice = id => ({
   id, kit_id: 1, contract_id: 101, contract: contract(101), invoice_number: `INV-${id}`,
   amount: 1000, total_amount: 1000, tax_rate: 0, tax_amount: 0, due_date: '2026-12-31',
@@ -76,7 +81,11 @@ async function setup(page, login = true) {
     if (route === '/contracts' && method === 'POST') return ok({ id: 104, ...body });
     if (/^\/contracts\/\d+$/.test(route)) {
       const id = Number(route.split('/').pop());
-      return ok(method === 'PUT' ? { id, ...body } : { ...contract(id), invoices: [invoice(201)] });
+      return ok(method === 'PUT' ? { id, ...body } : {
+        ...contract(id), invoices: [invoice(201)], invoiceCount: 1, uninvoicedAmount: 0,
+        invoicePaidAmount: 100, receiptCount: 1, unpaidAmount: 900,
+        invoiceStats: [{ id: 201, total_amount: 1000, paidAmount: 100, unpaidAmount: 900, overpaidAmount: 0 }],
+      });
     }
     if (/\/(contracts|invoices)\/\d+\/attachments$/.test(route)) {
       if (method === 'POST') { state.uploaded = true; return ok({ attachment_id: 1, file_name: 'upload.png', file_type: 'image/png', file_size: 68, uploaded_at: stamp }); }
@@ -119,12 +128,12 @@ async function setup(page, login = true) {
       return ok(data);
     }
     if (route === '/statistics/available-years') return ok([2026]);
-    if (route === '/statistics/dashboard') return ok({ customers: { total: 1, active: 1 }, contracts: { total: 1, active: 1, completed: 0, totalAmount: 1000 }, invoices: { total: 1, paid: 0, overdue: 0, totalAmount: 1000 }, payments: { total: 1, completed: 1, totalAmount: 100 }, summary: { totalRevenue: 1000, invoicedAmount: 1000, paidAmount: 100, unpaidAmount: 900, uninvoicedAmount: 0, activeCustomers: 1, activeContracts: 1 } });
+    if (route === '/statistics/dashboard') return ok({ customers: { total: 1, active: 1 }, contracts: { total: 1, active: 1, draft: 0, cancelled: 0, completed: 0, totalAmount: 1000 }, invoices: { totalCount: 1, overdueAmount: 0, paid: 0, overdue: 0, totalAmount: 1000 }, payments: { unallocatedAmount: 0, total: 1, completed: 1, totalAmount: 100 }, summary: { totalRevenue: 1000, invoicedAmount: 1000, paidAmount: 100, unpaidAmount: 900, uninvoicedAmount: 0, activeCustomers: 1, activeContracts: 1 } });
     if (route === '/statistics/revenue/trend') return ok(Array.from({ length: 12 }, (_, i) => ({ monthName: `${i + 1}月`, revenue: 1000, payments: 100 })));
     if (route === '/statistics/customers/contribution') return ok([{ name: customer.name, total: 1000 }]);
     if (route.endsWith('/status') && route.startsWith('/statistics/')) return ok([{ status: 'active', count: 1 }]);
-    if (route === '/statistics/aging-analysis') return ok(null);
-    if (route === '/reminders') return ok({ total: 2, high: 1, medium: 0, low: 1, items: [{ id: 101, type: 'contract_renewal', category: 'fulfillment', targetId: 101, targetType: 'contract', title: '合同即将到期', description: '联系续签', priority: 'low', daysUntilDue: 17, contractNumber: 'CT-101', customerName: customer.name, amount: 1000 }, { id: 201, type: 'payment_collection', category: 'payment', targetId: 201, targetType: 'invoice', title: '需要跟进收款', description: '收取剩余金额', priority: 'high', daysUntilDue: 2, customerName: customer.name, amount: 900 }] });
+    if (route === '/statistics/aging-analysis') return ok({ totalInvoices: 1, summary: [{ bucket: 'current', bucketLabel: '未到期', amount: 900, percentage: 100 }] });
+    if (route === '/reminders') return ok({ total: 2, high: 1, medium: 0, low: 1, items: [{ id: 101, type: 'contract_renewal', occurrence: 'renewal-101', dueDate: '2026-12-31', actionUrl: '/contracts/101', category: 'fulfillment', targetId: 101, targetType: 'contract', title: '合同即将到期', description: '联系续签', priority: 'low', daysUntilDue: 17, contractNumber: 'CT-101', customerName: customer.name, amount: 1000 }, { id: 201, type: 'payment_collection', occurrence: 'invoice-201', dueDate: '2026-12-16', actionUrl: '/invoices/201', category: 'payment', targetId: 201, targetType: 'invoice', title: '需要跟进收款', description: '收取剩余金额', priority: 'high', daysUntilDue: 2, customerName: customer.name, amount: 900 }] });
     if (/^\/attachments\/\d+\/base64$/.test(route)) return ok({ base64: Buffer.from('%PDF-1.4\n1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj\n2 0 obj <</Type/Pages/Count 0/Kids []>> endobj\ntrailer <</Root 1 0 R>>\n%%EOF').toString('base64'), file_name: 'fixture.pdf' });
     state.unexpected.push(`${method} ${route}`);
     return { success: false, message: `未配置隔离接口 ${method} ${route}` };
@@ -165,13 +174,29 @@ async function setup(page, login = true) {
   if (new URL(page.url()).pathname === '/login') {
     await visible(page, '.login-form input[placeholder="用户名"]');
     assert.deepEqual(await page.$$eval('.login-form .el-form-item__label', els => els.map(el => el.textContent.trim())), ['用户名', '密码']);
+    await visible(page, '.poster .ledger-brand img');
+    await button(page, '立即注册', '.login-footer');
+    await visible(page, '.register-form');
+    await button(page, '取消', '.el-dialog');
+    await gone(page, '.register-form');
     await fill(page, '.login-form input[placeholder="用户名"]', 'fixture_admin');
     await fill(page, '.login-form input[placeholder="密码"]', 'fixture-login-value');
     await button(page, '登录', '.login-form');
     await page.waitForFunction(() => location.pathname === '/dashboard');
   }
-  await visible(page, '.renewal-item');
+  await checkDashboard(page);
   return { loggedIn: true, isolation: origin };
+}
+
+async function checkDashboard(page) {
+  await visible(page, '.dashboard .date');
+  assert.deepEqual(await page.$$eval('.sidebar-menu .el-menu-item-group__title',
+    els => els.map(el => el.textContent.trim())), ['业务管理', '收款与发票', '系统管理']);
+  assert.equal(await page.$eval('.crumbs [aria-current]', el => el.textContent.trim()), '仪表板');
+  const sections = await page.$$eval('.dashboard .pair h3', els => els.map(el => el.textContent.trim()));
+  assert.deepEqual(sections.map(s => s.split(' ')[0]), ['开票与到账趋势', '发票应收账龄', '合同续签提醒', '待处理事项']);
+  assert.equal(await page.$eval('.dashboard .date + .record + a', el => el.pathname), '/contracts/101');
+  assert.equal(await page.$eval('.layout-main', el => el.scrollWidth <= el.clientWidth), true);
 }
 
 async function visible(page, selector) { await page.waitForSelector(selector, { visible: true, timeout: 5000 }); }
@@ -259,30 +284,34 @@ async function finance(page) {
   for (const id of [201, 202, 203, 204]) {
     await go(page, `/invoices/${id}`, '.el-descriptions');
     const labels = await page.$$eval('button', els => els.filter(el => el.getClientRects().length).map(el => el.textContent.trim()));
-    assert.equal(labels.includes('添加支付记录'), id !== 202);
-    const canVoid = await page.$$eval('.page-header button', els => els.some(el => el.textContent.trim() === '作废' && !el.disabled));
-    assert.equal(canVoid, id === 204);
+    assert.equal(labels.includes('登记收款'), id !== 202);
+    if (id !== 202) {
+      await button(page, '更多', '.page-header');
+      await visible(page, '.el-dropdown-menu__item');
+      const canVoid = await page.$$eval('.el-dropdown-menu__item', items => items.some(el => el.textContent.trim() === '作废' && !el.classList.contains('is-disabled')));
+      assert.equal(canVoid, id === 204);
+      await page.keyboard.press('Escape');
+    }
     if (id === 201) {
-      await button(page, '添加支付记录');
+      await button(page, '登记收款', '.page-header');
       await page.waitForFunction(() => location.pathname === '/payments/create');
       assert.equal(new URL(page.url()).searchParams.get('invoiceId'), '201');
     }
   }
-  for (const [id, payer] of [[301, '实际付款方乙'], [302, '合同客户甲'], [303, '合同客户甲'], [304, '未返回付款方名称（客户ID：22）']]) {
+  for (const [id, payer] of [[301, '实际付款方乙'], [302, '合同客户甲'], [303, '合同客户甲'], [304, '客户 #22']]) {
     await go(page, `/payments/${id}`, '.el-descriptions');
-    assert.equal(await description(page, '合同客户'), '合同客户甲');
+    await textHas(page, '合同客户甲', '.sheet .el-table__body');
     assert.equal(await description(page, '实际付款方'), payer);
   }
   await go(page, '/payments', '.el-table__body tr');
-  await page.hover('.table-infinite-container');
+  await page.hover('.ledger .el-table');
   await page.mouse.wheel({ deltaX: 1200 });
   const fixed = await page.$$eval('td[class*="fixed-column--right"]', els => els.map(el => ({ right: el.getBoundingClientRect().right, text: el.textContent })));
   assert(fixed.length && fixed.every(el => el.right <= 1280 && el.text.includes('查看')));
   await screenshot(page, 'payment-fixed-actions');
-  await page.mouse.wheel({ deltaY: 1800 });
-  await page.waitForRequest(req => req.url().includes('/payments?') && new URL(req.url()).searchParams.get('page') === '2', { timeout: 5000 }).catch(() => {
-    assert(s.requests.some(r => r.route === '/payments' && new URL(r.url).searchParams.get('page') === '2'));
-  });
+  await page.click('.el-pagination .btn-next');
+  await textHas(page, 'PAY-321', '.el-table__body');
+  assert(s.requests.some(r => r.route === '/payments' && new URL(r.url).searchParams.get('page') === '2'));
   return { invoiceSaveAndFailures: 'pass', continuedPaymentsAndVoidRules: 'pass', payerVariants: 4, fixedActionsAndPagination: 'pass' };
 }
 
@@ -366,7 +395,9 @@ async function contracts(page) {
   const link = await page.$('.contract-card a[href="/contracts/101"]');
   await link.focus(); await page.keyboard.press('Enter');
   await page.waitForFunction(() => location.pathname === '/contracts/101');
-  await visible(page, '.el-descriptions');
+  await visible(page, '.contract-detail .invoice-grid');
+  await page.click('#tab-relations');
+  await visible(page, '.contract-timeline');
   assert.equal(await page.$eval('.sidebar-menu .is-active', el => el.textContent.trim()), '合同管理');
   const timelineLink = await page.$('.contract-timeline a[href="/contracts/100"]');
   assert(timelineLink);
@@ -380,7 +411,7 @@ async function contracts(page) {
   await visible(page, '#payments');
   await page.waitForFunction(() => document.querySelector('#payments').getBoundingClientRect().top < 250);
   assert.equal(new URL(page.url()).hash, '#payments');
-  assert.equal(await page.$eval('#payments .el-tabs__item.is-active', el => el.textContent.trim()), '发票与收款');
+  assert.match(await page.$eval('#payments .el-tabs__item.is-active', el => el.textContent.trim()), /^发票与收款\s+1$/);
   assert.equal(await page.evaluate(() => window.scrollY), 0);
   await screenshot(page, 'contract-payment-deep-link');
   for (const id of [103, 101]) {
@@ -608,11 +639,8 @@ async function common(page) {
   await page.click('button[aria-label="全屏显示"]');
   await visible(page, 'button[aria-label="退出全屏"]');
   await page.keyboard.press('Escape');
-  await go(page, '/dashboard', '.renewal-item');
-  const order = await page.$$eval('.page-container > div', els => els.map(el => el.className));
-  assert(order.indexOf('quick-actions') < order.findIndex(c => c.startsWith('charts-row')));
-  assert(order.indexOf('renewal-section') < order.findIndex(c => c.startsWith('charts-row')));
-  assert(order.indexOf('reminders-section') < order.findIndex(c => c.startsWith('charts-row')));
+  await go(page, '/dashboard', '.dashboard .date');
+  await checkDashboard(page);
   await screenshot(page, 'dashboard-priority-order');
   await go(page, '/pdf-preview', '.deprecated-notice');
   await textHas(page, 'PDF 预览链接无效');
@@ -629,7 +657,7 @@ async function common(page) {
     await go(page, `/simple-pdf-preview?attachmentId=${encodeURIComponent(id)}`, '.error-container');
     await textHas(page, '未提供有效的附件 ID');
   }
-  await go(page, '/dashboard', '.renewal-item');
+  await go(page, '/dashboard', '.dashboard .date');
   await go(page, '/simple-pdf-preview', '.error-container');
   await button(page, '返回', '.error-container');
   await page.waitForFunction(() => location.pathname === '/contracts');

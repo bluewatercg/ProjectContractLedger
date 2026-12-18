@@ -1,7 +1,7 @@
 <template>
   <section class="kit-page" v-loading="loading">
-    <header>
-      <div><h2>套账管理</h2><p>分别管理套账的访问权限和对账审批。</p></div>
+    <header class="page-header">
+      <div><h2 class="page-title">套账管理</h2><p>分别管理套账的访问权限和对账审批。</p></div>
       <el-button type="primary" @click="open('create')"><el-icon><Plus /></el-icon>新建套账</el-button>
     </header>
     <div class="panel">
@@ -33,7 +33,7 @@
         <el-table-column label="套账状态" width="100"><template #default="{ row }">
           <el-tag :type="row.status === 'active' ? 'success' : 'info'">{{ row.status === 'active' ? '启用' : '停用' }}</el-tag>
         </template></el-table-column>
-        <el-table-column label="操作" width="215" fixed="right"><template #default="{ row }">
+        <el-table-column label="操作" width="194" fixed="right"><template #default="{ row }">
           <el-button link type="primary" @click="open('edit', row)">编辑</el-button>
           <el-button link type="primary" @click="open('grant', row)">用户授权</el-button>
           <el-button link type="primary" @click="toggle(row)">{{ row.status === 'active' ? '停用' : '重新启用' }}</el-button>
@@ -44,7 +44,7 @@
     <p class="notice"><el-icon><InfoFilled /></el-icon> 未开启审批的套账，确认核对后直接生效。切换设置不改变已有记录的审批状态。</p>
 
     <el-dialog v-model="visible" :title="mode === 'grant' ? `用户授权 · ${draft.name}` : mode === 'edit' ? '编辑套账' : '新建套账'"
-      width="min(720px, calc(100vw - 24px))" align-center :close-on-click-modal="false" destroy-on-close>
+      :width="mode === 'grant' ? 'min(720px, calc(100vw - 24px))' : 'min(628px, calc(100vw - 24px))'" align-center :close-on-click-modal="false" destroy-on-close>
       <el-form v-if="mode !== 'grant'" label-position="top" :model="draft">
         <div class="pair">
           <el-form-item label="套账名称" required><el-input v-model.trim="draft.name" maxlength="100" /></el-form-item>
@@ -207,23 +207,29 @@ async function save() {
 <style scoped>
 .kit-page { --el-color-primary: #543bf5; color: #162b49; }
 header, footer, .line, .filters { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-h2 { margin: 0; font-size: 24px; }
 p, small, footer, .members { color: #5f7392; font-size: 13px; }
 p { margin: 6px 0 0; line-height: 1.7; }
-.panel { margin: 22px 0 16px; background: white; padding: 20px; border: 1px solid #dfe6f2; border-radius: 12px; }
+.panel { min-width: 0; background: white; border: 1px solid var(--color-border-base); border-radius: 14px; padding: 18px 23px; }
 .filters { justify-content: flex-start; margin-bottom: 18px; }
-.filters .el-input, .members .el-input { width: min(265px, 100%); }
-.filters .el-select { width: 145px; }
+.filters .el-input, .members .el-input { width: min(275px, 100%); }
+.filters .el-select { width: 149px; }
 .el-button + .el-button { margin-left: 6px; }
 small { display: block; margin-top: 3px; }
 strong + .el-tag { margin-left: 10px; }
 .el-table { --el-table-header-bg-color: #f5f7fc; --el-table-header-text-color: #4e6485; --el-table-text-color: #152948; border: 1px solid #e1e8f3; border-radius: 8px; }
+.panel :deep(.el-table-fixed-column--right .cell) { display: flex; flex-wrap: wrap; gap: 6px; }
 .panel :deep(.el-table td) { padding: 15px 0; }
 footer { margin-top: 18px; }
+.el-pagination { max-width: 100%; overflow-x: auto; }
+:deep(.el-dialog__title), :deep(.el-table .cell) { overflow-wrap: anywhere; }
+:deep(.el-dialog__header), :deep(.el-dialog__footer) { padding: 12px; }
+:deep(.el-dialog__header) { padding-right: 36px; border-bottom: 1px solid var(--color-border-base); }
+:deep(.el-dialog__footer) { border-top: 1px solid var(--color-border-base); }
+
 .approval, .notice { color: #4936be; padding: 13px 16px; background: #f5f4ff; border-radius: 8px; }
 .approval { color: inherit; border: 1px solid #e5e2ff; }
 .notice, .members { margin: 16px 0; }
 .pair { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(200px,100%),1fr)); gap: 0 18px; }
-:deep(.el-dialog__body) { max-height: 68vh; overflow-y: auto; padding: 8px; }
+:deep(.el-dialog__body) { max-height: 68vh; overflow-y: auto; padding: 18px 10px; }
 @media (max-width: 600px) { .panel { padding: 12px; } .filters .el-select { flex: 1 1 125px; } }
 </style>

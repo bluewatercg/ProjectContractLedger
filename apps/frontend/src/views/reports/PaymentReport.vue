@@ -5,7 +5,7 @@
     <div>平均每笔<strong>{{ money(s.averageAmount) }}</strong><small>期间到账 ÷ 笔数</small></div>
     <div>仍待分配<strong>{{ money(s.unallocatedAmount) }}</strong><small>计入实际到账</small></div>
   </div>
-  <ReportTable title="期间到账" count-label="到账笔数" amount-label="实际到账" distribution-title="收款方式 · 按笔数" method
+  <ReportTable title="到账趋势" count-label="到账笔数" amount-label="实际到账" distribution-title="收款方式 · 按笔数" method
     :summary="s" :trend="data.trend" :distribution="data.methodDistribution" :printing="printing" />
   <el-button v-if="!printing" link type="primary" @click="emit('open', 'receipts')">回款流水 →</el-button>
 </template>

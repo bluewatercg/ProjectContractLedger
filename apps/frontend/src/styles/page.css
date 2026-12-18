@@ -1,20 +1,19 @@
 /* 页面特定样式 - Page Specific Styles */
 /* 此文件包含页面级别的特殊样式，基础样式已在 index.css 中定义 */
 
-/* ==================== 页面头部增强 Page Header Enhancements ==================== */
-.page-header {
-  background: transparent;
-  border-radius: 0;
-  box-shadow: none;
-  padding: 0 0 var(--spacing-5);
-  margin-bottom: var(--spacing-6);
-}
-
 /* ==================== 视图切换器 View Switcher ==================== */
 .view-switcher {
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
+}
+
+.el-table .contract-title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
 }
 
 /* ==================== 卡片网格布局 Card Grid Layout ==================== */

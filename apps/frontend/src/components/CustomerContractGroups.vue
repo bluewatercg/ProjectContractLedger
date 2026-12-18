@@ -19,10 +19,10 @@
           <div class="chain-summary">
             <div>
               <div class="chain-title">
-                {{ chain.items[0]?.contract_number }} 至 {{ chain.items[chain.items.length - 1]?.contract_number }}
+                {{ chain.items[0]?.title }}
               </div>
               <div class="chain-meta">
-                {{ chain.contractCount }} 份合同 · 累计 ¥{{ formatCurrency(chain.totalAmount) }} · 执行中 ¥{{ formatCurrency(chain.activeAmount) }}
+                {{ chain.contractCount }} 份合同 · 累计 ¥{{ formatCurrency(chain.totalAmount) }} · 履约中 ¥{{ formatCurrency(chain.activeAmount) }}
               </div>
             </div>
             <div class="chain-tags">
@@ -136,10 +136,12 @@ const formatCurrency = (amount: number) => {
 }
 
 .chain-card {
-  border: 1px solid #e4e7ed;
-  border-radius: 8px;
-  padding: 14px;
-  background: #fff;
+  padding: 14px 0;
+  overflow-wrap: anywhere;
+}
+
+.chain-card + .chain-card {
+  border-top: 1px solid var(--color-border-base);
 }
 
 .chain-summary {
@@ -169,7 +171,7 @@ const formatCurrency = (amount: number) => {
 
 .standalone-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(345px,100%), 1fr));
   gap: 12px;
 }
 

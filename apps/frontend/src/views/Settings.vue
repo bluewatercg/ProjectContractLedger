@@ -1,144 +1,106 @@
 <template>
   <div class="page-container">
-    <div class="page-header">
-      <h2 class="page-title">系统设置</h2>
-    </div>
-    
-    <el-tabs v-model="activeTab" type="card">
-      <!-- 个人信息 -->
-      <el-tab-pane label="个人信息" name="profile">
-        <div class="settings-section">
+    <header class="page-header">
+      <div><h2 class="page-title">系统设置</h2><p>管理个人资料、登录密码和系统偏好</p></div>
+    </header>
+    <div class="settings-layout">
+      <nav aria-label="系统设置">
+        <button v-for="(label, key) in { profile: '个人信息', password: '密码修改', system: '系统配置', about: '关于系统' }"
+          :key="key" type="button" :aria-pressed="activeTab === key" @click="activeTab = key">{{ label }}</button>
+      </nav>
+      <section class="settings-content">
+        <div v-show="activeTab === 'profile'">
           <h3>个人信息</h3>
-          <el-form
-            ref="profileFormRef"
-            :model="profileForm"
-            :rules="profileRules"
-            label-width="100px"
-            style="max-width: 600px"
-          >
+          <div class="identity" v-if="authStore.user">
+            <span class="initial">{{ (authStore.user.full_name || authStore.user.username).slice(0, 1) }}</span>
+            <div>
+              <strong>{{ authStore.user.full_name || authStore.user.username }}</strong>
+              <el-tag>{{ authStore.user.role === 'admin' ? '管理员' : '普通用户' }}</el-tag>
+              <p>{{ authStore.user.email }}</p>
+            </div>
+          </div>
+          <el-form ref="profileFormRef" :model="profileForm" :rules="profileRules" label-position="top" class="profile">
             <el-form-item label="用户名" prop="username">
               <el-input v-model="profileForm.username" disabled />
             </el-form-item>
-            
-            <el-form-item label="邮箱" prop="email">
-              <el-input v-model="profileForm.email" />
-            </el-form-item>
-            
             <el-form-item label="姓名" prop="full_name">
               <el-input v-model="profileForm.full_name" />
             </el-form-item>
-            
+            <el-form-item label="邮箱" prop="email">
+              <el-input v-model="profileForm.email" />
+            </el-form-item>
             <el-form-item label="电话" prop="phone">
               <el-input v-model="profileForm.phone" />
             </el-form-item>
-            
-            <el-form-item>
-              <el-button type="primary" @click="updateProfile">更新信息</el-button>
-            </el-form-item>
+            <footer><el-button type="primary" @click="updateProfile">更新信息</el-button></footer>
           </el-form>
         </div>
-      </el-tab-pane>
-      
-      <!-- 密码修改 -->
-      <el-tab-pane label="密码修改" name="password">
-        <div class="settings-section">
+        <div v-show="activeTab === 'password'">
           <h3>修改密码</h3>
-          <el-form
-            ref="passwordFormRef"
-            :model="passwordForm"
-            :rules="passwordRules"
-            label-width="100px"
-            style="max-width: 600px"
-          >
+          <el-form ref="passwordFormRef" :model="passwordForm" :rules="passwordRules" label-position="top" class="credentials">
             <el-form-item label="当前密码" prop="currentPassword">
               <el-input v-model="passwordForm.currentPassword" type="password" show-password />
             </el-form-item>
-            
             <el-form-item label="新密码" prop="newPassword">
-              <el-input v-model="passwordForm.newPassword" type="password" show-password />
+              <el-input v-model="passwordForm.newPassword" placeholder="请输入新密码" type="password" show-password />
             </el-form-item>
-            
             <el-form-item label="确认密码" prop="confirmPassword">
-              <el-input v-model="passwordForm.confirmPassword" type="password" show-password />
+              <el-input v-model="passwordForm.confirmPassword" placeholder="再次输入新密码" type="password" show-password />
             </el-form-item>
-            
-            <el-form-item>
-              <el-button type="primary" @click="updatePassword">修改密码</el-button>
-            </el-form-item>
+            <footer><el-button type="primary" @click="updatePassword">修改密码</el-button></footer>
           </el-form>
         </div>
-      </el-tab-pane>
-      
-      <!-- 系统配置 -->
-      <el-tab-pane label="系统配置" name="system">
-        <div class="settings-section">
+        <div v-show="activeTab === 'system'">
           <h3>系统配置</h3>
-          <el-form label-width="120px" style="max-width: 600px">
-            <el-form-item label="语言设置">
-              <el-select v-model="systemSettings.language" style="width: 200px">
-                <el-option label="简体中文" value="zh-CN" />
-                <el-option label="English" value="en-US" />
-              </el-select>
-            </el-form-item>
-            
-            <el-form-item label="时区设置">
-              <el-select v-model="systemSettings.timezone" style="width: 200px">
-                <el-option label="北京时间 (UTC+8)" value="Asia/Shanghai" />
-                <el-option label="纽约时间 (UTC-5)" value="America/New_York" />
-                <el-option label="伦敦时间 (UTC+0)" value="Europe/London" />
-              </el-select>
-            </el-form-item>
-            
+          <el-form label-position="top">
+            <div class="pair">
+              <el-form-item label="时区设置">
+                <el-select v-model="systemSettings.timezone">
+                  <el-option label="北京时间 (UTC+8)" value="Asia/Shanghai" />
+                  <el-option label="纽约时间 (UTC-5)" value="America/New_York" />
+                  <el-option label="伦敦时间 (UTC+0)" value="Europe/London" />
+                </el-select>
+              </el-form-item>
+              <el-form-item label="主题设置">
+                <el-radio-group v-model="systemSettings.theme">
+                  <el-radio label="light">浅色主题</el-radio>
+                  <el-radio label="dark">深色主题</el-radio>
+                  <el-radio label="auto">跟随系统</el-radio>
+                </el-radio-group>
+              </el-form-item>
+            </div>
             <el-form-item label="主题设置">
-              <el-radio-group v-model="systemSettings.theme">
-                <el-radio label="light">浅色主题</el-radio>
-                <el-radio label="dark">深色主题</el-radio>
-                <el-radio label="auto">跟随系统</el-radio>
+              <el-radio-group v-model="systemSettings.theme" class="themes">
+                <el-radio v-for="(label, key) in { light: '浅色主题', dark: '深色主题', auto: '跟随系统' }" :key="key" :value="key">
+                  <span class="sample" :class="key" aria-hidden="true"></span>{{ label }}
+                </el-radio>
               </el-radio-group>
             </el-form-item>
-            
-            <el-form-item label="邮件通知">
-              <el-switch v-model="systemSettings.emailNotifications" />
-            </el-form-item>
-            
-            <el-form-item label="桌面通知">
-              <el-switch v-model="systemSettings.desktopNotifications" />
-            </el-form-item>
-            
-            <el-form-item>
-              <el-button type="primary" @click="updateSystemSettings">保存设置</el-button>
-            </el-form-item>
+            <h4>通知设置</h4>
+            <div class="notification">邮件通知<el-switch aria-label="邮件通知" v-model="systemSettings.emailNotifications" /></div>
+            <div class="notification">桌面通知<el-switch aria-label="桌面通知" v-model="systemSettings.desktopNotifications" /></div>
+            <footer><el-button type="primary" @click="updateSystemSettings">保存设置</el-button></footer>
           </el-form>
         </div>
-      </el-tab-pane>
-      
-      <!-- 关于系统 -->
-      <el-tab-pane label="关于系统" name="about">
-        <div class="settings-section">
+        <div v-show="activeTab === 'about'">
           <h3>关于系统</h3>
-          <el-descriptions :column="1" border>
-            <el-descriptions-item label="系统名称">客户合同管理系统</el-descriptions-item>
-            <el-descriptions-item label="版本号">v1.0.0</el-descriptions-item>
-            <el-descriptions-item label="技术栈">Vue 3 + TypeScript + Element Plus + Midway</el-descriptions-item>
-            <el-descriptions-item label="开发团队">Midway开发团队</el-descriptions-item>
-            <el-descriptions-item label="更新时间">{{ new Date().toLocaleDateString('zh-CN') }}</el-descriptions-item>
-            <el-descriptions-item label="许可证">MIT License</el-descriptions-item>
-          </el-descriptions>
-          
-          <div style="margin-top: 24px;">
-            <h4>功能特性</h4>
-            <ul style="margin-top: 12px; padding-left: 20px;">
-              <li>客户信息管理</li>
-              <li>合同生命周期管理</li>
-              <li>发票开具与跟踪</li>
-              <li>支付记录管理</li>
-              <li>数据统计与分析</li>
-              <li>用户权限管理</li>
+          <div class="identity"><div><strong>客户合同管理系统</strong><p>ProjectContractLedger</p></div></div>
+          <section>
+            <h4>系统信息</h4>
+            <div class="pair">
+              <div><p>应用形态</p>Web 应用</div><div><p>许可标注</p>MIT</div>
+              <div><p>前端</p>Vue 3 / Element Plus</div><div><p>后端</p>Midway.js / TypeORM</div>
+            </div>
+          </section>
+          <section>
+            <h4>功能模块</h4>
+            <ul>
+              <li v-for="name in ['业务类型', '客户管理', '合同管理', '订阅台账', '发票管理', '收款管理', '逐笔对账', '报表中心', '用户管理']" :key="name">{{ name }}</li>
             </ul>
-          </div>
+          </section>
         </div>
-      </el-tab-pane>
-    </el-tabs>
+      </section>
+    </div>
   </div>
 </template>
 
@@ -278,58 +240,39 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.settings-section {
-  padding: 24px 0;
+p { margin: 6px 0 0; color: var(--color-text-secondary); font-size: 14px; line-height: 1.6; }
+.initial { display: inline-grid; place-items: center; flex: none; width: 64px; height: 64px; border-radius: 50%; color: white; background: var(--color-primary); font-size: 24px; }
+.settings-layout { display: grid; align-items: start; grid-template-columns: 228px minmax(0, 1fr); gap: 18px; }
+nav, .settings-content { min-width: 0; background: white; border: 1px solid var(--color-border-base); border-radius: 14px; overflow-wrap: anywhere; }
+nav { display: grid; padding: 14px; gap: 6px; }
+nav button { font: inherit; color: #536883; text-align: left; padding: 14px 15px; border: none; border-radius: 8px; background: transparent; cursor: pointer; }
+nav button:hover, nav button[aria-pressed=true], .themes .is-checked { background: #f1efff; color: var(--color-primary); }
+h3, .identity, .settings-content section { margin: 0; padding: 22px 24px; border-bottom: 1px solid var(--color-border-base); }
+.settings-content section:last-child { border: none; }
+h3, strong { font-size: 18px; margin-right: 0; }
+strong { margin-right: 12px; }
+h4 { font-size: 16px; margin: 0 0 14px; }
+.identity, .notification { display: flex; gap: 16px; align-items: center; }
+.notification { justify-content: space-between; padding: 6px 0; }
+.el-form { padding: 24px; }
+.credentials .el-form-item { max-width: 554px; }
+.profile, .pair, .themes, ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 20px; }
+.themes, ul { width: 100%; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; padding: 0; }
+.themes .el-radio { margin: 0; height: auto; padding: 16px 4px; border-radius: 10px; border: 1px solid var(--color-border-base); justify-content: center; }
+.sample { display: block; width: 92px; height: 48px; margin-bottom: 10px; border: 1px solid #cdd5e3; border-radius: 5px; background: linear-gradient(90deg, white 20%, #e9edf6 20%); }
+.sample.dark { background: linear-gradient(90deg, #17243a 20%, #32425b 20%); }
+.sample.auto { background: linear-gradient(115deg, #e9edf6 50%, #32425b 50%); }
+li { list-style: none; padding: 10px 0; }
+li::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 10px; background: var(--color-primary); border-radius: 3px; }
+footer { grid-column: 1 / -1; margin-top: 12px; }
+@media (max-width: 1060px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr); }
+  nav { grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); }
+  nav button { padding: 10px; text-align: center; }
 }
-
-.settings-section h3 {
-  margin-bottom: 24px;
-  color: #333;
-  font-size: 18px;
-  font-weight: 600;
-}
-
-.settings-section h4 {
-  margin-bottom: 12px;
-  color: #333;
-  font-size: 16px;
-  font-weight: 500;
-}
-
-.settings-section ul {
-  color: #666;
-  line-height: 1.6;
-}
-
-.settings-section li {
-  margin-bottom: 8px;
-}
-
-@media (max-width: 767px) {
-  :deep(.el-tabs__nav-scroll) {
-    overflow-x: auto;
-  }
-
-  :deep(.el-tabs__nav) {
-    white-space: nowrap;
-  }
-
-  :deep(.el-form) {
-    max-width: 100% !important;
-  }
-
-  :deep(.el-form-item) {
-    display: block;
-  }
-
-  :deep(.el-form-item__label) {
-    width: auto !important;
-    justify-content: flex-start;
-    margin-bottom: 6px;
-  }
-
-  :deep(.el-form-item__content) {
-    margin-left: 0 !important;
-  }
+@media (max-width: 650px) {
+  .profile, .pair, .themes { grid-template-columns: minmax(0, 1fr); }
+  .sample { display: none; }
+  ul { grid-template-columns: repeat(2, 1fr); }
 }
 </style>

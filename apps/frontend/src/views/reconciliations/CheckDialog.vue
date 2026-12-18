@@ -36,15 +36,15 @@
         </el-table-column>
         <el-table-column label="收款编号" min-width="98"><template #default="{ row }">PAY-{{ row.id }}</template></el-table-column>
         <el-table-column label="到账日" width="105"><template #default="{ row }">{{ dateText(row.payment_date) }}</template></el-table-column>
-        <el-table-column label="流水号" min-width="120" show-overflow-tooltip><template #default="{ row }">{{ row.reference_number || '—' }}</template></el-table-column>
+        <el-table-column label="流水号" min-width="120"><template #default="{ row }">{{ row.reference_number || '—' }}</template></el-table-column>
         <el-table-column label="金额（元）" align="right" min-width="120"><template #default="{ row }">{{ money(row.amount) }}</template></el-table-column>
-        <el-table-column label="核对状态" width="88"><template #default="{ row }"><CheckStatus :status="row.check_status" /></template></el-table-column>
+        <el-table-column label="核对状态" width="100"><template #default="{ row }"><CheckStatus :status="row.check_status" /></template></el-table-column>
       </el-table>
       <p v-if="first.check_status === 'rejected'">上次退回：{{ first.review_notes || '未填写审批意见' }}</p>
     </template>
     <el-form label-position="top">
       <el-form-item :label="review ? '审批意见（选填）' : '备注（选填）'">
-        <el-input v-model="notes" maxlength="500" show-word-limit :disabled="saving" />
+        <el-input type="textarea" v-model="notes" maxlength="500" show-word-limit :disabled="saving" />
       </el-form-item>
     </el-form>
     <el-alert type="info" :closable="false" show-icon :title="hint" />
@@ -119,7 +119,10 @@ async function confirm() {
 <style scoped>
 .line, .amounts { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; overflow-wrap: anywhere; }
 .line + .line { margin-top: 12px; }
-.summary { background: #f7f7ff; border: 1px solid #e8e6ff; border-radius: 9px; padding: 18px; margin: 16px 0; }
+.summary { background: #f7f7ff; border-radius: 9px; padding: 18px; margin: 16px 0; }
+.summary .line { display: grid; grid-template-columns: 7em minmax(0, 1fr); align-items: start; }
+.summary .line > * { text-align: right; white-space: pre-line; }
+.amounts > div { min-width: 0; }
 b, strong { color: var(--color-text-primary); }
 strong { display: block; font-size: 19px; font-variant-numeric: tabular-nums; }
 .amounts strong { margin-top: 6px; }

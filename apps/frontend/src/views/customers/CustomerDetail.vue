@@ -1,23 +1,42 @@
 <template>
-  <div class="page-container">
-    <div class="page-header">
-      <h2 class="page-title">客户详情</h2>
-      <div>
-        <el-button @click="goBack">返回</el-button>
-        <el-button type="primary" @click="editCustomer">编辑</el-button>
+  <div class="page-container" v-loading="loading">
+    <template v-if="customer">
+      <div class="page-header">
+        <div>
+          <h2 class="page-title">{{ customer.name }} <el-tag :type="cooperation(customer).type">{{ cooperation(customer).label }}</el-tag></h2>
+          <p>联系人：{{ customer.contact_person || '-' }}　{{ customer.phone }}　{{ customer.email }}</p>
+        </div>
+        <div class="actions">
+          <el-button text @click="goBack">返回</el-button>
+          <el-button @click="editCustomer">编辑客户</el-button>
+          <el-button type="primary" :icon="Plus" @click="createContract">新建合同</el-button>
+        </div>
       </div>
-    </div>
-    
-    <div v-loading="loading">
-      <el-descriptions v-if="customer" :column="2" border>
+      <div class="metrics">
+        <div>累计签约<strong>¥{{ formatCurrency(contractHistoryStats.totalAmount) }}</strong>共 {{ contractHistoryStats.total }} 份合同</div>
+        <div>履约中<strong>{{ contractHistoryStats.activeCount }} 份</strong></div>
+        <div>续签链<strong>{{ contractHistoryStats.chainCount }} 条</strong>一次性合同 {{ contractHistoryStats.standaloneCount }} 份</div>
+        <div>最近合同到期日<strong>{{ customer.nearest_contract_end_date ? formatDateOnly(customer.nearest_contract_end_date) : '-' }}</strong>{{ customer.nearest_contract_number }}</div>
+      </div>
+      <el-tabs class="profile">
+        <el-tab-pane label="合同历史">
+        <CustomerContractGroups
+          :contract-chains="customer.contractChains || []"
+          :standalone-contracts="customer.standaloneContracts || []"
+          @view="viewContract"
+          @edit="editContract"
+          @invoice="goToInvoice"
+          @payment="goToPayment"
+          @delete="deleteContract"
+        />
+        </el-tab-pane>
+        <el-tab-pane label="客户资料">
+      <el-descriptions v-if="customer" :column="2">
         <el-descriptions-item label="客户名称">{{ customer.name }}</el-descriptions-item>
         <el-descriptions-item label="联系人">{{ customer.contact_person || '-' }}</el-descriptions-item>
         <el-descriptions-item label="电话">{{ customer.phone || '-' }}</el-descriptions-item>
         <el-descriptions-item label="邮箱">{{ customer.email || '-' }}</el-descriptions-item>
         <el-descriptions-item label="地址" :span="2">{{ customer.address || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="税号">{{ customer.tax_number || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="银行账户">{{ customer.bank_account || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="开户银行" :span="2">{{ customer.bank_name || '-' }}</el-descriptions-item>
         <el-descriptions-item label="状态">
           <el-tag :type="cooperation(customer).type">
             {{ cooperation(customer).label }}
@@ -30,54 +49,16 @@
         <el-descriptions-item label="备注" :span="2">{{ customer.notes || '-' }}</el-descriptions-item>
       </el-descriptions>
 
-      <!-- 合同历史 -->
-      <div v-if="customer" class="contracts-section">
-        <div class="section-header">
-          <h3 class="section-title">合同历史</h3>
-          <el-button type="primary" size="small" @click="createContract">
-            <el-icon><Plus /></el-icon>
-            新建合同
-          </el-button>
-        </div>
-
-        <div class="history-stats">
-          <div class="history-stat">
-            <span>合同总数</span>
-            <strong>{{ contractHistoryStats.total }}</strong>
-          </div>
-          <div class="history-stat">
-            <span>续签链数量</span>
-            <strong>{{ contractHistoryStats.chainCount }}</strong>
-          </div>
-          <div class="history-stat">
-            <span>一次性合同</span>
-            <strong>{{ contractHistoryStats.standaloneCount }}</strong>
-          </div>
-          <div class="history-stat">
-            <span>执行中合同</span>
-            <strong>{{ contractHistoryStats.activeCount }}</strong>
-          </div>
-          <div class="history-stat wide">
-            <span>累计合同金额</span>
-            <strong>¥{{ formatCurrency(contractHistoryStats.totalAmount) }}</strong>
-          </div>
-          <div class="history-stat wide">
-            <span>最近到期合同</span>
-            <strong>{{ contractHistoryStats.nearestEndLabel }}</strong>
-          </div>
-        </div>
-
-        <CustomerContractGroups
-          :contract-chains="customer.contractChains || []"
-          :standalone-contracts="customer.standaloneContracts || []"
-          @view="viewContract"
-          @edit="editContract"
-          @invoice="goToInvoice"
-          @payment="goToPayment"
-          @delete="deleteContract"
-        />
-      </div>
-    </div>
+        </el-tab-pane>
+        <el-tab-pane label="开票信息">
+          <el-descriptions :column="1">
+        <el-descriptions-item label="税号">{{ customer.tax_number || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="银行账户">{{ customer.bank_account || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="开户银行">{{ customer.bank_name || '-' }}</el-descriptions-item>
+          </el-descriptions>
+        </el-tab-pane>
+      </el-tabs>
+    </template>
   </div>
 </template>
 
@@ -225,79 +206,13 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.status-detail {
-  margin-left: 8px;
-  font-size: 12px;
-  color: #909399;
-}
-
-.contracts-section {
-  margin-top: 32px;
-  padding-top: 24px;
-  border-top: 2px solid #e4e7ed;
-}
-
-.section-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 20px;
-}
-
-.section-title {
-  font-size: 18px;
-  font-weight: 600;
-  color: #303133;
-  margin: 0;
-}
-
-.history-stats {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(120px, 1fr));
-  gap: 12px;
-  margin-bottom: 22px;
-}
-
-.history-stat {
-  min-width: 0;
-  padding: 14px;
-  border: 1px solid #e4e7ed;
-  border-radius: 8px;
-  background: #fff;
-}
-
-.history-stat span {
-  display: block;
-  color: #606266;
-  font-size: 13px;
-  margin-bottom: 8px;
-}
-
-.history-stat strong {
-  display: block;
-  color: #303133;
-  font-size: 20px;
-  line-height: 1.2;
-  overflow-wrap: anywhere;
-}
-
-.history-stat.wide {
-  grid-column: span 2;
-}
-
-@media (min-width: 768px) and (max-width: 1199px) {
-  .history-stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 767px) {
-  .history-stats {
-    grid-template-columns: 1fr;
-  }
-
-  .history-stat.wide {
-    grid-column: auto;
-  }
-}
+.metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr)); gap:16px; margin-bottom:20px; }
+.metrics > div { background: var(--color-bg-container); border: 1px solid var(--color-border-base); border-radius: 14px; padding:18px 20px; color:var(--color-text-secondary); font-size:14px; overflow-wrap:anywhere; }
+.metrics strong { display:block; margin:8px 0; font-size:22px; color:var(--color-text-primary); font-variant-numeric:tabular-nums; }
+.profile { background: var(--color-bg-container); border: 1px solid var(--color-border-base); border-radius: 14px; padding:10px 22px 22px; }
+.page-header, .actions { display:flex; gap:10px; flex-wrap:wrap; }
+.actions .el-button { margin:0; }
+.page-header > div { min-width:0; overflow-wrap:anywhere; }
+.page-header p { color:var(--color-text-secondary); margin:8px 0 0; }
+.profile :deep(table) { table-layout:fixed; overflow-wrap:anywhere; }
 </style>

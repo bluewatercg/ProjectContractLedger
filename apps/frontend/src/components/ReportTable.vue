@@ -15,7 +15,7 @@
           <tr v-for="item in trend" :key="item.period"><td>{{ item.periodLabel }}</td><td>{{ item.dateRange }}</td><td>{{ item.count }}</td>
             <template v-if="checks"><td>{{ item.checkedCount }}</td><td>{{ item.pendingCount }}</td><td>{{ item.uncheckedCount }}</td></template>
             <td v-else>{{ formatAmount(item.amount ?? 0) }}</td>
-            <td>{{ formatPercentage(item.percentage ?? 0) }}</td>
+            <td><div class="share"><el-progress v-if="!printing" :show-text="false" :percentage="Math.max(0, Math.min(100, item.percentage ?? 0))" />{{ formatPercentage(item.percentage ?? 0) }}</div></td>
           </tr>
         </tbody>
         <tfoot v-if="trend.length"><tr><td>合计</td><td></td><td>{{ summary.totalCount }}</td>
@@ -48,11 +48,13 @@ defineProps<{
 </script>
 <style scoped>
 .charts { display: grid; grid-template-columns: minmax(0,1.1fr) minmax(0,1fr); gap: 16px; }
-.details { overflow: auto; padding: 18px; border-radius: 12px; background: var(--el-bg-color); }
-h3 { margin: 0 0 18px; font-size: 16px; }
+.share { display: flex; gap: 12px; align-items: center; justify-content: flex-end; }
+.share .el-progress { flex: 1; min-width: 80px; }
+.details { overflow: auto; border: 1px solid var(--color-border-base); border-radius: 14px; background: var(--el-bg-color); }
+h3 { margin: 0; padding: 18px 22px; font-size: 17px; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; white-space: nowrap; }
-th,td { text-align: right; padding: 15px; border-bottom: 1px solid var(--el-border-color-lighter); }
-th:first-child, td:first-child { text-align: left; }
+th,td { text-align: right; padding: 13px 20px; border-bottom: 1px solid var(--el-border-color-lighter); }
+th:nth-child(-n+2), td:nth-child(-n+2) { text-align: left; }
 th,tfoot { background: var(--el-fill-color-light); font-weight: 600; }
 @media(max-width: 1040px) { .charts { grid-template-columns: minmax(0,1fr); gap: 0; } }
 @media print { .details { padding: 0; overflow: visible; } table { white-space: normal; font-size: 11px; } th,td { padding: 6px; } }

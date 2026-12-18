@@ -15,6 +15,6 @@ const emit = defineEmits<{ change: [id: number] }>()
 </script>
 
 <style scoped>
-.kit-switch { width: clamp(144px, 20vw, 220px); }
+.kit-switch { width: clamp(142px, 12vw, 190px); }
 small { margin-left: 8px; color: var(--el-text-color-secondary); }
 </style>

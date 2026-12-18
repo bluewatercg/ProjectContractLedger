@@ -6,28 +6,37 @@
       </label>
       <el-input v-for="(label, field) in filterNames" :key="field" v-model="filters[field]" :placeholder="label" :aria-label="label" clearable />
       <el-button type="primary" native-type="submit" :loading="loading">查询</el-button>
-      <el-button text @click="reset">重置</el-button>
-      <el-button :disabled="locked" @click="printing = true">打印</el-button>
-      <el-button type="primary" :disabled="locked" @click="download">导出全部 CSV</el-button>
+      <el-button @click="reset">重置</el-button>
+      <span v-if="!dirty" class="kit-name">{{ kit.currentKit?.name }}</span>
+      <div class="actions">
+        <el-button :disabled="locked" @click="printing = true">打印</el-button>
+        <el-button type="primary" :disabled="locked" @click="download">导出全部 CSV</el-button>
+      </div>
     </form>
-    <el-alert v-if="error || dirty" :title="error || `条件已修改。上次查询：${scope}。重新查询后可打印或导出。`" :type="error ? 'error' : 'warning'" :closable="false" />
+    <el-alert show-icon v-if="error || dirty" :title="error || `条件已修改，请重新查询。上次查询：${scope}。重新查询后可打印或导出。`" :type="error ? 'error' : 'warning'" :closable="false" />
     <div :class="{ stale: dirty }">
       <div v-if="kind === 'aging'" class="report-stats">
         <div v-for="item in aging" :key="item.label">{{ item.label }}<strong>¥{{ display(item.value, true) }}</strong><small>{{ item.hint }}</small></div>
       </div>
-      <header><strong>{{ report.label }}</strong><span>{{ scope }}</span></header>
+      <section class="sheet">
+      <header><strong>{{ report.label }}{{ kind === 'aging' ? '明细' : '' }}</strong><span>{{ scope.slice(report.label.length + 3) }}</span></header>
       <div v-loading="loading" class="grid">
         <table>
-          <thead><tr><th v-for="c in columns" :key="c.key" :style="{ minWidth: c.width + 'px' }" :class="{ numeric: c.money }">{{ c.label }}</th></tr></thead>
+          <thead><tr><th v-for="c in columns" :key="c.key" :style="{ minWidth: c.money ? '108px' : c.width >= 178 ? '152px' : '98px' }" :class="[c.key, { numeric: c.money }]">{{ c.key === 'paymentId' ? '回款 / 日期' : c.key === 'payer' ? '实际付款方 / 流水号' : c.key === 'contractNumber' && kind !== 'receipts' ? '合同编号 / 名称' : c.label }}</th></tr></thead>
           <tbody>
             <tr v-for="(row, i) in visible" :key="i">
-              <td v-for="c in columns" :key="c.key" :class="{ numeric: c.money, late: ['overdue','over90','unallocated'].includes(c.key) && Number(row[c.key]) > 0 }">
+              <td v-for="c in columns" :key="c.key" :class="[c.key, { numeric: c.money, late: ['overdue','over90','unallocated'].includes(c.key) && Number(row[c.key]) > 0 }]">
                 <router-link v-if="c.link && row[c.link[1]]" :to="`/${c.link[0]}/${row[c.link[1]]}`" target="_blank" rel="noopener">{{ row[c.key] || `#${row[c.link[1]]}` }}</router-link>
+                <span v-else-if="c.key === 'status'" class="status-pill">{{ display(row[c.key], false) }}</span>
                 <template v-else>{{ display(row[c.key], c.money) }}</template>
+                <small v-if="c.key === 'contractNumber' && row.title">{{ row.title }}</small>
+                <small v-if="c.key === 'customer' && row.category">{{ row.category }}</small>
+                <small v-if="c.key === 'payer'">{{ display(row.reference, false) }}</small>
+                <small v-if="c.key === 'paymentId'">{{ row.paidDate }}</small>
               </td>
             </tr>
           </tbody>
-          <tfoot v-if="rows.length"><tr><td v-for="(value, index) in totals" :key="index" :class="{ numeric: index > 0 }">{{ value }}</td></tr></tfoot>
+          <tfoot v-if="rows.length"><tr><td v-for="(value, index) in totals" :key="index" :class="[columns[index]?.key, { numeric: index > 0 }]">{{ value }}</td></tr></tfoot>
         </table>
         <el-empty v-if="!rows.length && !loading && !error" description="没有符合条件的记录" />
       </div>
@@ -37,6 +46,7 @@
         <router-link v-if="kind === 'receipts'" to="/payments">收款管理 →</router-link>
         <el-pagination v-model:current-page="page" v-model:page-size="size" :page-sizes="[20,50,100]" :total="rows.length" layout="sizes, prev, pager, next" @size-change="page = 1" />
       </footer>
+      </section>
     </div>
     <PrintPreview v-if="!locked && printing" v-model="printing" :report-title="report.label" :date-range="scope">
       <table class="print-grid"><thead><tr><th v-for="c in columns" :key="c.key">{{ c.label }}</th></tr></thead>
@@ -144,27 +154,32 @@ function download() {
 <style scoped>
 .operations { min-width: 0; color: var(--el-text-color-primary); }
 footer, .filters, header, label { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 14px; }
-.filters { background: var(--el-bg-color); padding: 16px; border-radius: 0 0 12px 12px; }
-.filters .el-input { width: 155px; }
+.filters .el-input { flex: 1 1 118px; max-width: 165px; }
 label :deep(.el-date-editor) { max-width: 265px; }
-header { margin: 14px 0; color: var(--el-text-color-secondary); }
+.sheet { margin-top: 20px; background: var(--el-bg-color); border: 1px solid var(--color-border-base); border-radius: 14px; overflow: hidden; }
+.el-alert { margin-top: 16px; }
+header span { flex: 1 1 300px; text-align: right; line-height: 1.6; overflow-wrap: anywhere; }
+.grid :is(.title, .category, .reference, .paidDate) { display: none; }
+small { display: block; color: var(--color-text-secondary); margin-top: 4px; }
+.status-pill { display: inline-block; padding: 4px 9px; border-radius: 20px; background: #efedff; color: var(--color-primary); font-size: 13px; }
+header { padding: 16px 20px; font-size: 13px; color: var(--el-text-color-secondary); }
 header strong { font-size: 17px; color: var(--el-text-color-primary); }
-header .el-button { margin-left: auto; }
-.grid { overflow: auto; max-height: max(340px, 57vh); border: 1px solid var(--el-border-color); }
+
+.grid { overflow: auto; max-height: max(340px, 57vh); }
 table { border-spacing: 0; width: 100%; text-align: left; font-size: 14px; font-variant-numeric: tabular-nums; }
-th, td { padding: 11px 14px; border-bottom: 1px solid var(--el-border-color-lighter); max-width: 320px; overflow-wrap: anywhere; background: var(--el-bg-color); }
+th, td { padding: 12px 10px; border-bottom: 1px solid var(--el-border-color-lighter); max-width: 320px; overflow-wrap: anywhere; background: var(--el-bg-color); }
 tr > :first-child { position: sticky; left: 0; border-right: 1px solid var(--el-border-color); }
-thead th, tfoot td { position: sticky; top: 0; background: var(--el-fill-color); z-index: 1; }
-tfoot td { top: auto; bottom: 0; font-weight: 600; border-top: 2px solid var(--el-color-primary); }
+thead th, tfoot td { position: sticky; top: 0; background: #f5f7fc; z-index: 1; }
+tfoot td { top: auto; bottom: 0; font-weight: 600; border-top: 1px solid #d8dff5; }
 thead th:first-child, tfoot td:first-child { z-index: 2; }
 tbody tr:hover td { background: var(--el-color-primary-light-9); }
 .numeric { text-align: right; white-space: nowrap; }
 .late { color: var(--el-color-danger-dark-2); font-weight: 600; }
 a { color: var(--el-color-primary); text-underline-offset: 3px; }
-.el-pagination { justify-content: flex-end; margin-top: 14px; overflow-x: auto; }
-footer { justify-content: space-between; }
+.el-pagination { justify-content: flex-end; max-width: 100%; overflow-x: auto; }
+footer { padding: 12px 18px; justify-content: space-between; }
 .print-grid { table-layout: fixed; font-size: 10px; }
 .print-grid td, .print-grid th { position: static; padding: 4px; text-align: right; }
 label { min-width: 0; }
-@media(max-width: 700px) { .filters .el-input { flex: 1 1 130px; } }
+@media(max-width: 700px) { .grid tr > :first-child { position: static; } .filters .el-input { flex: 1 1 130px; } }
 </style>

@@ -8,7 +8,15 @@
       </el-button>
     </div>
     
-    <div class="table-container">
+    <div class="metrics">
+      <div>{{ statusFilter || searchQuery ? '匹配客户' : '客户总数' }}<strong>{{ total }} 家</strong></div>
+      <div v-for="key in (['active', 'pending', 'expired'] as const)" :key="key">
+        {{ cooperationOptions[key].label }}
+        <strong>{{ customers.filter(c => c.cooperation_status === key).length }} 家</strong>
+        <small v-if="customers.length < total">仅统计已加载客户</small>
+      </div>
+    </div>
+    <div class="directory">
       <div class="table-toolbar">
         <div class="table-search">
           <el-input
@@ -21,8 +29,8 @@
               <el-icon><Search /></el-icon>
             </template>
           </el-input>
-          <el-select v-model="statusFilter" placeholder="状态筛选" style="width: 165px" @change="handleFilter">
-            <el-option label="全部" value="" />
+          <el-select v-model="statusFilter" placeholder="全部合作状态" style="width: 165px" @change="handleFilter">
+            <el-option label="全部合作状态" value="" />
             <el-option
               v-for="(option, value) in cooperationOptions"
               :key="value"
@@ -30,6 +38,8 @@
               :value="value"
             />
           </el-select>
+          <el-button type="primary" @click="handleFilter">查询</el-button>
+          <el-button @click="statusFilter = ''; searchQuery = ''; handleFilter()">重置</el-button>
         </div>
       </div>
       
@@ -39,11 +49,14 @@
           :data="customers"
           style="width: 100%"
       >
-        <el-table-column prop="id" label="ID" width="80" />
-        <el-table-column prop="name" label="客户名称" />
-        <el-table-column prop="contact_person" label="联系人" />
-        <el-table-column prop="phone" label="电话" />
-        <el-table-column prop="email" label="邮箱" />
+        <el-table-column label="客户名称" min-width="185">
+          <template #default="{ row }">
+            <div class="customer-name"><i>{{ row.name?.[0] }}</i>{{ row.name }}</div>
+            <small>{{ row.email }}</small>
+          </template>
+        </el-table-column>
+        <el-table-column prop="contact_person" label="联系人" min-width="85" />
+        <el-table-column prop="phone" label="联系电话" min-width="120" />
         <el-table-column prop="cooperation_status" label="合作状态" width="140">
           <template #default="{ row }">
             <el-tooltip :content="cooperation(row).hint" placement="top">
@@ -53,21 +66,17 @@
             </el-tooltip>
           </template>
         </el-table-column>
-        <el-table-column label="最后合同到期日" width="140">
-          <template #default="{ row }">
-            {{ row.last_contract_end_date ? formatDate(row.last_contract_end_date) : '-' }}
-          </template>
+        <el-table-column label="履约中合同" width="100">
+          <template #default="{ row }">{{ row.active_contract_count == null ? '-' : `${row.active_contract_count} 份` }}</template>
         </el-table-column>
-        <el-table-column prop="created_at" label="创建时间" width="180">
-          <template #default="{ row }">
-            {{ formatDate(row.created_at) }}
-          </template>
+        <el-table-column label="最近到期日" width="135">
+          <template #default="{ row }">{{ row.nearest_contract_end_date ? formatDate(row.nearest_contract_end_date) : '-' }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="200">
+        <el-table-column label="操作" fixed="right" width="155">
           <template #default="{ row }">
-            <el-button size="small" @click="viewCustomer(row.id)">查看</el-button>
-            <el-button size="small" type="primary" @click="editCustomer(row.id)">编辑</el-button>
-            <el-button size="small" type="danger" @click="deleteCustomer(row.id)">删除</el-button>
+            <el-button link size="small" @click="viewCustomer(row.id)">查看</el-button>
+            <el-button link size="small" type="primary" @click="editCustomer(row.id)">编辑</el-button>
+            <el-button link size="small" type="danger" @click="deleteCustomer(row.id)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -214,33 +223,18 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.table-toolbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 16px;
-}
-
-.table-search {
-  display: flex;
-  gap: 12px;
-}
-
-.table-actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.table-infinite-container {
-  overflow-y: auto;
-  max-height: calc(100vh - 250px);
-}
-
-.load-more-status {
-  text-align: center;
-  padding: 20px 0;
-  color: #909399;
-  font-size: 14px;
-}
+.metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr)); gap:16px; margin-bottom:20px; }
+.metrics > div { background: var(--color-bg-container); border: 1px solid var(--color-border-base); border-radius: 14px; padding:18px 20px; color:var(--color-text-secondary); font-size:14px; overflow-wrap:anywhere; }
+.metrics strong { display:block; margin:8px 0; font-size:22px; color:var(--color-text-primary); font-variant-numeric:tabular-nums; }
+.table-toolbar, .table-search { display:flex; flex-wrap:wrap; gap:12px; align-items:center; }
+.table-toolbar { margin-bottom:18px; justify-content:space-between; }
+.table-search > * { max-width:100%; }
+.table-search .el-button { margin:0; }
+.table-infinite-container { overflow:auto; max-height:max(360px, calc(100vh - 330px)); }
+.load-more-status { text-align:center; color:var(--color-text-secondary); font-size:13px; }
+.el-table :deep(.cell) { overflow-wrap:anywhere; word-break:normal; padding:0 8px; font-variant-numeric:tabular-nums; }
+small { display:block; color:var(--color-text-secondary); font-size:12px; }
+.directory { background: var(--color-bg-container); border: 1px solid var(--color-border-base); border-radius: 14px; padding:18px; }
+.customer-name { display:flex; gap:10px; align-items:center; color:var(--color-text-primary); font-weight:600; }
+.customer-name i { flex:none; background:var(--el-color-primary-light-9); color:var(--color-primary); width:34px; line-height:34px; border-radius:10px; font-style:normal; text-align:center; }
 </style>

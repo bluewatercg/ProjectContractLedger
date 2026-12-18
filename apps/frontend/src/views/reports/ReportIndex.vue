@@ -6,8 +6,7 @@
         <el-radio-button value="summary">汇总报表</el-radio-button>
         <el-radio-button value="operations">经营报表</el-radio-button>
       </el-radio-group>
-      <span v-if="kit.currentKitId">{{ kit.currentKit?.name }}</span>
-      <template v-else><el-button disabled>打印</el-button><el-button disabled>导出报表</el-button></template>
+      <div v-if="!selected" class="actions"><el-button disabled>打印</el-button><el-button type="primary" disabled>导出报表</el-button></div>
     </header>
     <el-tabs v-if="group === 'summary'" v-model="summary">
       <el-tab-pane v-for="item in summaries" :key="item.kind" :label="item.title" :name="item.kind">
@@ -21,7 +20,7 @@
     </el-tabs>
     <section v-if="!selected" class="choose-kit">
       <h2>请选择具体套账</h2>
-      <p>报表按单个套账统计。选择后再查看、打印或导出。</p>
+      <p>{{ group === 'operations' ? '经营' : '汇总' }}报表按单个套账统计。选择后再查看、打印或导出。</p>
       <el-select v-model="choice" placeholder="请选择套账" aria-label="套账" style="max-width: 248px">
         <el-option v-for="item in kit.kits" :key="item.id" :label="item.name" :value="item.id" />
       </el-select>
@@ -64,25 +63,37 @@ function open(target: ReportKind | ExportReportDto['reportType']) {
 </script>
 
 <style scoped>
-.report-index { --el-color-primary: #543bf5; --el-color-primary-light-9: #f3f1ff; color: var(--el-text-color-primary); font-variant-numeric: tabular-nums; min-width: 0; }
-.report-head, .choose-kit { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-.report-head { margin-bottom: 18px; }
-h1 { font-size: 24px; margin: 0; }
-.report-head > span { margin-left: auto; font-size: 14px; }
-.choose-kit { padding: 80px 14px; justify-content: center; background: var(--el-bg-color); text-align: center; }
+.report-index { position: relative; min-width: 0; font-variant-numeric: tabular-nums; color: var(--color-text-primary); --el-border-radius-base: 8px; --el-component-size: 37px; }
+.report-head, .choose-kit, :deep(.actions) { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.report-head { min-height: 42px; margin-bottom: 22px; }
+h1 { margin: 0; font-size: 26px; }
+.report-head .el-radio-group { padding: 4px; background: #e9edf5; border-radius: 10px; }
+.report-head :deep(.el-radio-button .el-radio-button__inner) { border: 0; background: transparent; border-radius: 7px; box-shadow: none; padding: 9px 16px; }
+.report-head :deep(.el-radio-button.is-active .el-radio-button__inner) { background: white; color: var(--color-primary); box-shadow: 0 1px 4px #233d601a; font-weight: 600; }
+:deep(.actions) { margin-left: auto; }
+:deep(.actions .el-button + .el-button), :deep(form .el-button + .el-button) { margin-left: 0; }
+:deep(.el-tabs), :deep(.el-tabs__content), :deep(.el-tab-pane) { position: static; min-width: 0; overflow: visible; }
+:deep(.el-tabs__header), .choose-kit, :deep(.report-filter), :deep(.filters) { background: var(--el-bg-color); border: 1px solid var(--color-border-base); }
+:deep(.el-tabs__header) { margin: 0; padding: 0 22px; border-radius: 14px 14px 0 0; }
+:deep(.el-tabs__nav-wrap::after) { display: none; }
+:deep(.el-tabs__item) { height: 54px; font-weight: 600; }
+:deep(.el-tabs__item:not(.is-active)) { color: var(--color-text-secondary); }
+.choose-kit, :deep(.report-filter), :deep(.filters) { border-top: none; border-radius: 0 0 14px 14px; padding: 17px 20px; font-size: 14px; }
+.choose-kit { padding: 100px 14px; justify-content: center; text-align: center; }
 .choose-kit h2, .choose-kit p { width: 100%; margin: 0; }
-:deep(.el-tabs__header) { margin: 0; padding: 8px 18px 0; background: var(--el-bg-color); border-radius: 12px 12px 0 0; }
-:deep(.el-tabs__nav-wrap::after) { height: 1px; }
-:deep(.el-tabs__item) { height: 50px; font-weight: 600; }
-:deep(.el-tabs__content) { overflow: visible; }
-:deep(.report-stats) { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); margin: 16px 0; background: var(--el-bg-color); border-radius: 12px; border: 1px solid var(--el-border-color-lighter); overflow: hidden; }
-:deep(.report-stats > div) { padding: 22px; display: grid; gap: 10px; border-left: 1px solid var(--el-border-color-lighter); font-size: 14px; }
-:deep(.report-stats > div:first-child) { background: linear-gradient(115deg,var(--el-bg-color),var(--el-color-primary-light-9)); color: var(--el-color-primary); }
-:deep(.report-stats strong) { font-size: clamp(18px,1.55vw,26px); overflow-wrap: anywhere; }
-:deep(.report-stats > div:nth-child(3) strong) { color: #008165; }
-:deep(.report-stats small) { color: var(--el-text-color-regular); }
-:deep(.stale) { opacity: .58; }
-@media(max-width: 1024px) { :deep(.report-stats) { grid-template-columns: repeat(2,minmax(0,1fr)); } :deep(.report-stats > div) { padding: 14px; } }
+.choose-kit p, :deep(.kit-name) { color: var(--color-text-secondary); }
+:deep(.kit-name) { margin-left: auto; overflow-wrap: anywhere; }
+:deep(.report-stats) { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); margin: 20px 0; gap: 16px; }
+:deep(.report-stats > div) { padding: clamp(14px,1.4vw,22px); display: grid; align-content: start; gap: 9px; border: 1px solid var(--color-border-base); border-radius: 14px; background: var(--el-bg-color); font-size: 14px; overflow-wrap: anywhere; }
+:deep(.report-stats > div:first-child) { background: linear-gradient(115deg,#faf9ff,#efecff); border-color: #e2ddfc; color: var(--color-primary); }
+:deep(.report-stats strong) { font-size: clamp(18px,1.65vw,25px); letter-spacing: -.4px; }
+:deep(.contract-report .report-stats > div:nth-child(3) strong), :deep(.invoice-report .report-stats > div:nth-child(3) strong), :deep(.reconciliation-report .report-stats > div:nth-child(2) strong) { color: #008165; }
+:deep(.operations .report-stats > div:nth-child(n+3) strong), :deep(.invoice-report .report-stats > div:last-child strong) { color: #c44452; }
+:deep(.report-stats small) { color: var(--color-text-secondary); font-size: 13px; }
+:deep(.stale) { opacity: .65; }
+@media screen and (min-width: 960px) { :deep(.actions) { position: absolute; top: 2px; right: 0; } }
+@media(max-width: 1120px) { :deep(.report-stats) { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media(max-width: 520px) { :deep(.report-stats) { grid-template-columns: 1fr; } }
 @media print { .report-index:not(:has(.print-preview-content)) { display: none; } }
 </style>
 

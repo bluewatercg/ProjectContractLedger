@@ -3,12 +3,9 @@
  * 统一的设计规范，包括颜色、字体、间距、阴影等
  */
 
-/* ==================== 字体导入 Font Imports ==================== */
-@import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600;700&display=swap");
-
 /* ==================== 颜色系统 Color System ==================== */
 :root {
-  --color-primary: #533afd;
+  --color-primary: #543bf5;
   --color-primary-light: #665efd;
   --color-primary-lighter: #b9b9f9;
   --color-primary-dark: #2e2b8c;
@@ -25,7 +22,7 @@
   --color-cta-dark: var(--color-primary-dark);
 
   /* 成功色 Success */
-  --color-success: #22c55e;
+  --color-success: #008969;
   --color-success-light: #4ade80;
   --color-success-lighter: #86efac;
   --color-success-dark: #16a34a;
@@ -37,7 +34,7 @@
   --color-warning-dark: #d97706;
 
   /* 危险色 Danger */
-  --color-danger: #ef4444;
+  --color-danger: #d13d40;
   --color-danger-light: #f87171;
   --color-danger-lighter: #fca5a5;
   --color-danger-dark: #dc2626;
@@ -49,23 +46,23 @@
   --color-info-dark: #475569;
 
   /* 文本色 Text Colors */
-  --color-text-primary: #0d253d;
-  --color-text-regular: #273951;
-  --color-text-secondary: #64748d;
-  --color-text-muted: #64748d;
+  --color-text-primary: #132641;
+  --color-text-regular: #344967;
+  --color-text-secondary: #61728c;
+  --color-text-muted: #6a7d98;
   --color-text-placeholder: #94a3b8;
 
   /* 边框颜色 Border Colors */
-  --color-border-base: #e3e8ee;
-  --color-border-light: #e3e8ee;
+  --color-border-base: #e4e9f1;
+  --color-border-light: var(--color-border-base);
   --color-border-lighter: #edf1f5;
   --color-border-extra-light: #f6f9fc;
 
   /* 背景颜色 Background Colors */
-  --color-bg-primary: #f6f9fc;
+  --color-bg-primary: #f5f7fb;
   --color-bg-secondary: #edf1f5;
   --color-bg-card: #ffffff;
-  --color-bg-page: #f6f9fc;
+  --color-bg-page: var(--color-bg-primary);
   --color-bg-container: #ffffff;
   --color-bg-overlay: rgba(15, 23, 42, 0.5);
   --color-bg-hover: #f6f9fc;
@@ -93,14 +90,14 @@
 :root {
   /* 字体家族 Font Family */
   --font-family-base:
-    "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI",
-    "PingFang SC", "Microsoft YaHei", sans-serif;
+    Arial, "Noto Sans SC", "Noto Sans CJK SC", "PingFang SC",
+    "Microsoft YaHei", sans-serif;
   --font-family-mono: "IBM Plex Mono", "SF Mono", Monaco, monospace;
 
   /* 字体大小 Font Sizes */
   --font-size-xs: 12px;
   --font-size-sm: 14px;
-  --font-size-base: 15px;
+  --font-size-base: 14px;
   --font-size-lg: 18px;
   --font-size-xl: 20px;
   --font-size-2xl: 24px;
@@ -145,7 +142,7 @@
   --radius-none: 0;
   --radius-sm: 4px;
   --radius-base: 8px;
-  --radius-input: 6px;
+  --radius-input: 8px;
   --radius-lg: 12px;
   --radius-xl: 16px;
   --radius-2xl: 24px;
@@ -156,7 +153,7 @@
 :root {
   --shadow-none: none;
   --shadow-sm: 0 1px 3px rgba(0, 55, 112, 0.08);
-  --shadow-base: 0 1px 3px rgba(0, 55, 112, 0.08);
+  --shadow-base: 0 2px 5px #18245106;
   --shadow-md: 0 4px 12px rgba(0, 55, 112, 0.08);
   --shadow-lg:
     0 8px 24px rgba(0, 55, 112, 0.08), 0 2px 6px rgba(0, 55, 112, 0.04);

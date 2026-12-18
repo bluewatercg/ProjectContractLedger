@@ -1,73 +1,48 @@
 <template>
   <div class="page-container">
     <div class="page-header">
-      <h2 class="page-title">发票详情</h2>
-      <div>
-        <el-button @click="goBack">返回</el-button>
-        <el-button v-if="!isVoided" type="primary" @click="editInvoice"
-          >编辑</el-button
-        >
-        <el-button
-          v-if="!isVoided && canMarkBadDebt"
-          type="danger"
-          @click="showBadDebtDialog = true"
-        >
-          标记坏账
-        </el-button>
-        <el-button
-          v-if="!isVoided && hasBadDebt"
-          type="warning"
-          @click="handleUndoBadDebt"
-        >
-          撤销坏账
-        </el-button>
-        <el-button
-          v-if="!isVoided"
-          type="warning"
-          :disabled="!canVoidInvoice || voidLoading"
-          :loading="voidLoading"
-          :title="!canVoidInvoice ? voidDisabledReason : ''"
-          @click="handleVoidInvoice"
-        >
-          作废
-        </el-button>
+      <div class="identity">
+        <h2 class="page-title">{{ invoice?.invoice_number || '发票详情' }}
+          <el-tag v-if="invoice" :type="getStatusType(invoice.status)">{{ getStatusText(invoice.status) }}</el-tag>
+        </h2>
+        <p v-if="invoice">{{ invoice.contract?.customer?.name }} · {{ invoice.contract?.title }} · 开票日：{{ invoice.issue_date }}</p>
+      </div>
+      <div class="actions">
+        <el-button link @click="goBack">返回</el-button>
+        <el-button v-if="!isVoided" @click="editInvoice">编辑</el-button>
+        <template v-if="invoice && !isVoided && invoice.status !== 'draft'">
+          <LinkPayment :contract-id="invoice.contract_id" :invoice-id="invoice.id" />
+          <el-button type="primary" @click="createPayment">登记收款</el-button>
+        </template>
+        <el-dropdown v-if="!isVoided" trigger="click">
+          <el-button :loading="voidLoading">更多</el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item v-if="canMarkBadDebt" @click="showBadDebtDialog = true">标记坏账</el-dropdown-item>
+              <el-dropdown-item v-if="hasBadDebt" @click="handleUndoBadDebt">撤销坏账</el-dropdown-item>
+              <el-dropdown-item :disabled="!canVoidInvoice || voidLoading" :title="!canVoidInvoice ? voidDisabledReason : ''" @click="handleVoidInvoice">作废</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
       </div>
     </div>
-
-    <div v-loading="loading">
-      <!-- 发票基本信息 -->
-      <el-descriptions v-if="invoice" :column="2" border>
-        <el-descriptions-item label="发票编号">{{
-          invoice.invoice_number
-        }}</el-descriptions-item>
-        <el-descriptions-item label="合同标题">{{
-          invoice.contract?.title || "-"
-        }}</el-descriptions-item>
-        <el-descriptions-item label="客户名称">{{
-          invoice.contract?.customer?.name || "-"
-        }}</el-descriptions-item>
-        <el-descriptions-item label="发票金额"
-          >¥{{ formatCurrency(invoice.amount) }}</el-descriptions-item
-        >
-        <el-descriptions-item label="税率"
-          >{{ invoice.tax_rate }}%</el-descriptions-item
-        >
-        <el-descriptions-item label="税额"
-          >¥{{ formatCurrency(invoice.tax_amount) }}</el-descriptions-item
-        >
-        <el-descriptions-item label="总金额"
-          >¥{{ formatCurrency(invoice.total_amount) }}</el-descriptions-item
-        >
-        <el-descriptions-item label="开票日期">{{
-          invoice.issue_date
-        }}</el-descriptions-item>
-        <el-descriptions-item label="发票描述" :span="2">{{
-          invoice.description || "-"
-        }}</el-descriptions-item>
-        <el-descriptions-item label="备注" :span="2">{{
-          invoice.notes || "-"
-        }}</el-descriptions-item>
-        <template v-if="isVoided">
+    <div v-loading="loading" class="invoice-body">
+      <section v-if="invoice" class="summary">
+        <div>发票总额<strong>¥{{ formatCurrency(invoice.total_amount) }}</strong>含税金额</div>
+        <div>已收款<strong class="paid">¥{{ formatCurrency(getPaidAmount()) }}</strong>{{ getPaidAmount() ? '已到账' : '尚未到账' }}</div>
+        <div>{{ overpaidAmount ? '超收款' : '待收款' }}<strong>¥{{ formatCurrency(overpaidAmount || unpaidAmount) }}</strong>{{ invoice.status === 'paid' ? '已结清' : invoice.due_date ? `${invoice.due_date} 到期` : '未设置到期日' }}</div>
+      </section>
+      <div v-if="invoice" class="invoice-overview">
+        <section>
+          <h3>发票信息</h3>
+          <el-descriptions :column="2">
+            <el-descriptions-item label="未税金额">¥{{ formatCurrency(invoice.amount) }}</el-descriptions-item>
+            <el-descriptions-item label="税率">{{ invoice.tax_rate }}%</el-descriptions-item>
+            <el-descriptions-item label="税额">¥{{ formatCurrency(invoice.tax_amount) }}</el-descriptions-item>
+            <el-descriptions-item label="到期日期">{{ invoice.due_date || '—' }}</el-descriptions-item>
+            <el-descriptions-item label="发票描述" :span="2">{{ invoice.description || '—' }}</el-descriptions-item>
+            <el-descriptions-item label="备注" :span="2">{{ invoice.notes || '—' }}</el-descriptions-item>
+            <template v-if="isVoided">
           <el-descriptions-item label="作废原因" :span="2">{{
             invoice.void_reason || "-"
           }}</el-descriptions-item>
@@ -78,67 +53,23 @@
             invoice.voided_at ? formatDate(invoice.voided_at) : "-"
           }}</el-descriptions-item>
         </template>
-        <el-descriptions-item label="到期日期">{{
-          invoice.due_date || "-"
-        }}</el-descriptions-item>
-        <el-descriptions-item label="状态">
-          <el-tag :type="getStatusType(invoice.status)">
-            {{ getStatusText(invoice.status) }}
-          </el-tag>
-        </el-descriptions-item>
-        <el-descriptions-item label="创建时间">{{
-          formatDate(invoice.created_at)
-        }}</el-descriptions-item>
-      </el-descriptions>
-
-      <div v-if="invoice" class="mt-6">
-        <div class="flex items-center justify-between mb-4">
-          <h3 class="text-lg font-semibold">发票收款情况</h3>
-          <div v-if="!isVoided && invoice.status !== 'draft'">
-            <LinkPayment :contract-id="invoice.contract_id" :invoice-id="invoice.id" />
-            <el-button type="primary" @click="createPayment">登记新收款</el-button>
+        <el-descriptions-item label="创建时间" :span="2">{{ formatDate(invoice.created_at) }}</el-descriptions-item>
+          </el-descriptions>
+        </section>
+        <section>
+          <h3>开票计划分摊</h3>
+          <div v-for="item in invoice.plan_allocations" :key="item.plan_id" class="allocation">
+            <span>{{ invoice.contract?.invoice_plans?.find(plan => plan.id === item.plan_id)?.phase_name || `计划 #${item.plan_id}` }}</span>
+            <strong>¥{{ formatCurrency(Number(item.allocated_amount)) }}</strong>
           </div>
-        </div>
-
-        <!-- 支付统计 -->
-        <div class="payment-summary mb-4">
-          <el-row :gutter="20">
-            <el-col :span="8">
-              <el-card class="summary-card">
-                <div class="summary-item">
-                  <div class="summary-label">发票总额</div>
-                  <div class="summary-value total">
-                    ¥{{ formatCurrency(invoice.total_amount) }}
-                  </div>
-                </div>
-              </el-card>
-            </el-col>
-            <el-col :span="8">
-              <el-card class="summary-card">
-                <div class="summary-item">
-                  <div class="summary-label">本票已收</div>
-                  <div class="summary-value paid">
-                    ¥{{ formatCurrency(getPaidAmount()) }}
-                  </div>
-                </div>
-              </el-card>
-            </el-col>
-            <el-col :span="8">
-              <el-card class="summary-card">
-                <div class="summary-item">
-                  <div class="summary-label">{{ overpaidAmount ? "超收款" : "发票待收" }}</div>
-                  <div class="summary-value unpaid">
-                    ¥{{ formatCurrency(overpaidAmount || unpaidAmount) }}
-                  </div>
-                </div>
-              </el-card>
-            </el-col>
-          </el-row>
-        </div>
-
-        <!-- 支付记录表格 -->
+          <p v-if="!invoice.plan_allocations?.length">暂无分摊记录</p>
+        </section>
+      </div>
+      <el-tabs v-if="invoice" class="records">
+        <el-tab-pane :label="`收款记录 ${invoice.payments?.length || 0}`">
+          <!-- 支付记录表格 -->
         <div v-if="invoice.payments && invoice.payments.length > 0">
-          <el-table :data="invoice.payments" border style="width: 100%">
+          <el-table :data="invoice.payments" style="width: 100%">
             <el-table-column label="收款编号" width="130">
               <template #default="{ row }">
                 <el-link type="primary" @click="viewPayment(row.id)">PAY-{{ row.id }}</el-link>
@@ -175,14 +106,14 @@
               <template #default="{ row }">{{ checkLabel(row) }}</template>
             </el-table-column>
             <el-table-column prop="notes" label="备注" />
-            <el-table-column label="操作" width="150">
+            <el-table-column label="操作" width="124" fixed="right">
               <template #default="{ row }">
-                <el-button size="small" @click="viewPayment(row.id)"
+                <el-button link @click="viewPayment(row.id)"
                   >查看</el-button
                 >
                 <el-button
                   v-if="!isVoided"
-                  size="small"
+                  link
                   type="primary"
                   @click="editPayment(row.id)"
                   >编辑</el-button
@@ -196,13 +127,10 @@
         <div v-else class="text-center py-8 text-gray-500">
           <p>该发票暂无关联收款</p>
         </div>
-      </div>
 
-      <!-- 发票附件 -->
-      <div v-if="invoice" class="mt-6">
-        <h3 class="text-lg font-semibold mb-4">发票附件</h3>
-
-        <!-- 文件上传（已作废时隐藏） -->
+      </el-tab-pane>
+        <el-tab-pane :label="`发票附件 ${attachments.length}`">
+          <!-- 文件上传（已作废时隐藏） -->
         <div v-if="!isVoided" class="mb-4">
           <FileUpload
             :upload-url="`/invoices/${invoiceId}/attachments`"
@@ -220,7 +148,8 @@
           @delete="handleDeleteAttachment"
           @refresh="fetchAttachments"
         />
-      </div>
+        </el-tab-pane>
+      </el-tabs>
     </div>
 
     <!-- 坏账信息卡片 -->
@@ -251,7 +180,7 @@
     <el-dialog
       v-model="showBadDebtDialog"
       title="标记坏账"
-      width="500px"
+      width="min(500px, 94vw)"
       :close-on-click-modal="false"
     >
       <el-form :model="badDebtForm" label-width="120px">
@@ -690,43 +619,28 @@ watch(() => kitStore.currentKitId, (id) => {
 </script>
 
 <style scoped>
-.payment-summary {
-  margin-bottom: 20px;
+.identity { min-width: 0; flex: 1 1 300px; overflow-wrap: anywhere; }
+.page-header, .actions, .allocation { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.actions :deep(.el-button + .el-button) { margin-left: 0; }
+.invoice-body, .invoice-overview, .summary { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); }
+.invoice-overview { grid-template-columns: minmax(0, 2fr) minmax(285px, 1fr); }
+.invoice-body section, .records { border: 1px solid var(--color-border-base); border-radius: 14px; background: var(--color-bg-container); min-width: 0; overflow-wrap: anywhere; padding: 20px 24px; }
+.invoice-body .summary { padding: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; color: var(--color-text-secondary); font-size: 13px; }
+.summary div { padding: 19px 24px; }
+.summary div + div { border-left: 1px solid var(--color-border-base); }
+.summary strong { display: block; margin: 5px 0; font-size: 24px; color: var(--color-text-primary); }
+.summary .paid { color: var(--el-color-success); }
+.allocation { justify-content: space-between; padding: 12px 0; border-top: 1px solid var(--color-border-lighter); }
+.records { padding-top: 6px; }
+h3 { font-size: 16px; margin: 0 0 18px; }
+p { margin: 6px 0 0; color: var(--color-text-secondary); }
+:deep(.el-descriptions__table) { table-layout: fixed; }
+:deep(.el-descriptions__label) { color: var(--color-text-secondary); }
+:deep(.cell) { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 900px) {
+  .invoice-overview, .invoice-body .summary { grid-template-columns: minmax(0, 1fr); }
+  .summary div + div { border-left: none; border-top: 1px solid var(--color-border-base); }
 }
-
-.summary-card {
-  text-align: center;
-  border-radius: 8px;
-}
-
-.summary-item {
-  padding: 10px;
-}
-
-.summary-label {
-  font-size: 14px;
-  color: #666;
-  margin-bottom: 8px;
-}
-
-.summary-value {
-  font-size: 24px;
-  font-weight: bold;
-  margin: 0;
-}
-
-.summary-value.total {
-  color: #409eff;
-}
-
-.summary-value.paid {
-  color: #67c23a;
-}
-
-.summary-value.unpaid {
-  color: #f56c6c;
-}
-
 .text-gray-500 {
   color: #9ca3af;
 }

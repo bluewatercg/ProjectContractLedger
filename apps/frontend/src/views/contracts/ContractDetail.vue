@@ -1,10 +1,14 @@
 <template>
-  <div class="page-container">
-    <div class="page-header">
-      <h2 class="page-title">合同详情</h2>
-      <div>
-        <el-button @click="goBack">返回</el-button>
-        <el-button type="primary" @click="editContract">编辑</el-button>
+  <div class="page-container contract-detail" v-loading="loading">
+    <div class="heading">
+      <el-button link @click="goBack">← 返回</el-button>
+      <h1 class="page-title">{{ contract?.title || '合同详情' }}</h1>
+      <template v-if="contract">
+        <el-tag :type="getStatusType(contract.lifecycle_status || contract.status)">{{ getStatusText(contract.lifecycle_status || contract.status) }}</el-tag>
+        <span>{{ contract.contract_number }}</span>
+      </template>
+      <div class="actions">
+        <el-button @click="editContract">编辑</el-button>
         <ContractRenewalButton
           v-if="contract && contract.id === contractId"
           :contract="contract"
@@ -20,253 +24,102 @@
       </div>
     </div>
 
-    <div v-loading="loading">
+    <template v-if="contract">
+      <div class="meta">
+        <b>{{ contract.customer?.name || '-' }}</b>
+        <span>业务分类：{{ contract.businessCategory?.name || '-' }}</span>
+        <span>项目负责人：{{ contract.project_owner || '未填写' }}</span>
+        <span>合同期限：{{ contract.start_date }} 至 {{ contract.end_date }}</span>
+      </div>
       <el-alert
         v-if="contract?.lifecycle_status === 'conflict'"
         title="合同已标记完成，但结束日期尚未到。请核对合同期限和实际完成情况。"
         type="warning"
         :closable="false"
       />
-      <el-descriptions v-if="contract" :column="2" border>
-        <el-descriptions-item label="合同编号">{{
-          contract.contract_number
-        }}</el-descriptions-item>
-        <el-descriptions-item label="合同标题">{{
-          contract.title
-        }}</el-descriptions-item>
-        <el-descriptions-item label="项目负责人" :span="2">{{
-          contract.project_owner || "未填写"
-        }}</el-descriptions-item>
-        <el-descriptions-item label="客户名称">{{
-          contract.customer?.name || "-"
-        }}</el-descriptions-item>
-        <el-descriptions-item label="业务分类">{{
-          contract.businessCategory?.name || "-"
-        }}</el-descriptions-item>
-        <el-descriptions-item label="合同金额"
-          >¥{{ formatCurrency(contract.total_amount) }}</el-descriptions-item
-        >
-        <el-descriptions-item label="开始日期">{{
-          contract.start_date
-        }}</el-descriptions-item>
-        <el-descriptions-item label="结束日期">{{
-          contract.end_date
-        }}</el-descriptions-item>
-        <el-descriptions-item label="状态">
-          <el-tag :type="getStatusType(contract.lifecycle_status || contract.status)">
-            {{ getStatusText(contract.lifecycle_status || contract.status) }}
-          </el-tag>
-        </el-descriptions-item>
-        <el-descriptions-item label="创建时间">{{
-          formatDate(contract.created_at)
-        }}</el-descriptions-item>
-        <el-descriptions-item label="合同描述" :span="2">{{
-          contract.description || "-"
-        }}</el-descriptions-item>
-        <el-descriptions-item label="合同条款" :span="2">
-          <div style="white-space: pre-wrap">{{ contract.terms || "-" }}</div>
-        </el-descriptions-item>
-        <el-descriptions-item label="备注" :span="2">{{
-          contract.notes || "-"
-        }}</el-descriptions-item>
-      </el-descriptions>
-
-      <ContractRelationPanel
-        v-if="contract"
-        :timeline="contract.contractTimeline"
-        @view="viewRelatedContract"
-      />
-
-      <!-- 发票和收款信息 -->
-      <div v-if="contract" id="payments" ref="paymentsSection" class="mt-6">
+      <section class="figures" aria-label="合同金额与收款进度">
+        <div class="contract-total">
+          <span><el-icon><Document /></el-icon> 合同总额</span>
+          <strong>¥{{ formatCurrency(contract.total_amount) }}</strong>
+        </div>
+        <div class="amounts">
+          <div>已开票 · {{ contract.invoiceCount ?? 0 }} 张<strong>¥{{ formatCurrency(contract.invoicedAmount ?? 0) }}</strong></div>
+          <div>待开票<strong>¥{{ formatCurrency(contract.uninvoicedAmount ?? 0) }}</strong></div>
+          <div class="rate" v-if="contract.total_amount > 0 && contract.invoicedAmount != null">
+            开票率<progress aria-label="开票率" :max="contract.total_amount" :value="contract.invoicedAmount" />
+            <b>{{ percentage.format(contract.invoicedAmount / contract.total_amount) }}</b>
+          </div>
+        </div>
+        <div class="amounts receipts">
+          <div>
+            <el-link type="primary" @click="router.push(`/payments?contractId=${contract.id}`)">
+              已收款<span v-if="contract.receiptCount != null"> · {{ contract.receiptCount }} 笔</span>
+            </el-link>
+            <strong>¥{{ formatCurrency(contract.paidAmount ?? 0) }}</strong>
+            <small v-if="contract.paidAmount !== contract.invoicePaidAmount">含未开票收款，已关联发票 ¥{{ formatCurrency(contract.invoicePaidAmount ?? 0) }}</small>
+          </div>
+          <div>发票待收 · {{ dueCount }} 张<strong>¥{{ formatCurrency(contract.unpaidAmount ?? 0) }}</strong>
+            <small v-if="contract.overpaidAmount">超收 ¥{{ formatCurrency(contract.overpaidAmount) }}</small>
+          </div>
+          <div class="rate" v-if="contract.invoicedAmount && contract.invoicePaidAmount != null">
+            已开票回款率<progress aria-label="已开票回款率" :max="contract.invoicedAmount" :value="contract.invoicePaidAmount" />
+            <b>{{ percentage.format(contract.invoicePaidAmount / contract.invoicedAmount) }}</b>
+          </div>
+        </div>
+      </section>
+      <div id="payments" ref="paymentsSection" class="ledger">
         <el-tabs v-model="activeTab">
-          <el-tab-pane label="发票与收款" name="invoices">
+          <el-tab-pane :label="`发票与收款  ${contract.invoices?.length ?? 0}`" name="invoices">
             <div class="receipt-actions">
-              <h3 class="text-lg font-semibold">关联发票及收款情况</h3>
+              <div class="filters" v-if="contract.invoices?.length">
+                <label><input type="radio" name="balance" value="all" checked />全部 {{ contract.invoices.length }}</label>
+                <label><input type="radio" name="balance" value="due" />待收款 {{ dueCount }}</label>
+                <label><input type="radio" name="balance" value="paid" />已结清 {{ contract.invoices.filter(i => balances.get(i.id)?.unpaidAmount === 0).length }}</label>
+              </div>
               <LinkPayment :contract-id="contract.id" />
-              <el-button type="primary" @click="goToCreatePayment()">登记新收款</el-button>
+              <el-button @click="goToCreatePayment()">登记新收款</el-button>
+              <label v-if="contract.invoices?.length"><input type="checkbox" checked /> 待收款优先</label>
+              <el-button v-if="!contract.invoices?.length || (contract.uninvoicedAmount ?? 0) > 0" type="primary" @click="goToCreateInvoice">开票</el-button>
             </div>
-
-              <!-- 汇总统计 -->
-              <div class="stats-container">
-                <div class="stat-card stat-card-blue">
-                  <div class="stat-label">正式发票数</div>
-                  <div class="stat-value">{{ contract.invoiceCount ?? 0 }}</div>
-                </div>
-                <div class="stat-card stat-card-green">
-                  <div class="stat-label">已开票总额</div>
-                  <div class="stat-value">
-                    ¥{{ formatCurrency(contract.invoicedAmount ?? 0) }}
-                  </div>
-                </div>
-                <div class="stat-card stat-card-purple">
-                  <div class="stat-label">未开票总额</div>
-                  <div class="stat-value">
-                    ¥{{ formatCurrency(contract.uninvoicedAmount ?? 0) }}
-                  </div>
-                  <div
-                    v-if="(contract.uninvoicedAmount ?? 0) > 0"
-                    class="stat-action"
-                  >
-                    <el-button
-                      type="primary"
-                      size="small"
-                      @click="goToCreateInvoice"
-                      class="action-button"
-                    >
-                      开票
-                    </el-button>
-                  </div>
-                </div>
-                <div class="stat-card stat-card-orange">
-                  <div class="stat-label">合同已收（含未开票）</div>
-                  <div class="stat-value">
-                    ¥{{ formatCurrency(contract.paidAmount ?? 0) }}
-                  </div>
-                  <el-link type="primary" @click="router.push(`/payments?contractId=${contract.id}`)">查看分配流水</el-link>
-                </div>
-                <div class="stat-card">
-                  <div class="stat-label">其中已关联发票</div>
-                  <div class="stat-value">¥{{ formatCurrency(contract.invoicePaidAmount ?? 0) }}</div>
-                </div>
-                <div class="stat-card stat-card-red">
-                  <div class="stat-label">发票待收</div>
-                  <div class="stat-value">
-                    ¥{{ formatCurrency(contract.unpaidAmount ?? 0) }}
-                  <div v-if="contract.overpaidAmount" class="text-sm">超收 ¥{{ formatCurrency(contract.overpaidAmount) }}</div>
-                  </div>
-                </div>
+            <div class="invoice-scroll" :key="contract.id">
+              <div class="invoice-grid labels">
+                <span>发票编号</span><span>发票状态</span><span>收款到期日</span>
+                <span>票面金额（元）</span><span>已收金额（元）</span><span>待收金额（元）</span><span>操作</span>
               </div>
-
-              <!-- 发票列表 -->
-              <el-table v-if="contract.invoices?.length"
-                :data="contract?.invoices || []"
-                border
-                style="width: 100%"
-              >
-                <el-table-column
-                  prop="invoice_number"
-                  label="发票编号"
-                  width="150"
-                >
-                  <template #default="scope">
-                    <el-link
-                      type="primary"
-                      @click="goToViewInvoice(scope.row.id)"
-                      :underline="false"
-                      class="invoice-link"
-                    >
-                      {{ scope.row.invoice_number }}
-                    </el-link>
-                  </template>
-                </el-table-column>
-                <el-table-column prop="amount" label="发票金额" width="120">
-                  <template #default="scope">
-                    ¥{{ formatCurrency(scope.row.total_amount) }}
-                  </template>
-                </el-table-column>
-                <el-table-column prop="issue_date" label="开票日期" width="120">
-                  <template #default="scope">
-                    {{ formatDate(scope.row.issue_date) }}
-                  </template>
-                </el-table-column>
-                <el-table-column prop="status" label="发票状态" width="100">
-                  <template #default="scope">
-                    <el-tag :type="getInvoiceStatusType(scope.row.status)">
-                      {{ getInvoiceStatusText(scope.row.status) }}
-                    </el-tag>
-                  </template>
-                </el-table-column>
-                <el-table-column label="收款情况" min-width="300">
-                  <template #default="scope">
-                    <div>
-                      <!-- 收款记录列表 -->
-                      <div
-                        v-if="
-                          scope.row.payments && scope.row.payments.length > 0
-                        "
-                      >
-                        <div
-                          v-for="payment in scope.row.payments"
-                          :key="payment.id"
-                          class="payment-item"
-                        >
-                          <div class="payment-header">
-                            <el-link type="primary" @click="router.push(`/payments/${payment.id}`)">PAY-{{ payment.id }}</el-link>
-                            <div class="payment-amount">
-                              <span class="amount-text"
-                                >¥{{ formatCurrency(payment.amount) }}</span
-                              >
-                              <span class="date-text">{{
-                                formatDate(payment.payment_date)
-                              }}</span>
-                            </div>
-                            <div class="payment-tags">
-                              <el-tag
-                                size="small"
-                                :type="getPaymentStatusType(payment.status)"
-                              >
-                                {{ getPaymentStatusText(payment.status) }}
-                              </el-tag>
-                              <el-tag size="small" type="info">
-                                {{
-                                  getPaymentMethodText(payment.payment_method)
-                                }}
-                              </el-tag>
-                            </div>
-                          </div>
-                          <div
-                            v-if="payment.reference_number"
-                            class="reference-number"
-                          >
-                            参考号: {{ payment.reference_number }}
-                          </div>
-                        </div>
-                      </div>
-                      <div v-else class="text-gray-500 text-sm mb-2">
-                        暂无收款记录
-                      </div>
-
-                      <!-- 收款汇总和操作按钮 -->
-                      <div
-                        v-if="balances.has(scope.row.id)"
-                        class="payment-summary"
-                      >
-                        已收 ¥{{ formatCurrency(balances.get(scope.row.id)?.paidAmount ?? 0) }} /
-                        待收 ¥{{ formatCurrency(balances.get(scope.row.id)?.unpaidAmount ?? 0) }}
-                        <span v-if="balances.get(scope.row.id)?.overpaidAmount">
-                          / 超收 ¥{{ formatCurrency(balances.get(scope.row.id)?.overpaidAmount ?? 0) }}
-                        </span>
-                        <el-button
-                          v-if="balances.get(scope.row.id)?.unpaidAmount"
-                          type="primary"
-                          size="small"
-                          @click="goToCreatePayment(scope.row.id)"
-                          class="ml-2"
-                        >
-                          登记新收款
-                        </el-button>
-                      </div>
-                    </div>
-                  </template>
-                </el-table-column>
-              </el-table>
-            <div v-else class="mt-6">
-              <div class="text-center py-8 text-gray-500">
-                <p>该合同暂无关联发票</p>
-                <el-button
-                  type="primary"
-                  @click="goToCreateInvoice"
-                  class="mt-4"
-                >
-                  立即开票
-                </el-button>
-              </div>
+              <article v-for="invoice in contract.invoices" :key="invoice.id"
+                :class="{ due: balances.get(invoice.id)?.unpaidAmount, paid: balances.get(invoice.id)?.unpaidAmount === 0 }">
+                <div class="invoice-grid">
+                  <div>
+                    <el-link type="primary" @click="goToViewInvoice(invoice.id)">{{ invoice.invoice_number }}</el-link>
+                    <small>开票日 {{ invoice.issue_date }}</small>
+                  </div>
+                  <div><el-tag :type="getInvoiceStatusType(invoice.status)">{{ getInvoiceStatusText(invoice.status) }}</el-tag></div>
+                  <span>{{ invoice.due_date || '—' }}</span>
+                  <span>{{ formatCurrency(invoice.total_amount) }}</span>
+                  <span>{{ balances.has(invoice.id) ? formatCurrency(balances.get(invoice.id)?.paidAmount ?? 0) : '—' }}</span>
+                  <span>{{ balances.has(invoice.id) ? formatCurrency(balances.get(invoice.id)?.unpaidAmount ?? 0) : '—' }}
+                    <small v-if="balances.get(invoice.id)?.overpaidAmount">超收 ¥{{ formatCurrency(balances.get(invoice.id)?.overpaidAmount ?? 0) }}</small>
+                  </span>
+                  <div>
+                    <el-button v-if="balances.get(invoice.id)?.unpaidAmount" link type="primary" @click="goToCreatePayment(invoice.id)">收款</el-button>
+                    <el-button v-else link type="primary" @click="goToViewInvoice(invoice.id)">查看</el-button>
+                  </div>
+                </div>
+                <details v-if="invoice.payments?.length" open>
+                  <summary>分笔收款 · {{ invoice.payments.length }} 笔</summary>
+                  <div v-for="payment in invoice.payments" :key="payment.id" class="receipt">
+                    <el-link type="primary" @click="router.push(`/payments/${payment.id}`)">PAY-{{ payment.id }}</el-link>
+                    <span>{{ payment.payment_date.slice(0, 10) }}</span>
+                    <span>{{ getPaymentMethodText(payment.payment_method) }}</span>
+                    <span>参考号：{{ payment.reference_number || '—' }}</span>
+                    <b>¥{{ formatCurrency(payment.amount) }}</b>
+                    <el-tag v-if="payment.status" :type="getPaymentStatusType(payment.status)">{{ getPaymentStatusText(payment.status) }}</el-tag>
+                    <span v-else>—</span>
+                  </div>
+                </details>
+              </article>
+              <p class="no-match">暂无符合条件的发票</p>
             </div>
-          </el-tab-pane>
-
-          <el-tab-pane label="收款计划" name="paymentPlans" lazy>
-            <ContractPaymentPlanPanel :key="contract.id" :contract-id="contract.id" />
           </el-tab-pane>
           <el-tab-pane label="开票计划" name="plans">
             <ContractInvoicePlanPanel
@@ -276,38 +129,44 @@
               @updated="handlePlansUpdated"
             />
           </el-tab-pane>
+          <el-tab-pane label="收款计划" name="paymentPlans" lazy>
+            <ContractPaymentPlanPanel :key="contract.id" :contract-id="contract.id" />
+          </el-tab-pane>
+          <el-tab-pane label="合同资料" name="info">
+            <h3>基本信息</h3>
+            <div class="facts">
+              <div>合同编号<b>{{ contract.contract_number }}</b></div>
+              <div>合同用途<b>{{ contract.previous_contract_id ? '续签合同' : contract.is_renewable ? '可续签合同' : '一次性合同' }}</b></div>
+              <div>业务分类<b>{{ contract.businessCategory?.name || '-' }}</b></div>
+              <div>所属客户<b>{{ contract.customer?.name || '-' }}</b></div>
+              <div>项目负责人<b>{{ contract.project_owner || '未填写' }}</b></div>
+              <div>创建时间<b>{{ formatDate(contract.created_at) }}</b></div>
+              <div>开始日期<b>{{ contract.start_date }}</b></div>
+              <div>结束日期<b>{{ contract.end_date }}</b></div>
+              <div>续签提醒<b>{{ contract.renewal_reminder_days || '—' }}</b></div>
+            </div>
+            <h3>服务内容与合同条款</h3>
+            <p>{{ contract.description || '-' }}</p>
+            <p>{{ contract.terms || '-' }}</p>
+            <p>备注：{{ contract.notes || '-' }}</p>
+          </el-tab-pane>
+          <el-tab-pane label="续签关系" name="relations">
+            <ContractRelationPanel :timeline="contract.contractTimeline" @view="viewRelatedContract" />
+          </el-tab-pane>
+          <el-tab-pane :label="`合同附件  ${attachments.length}`" name="attachments">
+            <AttachmentList :attachments="attachments" :loading="attachmentsLoading" attachment-type="contract"
+              @delete="handleDeleteAttachment" @refresh="fetchAttachments">
+              <FileUpload :upload-url="`/contracts/${contractId}/attachments`" @success="handleAttachmentUpload" @error="handleUploadError" />
+            </AttachmentList>
+          </el-tab-pane>
         </el-tabs>
       </div>
-
-      <!-- 合同附件 -->
-      <div v-if="contract" class="mt-6">
-        <h3 class="text-lg font-semibold mb-4">合同附件</h3>
-
-        <!-- 文件上传 -->
-        <div class="mb-4">
-          <FileUpload
-            :upload-url="`/contracts/${contractId}/attachments`"
-            @success="handleAttachmentUpload"
-            @error="handleUploadError"
-          />
-        </div>
-
-        <!-- 附件列表 -->
-        <AttachmentList
-          :attachments="attachments"
-          :loading="attachmentsLoading"
-          attachment-type="contract"
-          @delete="handleDeleteAttachment"
-          @refresh="fetchAttachments"
-        />
-      </div>
-    </div>
-
+    </template>
     <!-- 确认不续签对话框 -->
     <el-dialog
       v-model="showNonRenewDialog"
       title="确认不续签"
-      width="500px"
+      width="min(500px, 95vw)"
       :close-on-click-modal="false"
     >
       <el-form :model="nonRenewForm" label-width="100px">
@@ -359,7 +218,7 @@ const loading = ref(false);
 const contract = ref<Contract>();
 const attachments = ref<Attachment[]>([]);
 const attachmentsLoading = ref(false);
-const activeTab = ref<"invoices" | "plans" | "paymentPlans">("invoices");
+const activeTab = ref('invoices');
 const paymentsSection = ref<HTMLElement>();
 
 watch([() => route.hash, () => contract.value?.id], async () => {
@@ -401,11 +260,12 @@ const safeNumber = (value: any): number => {
 
 // 发票统计信息
 const balances = computed(() => new Map((contract.value?.invoiceStats ?? []).map((item) => [item.id, item])));
+const dueCount = computed(() => contract.value?.invoiceStats?.filter(item => item.unpaidAmount > 0).length ?? 0);
+const percentage = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 2 });
 
 // 格式化货币
-const formatCurrency = (amount: number) => {
-  return new Intl.NumberFormat("zh-CN").format(amount);
-};
+const currency = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const formatCurrency = (amount: number) => currency.format(amount);
 
 // 格式化日期
 const formatDate = (dateString: string) => {
@@ -661,220 +521,68 @@ watch([contractId, () => kitStore.currentKitId], async () => {
 </script>
 
 <style scoped>
-.receipt-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
-.receipt-actions h3 { margin: 0 auto 0 0; }
-/* 页面标题区域 */
-.page-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 24px;
-  flex-wrap: wrap;
-  gap: 12px;
+.contract-detail { min-width: 0; overflow-wrap: anywhere; color: var(--color-text-primary); font-size: 14px; }
+.heading, .actions, .meta, .receipt-actions, .filters { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; color: var(--color-text-secondary); }
+.heading .page-title { margin: 0; min-width: 0; white-space: normal; color: var(--color-text-primary); }
+.actions { margin-left: auto; gap: 8px; }
+.actions :deep(.el-button), .receipt-actions :deep(.el-button) { margin-left: 0; }
+.meta { margin: 14px 0 24px; gap: 12px 22px; }
+.meta b, .contract-total span { color: var(--color-primary); }
+.figures, .ledger { background: white; border: 1px solid var(--color-border-base); border-radius: 14px; }
+.ledger { padding: 22px; }
+.figures, .facts { display: grid; color: var(--color-text-secondary); }
+.figures { grid-template-columns: 1.1fr 2fr 2.1fr; overflow: hidden; margin-bottom: 20px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.contract-total { padding: 24px 20px; background: url('/ledger-wave.svg') center bottom / 100% 36% no-repeat, linear-gradient(115deg,#faf9ff,#eeebff); }
+.contract-total .el-icon { vertical-align: middle; }
+.figures strong, .facts b { display: block; color: var(--color-text-primary); margin-top: 8px; font-weight: 600; }
+.figures strong { font-size: clamp(16px, 1.42vw, 23px); }
+.contract-total strong { font-size: clamp(19px, 1.73vw, 27px); color: #302658; }
+.amounts { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); padding: 0 5%; margin-block: 24px; gap: 18px 8px; }
+.amounts + .amounts { border-left: 1px solid var(--color-border-base); }
+.receipts strong { color: var(--color-success); }
+.receipts div:nth-child(2) strong, .due .invoice-grid > :nth-child(6) { color: var(--color-danger); }
+.rate { --tone: var(--color-primary); grid-column: 1/-1; align-self: end; display: flex; align-items: center; gap: 12px; }
+.receipts .rate { --tone: var(--color-success); }
+.rate b { color: var(--tone); }
+.rate progress { flex: 1; min-width: 0; height: 8px; accent-color: var(--tone); }
+@media (max-width: 1160px) {
+  .figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .contract-total { grid-column: 1 / -1; padding-block: 15px; background-size: 40% 65%, cover; background-position: right bottom; }
 }
-
-.page-title {
-  font-size: 24px;
-  font-weight: 600;
-  color: var(--color-text-primary);
-  margin: 0;
-  line-height: 1.3;
-}
-
-.page-header > div {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-/* 统计卡片容器 */
-.stats-container {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 16px;
-  margin-bottom: 24px;
-}
-
-.stat-card {
-  padding: 16px 20px;
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-container);
-  border: 1px solid var(--color-border-base);
-  box-shadow: var(--shadow-sm);
-  transition: border-color 0.2s ease;
-}
-
-.stat-card:hover {
-  border-color: var(--color-primary-light);
-}
-
-.stat-label {
-  font-size: 13px;
-  color: var(--color-text-muted);
-  margin-bottom: 8px;
-  font-weight: 500;
-}
-
-.stat-value {
-  font-size: 24px;
-  font-weight: 600;
-  line-height: 1.2;
-  color: var(--color-text-primary);
-  word-break: break-all;
-}
-
-.stat-action {
-  margin-top: 12px;
-}
-
-.action-button {
-  width: 100%;
-}
-
-/* 收款记录样式 */
-.payment-item {
-  margin-bottom: 8px;
-  padding: 12px;
-  background-color: var(--color-bg-secondary);
-  border-radius: var(--radius-base);
-  border: 1px solid var(--color-border-base);
-}
-
-.payment-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.payment-amount {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.amount-text {
-  font-weight: 600;
-  font-size: 16px;
-  color: var(--color-text-primary);
-  word-break: break-all;
-}
-
-.date-text {
-  font-size: 12px;
-  color: var(--color-text-muted);
-  margin-top: 2px;
-}
-
-.payment-tags {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-
-.reference-number {
-  font-size: 12px;
-  color: var(--color-text-muted);
-  margin-top: 8px;
-}
-
-.payment-summary {
-  font-size: 14px;
-  color: var(--color-text-regular);
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--color-border-base);
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.payment-summary .ml-2 {
-  margin-left: 0;
-}
-
-/* 发票编号链接样式 */
-.invoice-link {
-  font-weight: 500;
-  cursor: pointer;
-  color: var(--color-primary);
-  text-decoration: none;
-  transition: color 0.2s ease;
-}
-
-.invoice-link:hover {
-  color: var(--color-primary-dark);
-  text-decoration: underline;
-}
-
-/* 描述列表圆角 */
-:deep(.el-descriptions) {
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-}
-
-/* 响应式 */
+.ledger { padding-top: 6px; }
+.ledger :deep(.el-tabs__item) { height: 54px; font-size: 15px; }
+.ledger :deep(.el-tabs__nav-wrap::after) { height: 1px; }
+.facts { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 20px; padding-bottom: 24px; border-bottom: 1px solid var(--color-border-base); }
+h3 { font-size: 17px; }
+p { white-space: pre-wrap; line-height: 1.85; }
+.receipt-actions { margin: 4px 0 18px; }
+.filters { margin-right: auto; gap: 3px; padding: 3px; background: #f2f4fa; border-radius: 9px; }
+.filters label { padding: 7px 12px; cursor: pointer; }
+.filters input { position: absolute; opacity: 0; }
+.filters label:focus-within { outline: 2px solid var(--color-primary); }
+.filters label:has(:checked) { background: white; border-radius: 7px; color: var(--color-primary); font-weight: 600; }
+input { accent-color: var(--color-primary); }
+.invoice-scroll { display: flex; flex-direction: column; overflow-x: auto; font-variant-numeric: tabular-nums; }
+.invoice-scroll article, .labels { min-width: 870px; }
+.invoice-grid, .receipt { display: grid; grid-template-columns: 1.35fr 1fr 1fr repeat(3,1.2fr) 70px; gap: 10px; align-items: center; padding: 16px 12px; }
+.invoice-grid > :nth-child(n+4) { text-align: right; }
+.labels { background: #f5f7fb; color: var(--color-text-secondary); padding-block: 12px; font-size: 13px; order: -2; }
+article { border-bottom: 1px solid var(--color-border-base); }
+small { display: block; color: var(--color-text-secondary); margin-top: 5px; }
+details { background: #f7f9fd; padding: 12px 18px; margin-bottom: 12px; font-size: 13px; }
+summary { cursor: pointer; font-weight: 600; }
+.receipt { grid-template-columns: 1fr 1.6fr 1fr 2fr 1.3fr auto; padding: 14px 0 2px; justify-items: start; }
+.no-match { text-align: center; color: var(--color-text-secondary); }
+.receipt-actions:has([type=checkbox]:checked) + .invoice-scroll .due { order: -1; }
+.receipt-actions:has([value=due]:checked) + .invoice-scroll article:not(.due),
+.receipt-actions:has([value=paid]:checked) + .invoice-scroll article:not(.paid),
+.receipt-actions:has([value=due]:checked) + .invoice-scroll .due ~ .no-match,
+.receipt-actions:has([value=paid]:checked) + .invoice-scroll .paid ~ .no-match,
+.receipt-actions:has([value=all]:checked) + .invoice-scroll .no-match { display: none; }
 @media (max-width: 768px) {
-  .stats-container {
-    grid-template-columns: 1fr;
-  }
-
-  .page-header {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-
-  .page-header > div {
-    width: 100%;
-  }
-
-  .page-header > div .el-button {
-    flex: 1;
-  }
-
-  .stat-value {
-    font-size: 20px;
-  }
-
-  .payment-header {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-}
-
-/* 辅助类 */
-.mt-6 {
-  margin-top: 24px;
-}
-
-.mb-4 {
-  margin-bottom: 16px;
-}
-
-.text-lg {
-  font-size: 18px;
-}
-
-.font-semibold {
-  font-weight: 600;
-}
-
-.text-center {
-  text-align: center;
-}
-
-.py-8 {
-  padding: 32px 0;
-}
-
-.text-gray-500 {
-  color: var(--color-text-muted);
-}
-
-.text-sm {
-  font-size: 14px;
+  .facts { grid-template-columns: 1fr; }
+  .ledger { padding: 12px; }
+  .figures { grid-template-columns: minmax(0,1fr); }
+  .amounts + .amounts { border: none; margin-top: 0; }
 }
 </style>

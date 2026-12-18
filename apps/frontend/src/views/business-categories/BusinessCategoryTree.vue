@@ -1,17 +1,23 @@
 <template>
   <div class="page-container">
     <div class="page-header">
-      <h2 class="page-title">业务类型管理</h2>
+      <div><h2 class="page-title">业务类型管理</h2><p>维护分类层级和合同归属</p></div>
       <el-button type="primary" @click="handleAddRoot">
-        <el-icon><Plus /></el-icon>添加根分类
+        <el-icon><Plus /></el-icon>新建分类
       </el-button>
     </div>
 
-    <div class="tree-container" v-loading="loading">
+    <div class="catalog" v-loading="loading">
+      <section>
+        <h3>分类目录</h3>
+        <el-input placeholder="搜索分类名称" clearable @input="treeRef?.filter($event)" />
       <el-empty v-if="!loading && treeData.length === 0" description="暂无业务类型，请添加根分类" />
       <el-tree
         v-else
         ref="treeRef"
+        highlight-current
+        :current-node-key="treeData[0]?.id"
+        :filter-node-method="(term: string, item: BusinessCategory) => item.name.includes(term)"
         :data="treeData"
         node-key="id"
         :props="treeProps"
@@ -29,32 +35,47 @@
                 已禁用
               </el-tag>
             </span>
+
+          </div>
+        </template>
+      </el-tree>
+      </section>
+      <section>
+        <template v-for="data in [treeRef?.getCurrentNode() || treeData[0]]" :key="data?.id">
+          <template v-if="data">
+            <p>{{ treeRef?.getNode(data.id)?.parent?.data?.name || '根分类' }}</p>
+            <h3>{{ data.name }} <el-tag :type="data.status === 'active' ? 'success' : 'info'">{{ data.status === 'active' ? '启用' : '禁用' }}</el-tag></h3>
             <span class="tree-node-actions">
-              <el-button size="small" text type="primary" @click.stop="handleAddChild(data)">
+              <el-button  type="primary" @click.stop="handleAddChild(data)">
                 添加子分类
               </el-button>
-              <el-button size="small" text type="primary" @click.stop="handleEdit(data)">
+              <el-button  type="primary" @click.stop="handleEdit(data)">
                 编辑
               </el-button>
               <el-button
-                size="small"
+
                 text
                 :type="data.status === 'active' ? 'warning' : 'success'"
                 @click.stop="handleToggleStatus(data)"
               >
                 {{ data.status === 'active' ? '禁用' : '启用' }}
               </el-button>
-              <el-button size="small" text type="danger" @click.stop="handleDelete(data)">
+              <el-button  type="danger" @click.stop="handleDelete(data)">
                 删除
               </el-button>
             </span>
-          </div>
+            <div class="children">
+              <h3>子分类 · {{ data.children?.length || 0 }}</h3>
+              <button v-for="child in data.children" :key="child.id" @click="treeRef.setCurrentKey(child.id)">{{ child.name }}</button>
+              <el-button text type="primary" @click="$router.push('/contracts')">合同管理</el-button>
+            </div>
+          </template>
         </template>
-      </el-tree>
+      </section>
     </div>
 
     <!-- Create/Edit Dialog -->
-    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="400px" @close="resetForm">
+    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="min(400px, 94vw)" @close="resetForm">
       <el-form ref="formRef" :model="form" :rules="rules" label-width="80px">
         <el-form-item label="名称" prop="name">
           <el-input v-model="form.name" placeholder="请输入分类名称" maxlength="50" show-word-limit />
@@ -287,101 +308,17 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.page-container {
-  padding: 20px;
-}
-
-.page-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 20px;
-}
-
-.page-title {
-  font-size: 1.5rem;
-  font-weight: 600;
-  color: var(--color-text-primary, #1e293b);
-  margin: 0;
-}
-
-.tree-container {
-  background: white;
-  border-radius: 8px;
-  padding: 20px;
-  min-height: 400px;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
-  border: 1px solid rgba(15, 23, 42, 0.06);
-  overflow-x: auto;
-}
-
-.tree-node {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding-right: 8px;
-}
-
-.tree-node-label {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  align-items: center;
-  gap: 8px;
-}
-
-.tree-node-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.status-tag {
-  flex-shrink: 0;
-  margin-left: 4px;
-}
-
-.tree-node-actions {
-  flex-shrink: 0;
-  white-space: nowrap;
-  margin-left: auto;
-  opacity: 0;
-  transition: opacity 0.2s ease;
-}
-
-.tree-container :deep(.el-tree-node__content:hover) .tree-node-actions,
-.tree-container :deep(.el-tree-node__content:focus-within) .tree-node-actions,
-.tree-container :deep(.el-tree-node:focus > .el-tree-node__content) .tree-node-actions {
-  opacity: 1;
-}
-
-.tree-container :deep(.el-tree-node__content) {
-  height: 40px;
-  min-width: 440px;
-  box-sizing: content-box;
-}
-
-.tree-container :deep(.el-tree-node) {
-  margin-bottom: 4px;
-}
-
-.tree-container :deep(.el-tree-node__children) {
-  overflow: visible;
-}
-
-.tree-container :deep(.el-tree-node__expand-icon) {
-  font-size: 16px;
-}
-
-/* Disabled node styling */
-.tree-container :deep(.el-tree-node) .tree-node-label {
-  color: var(--color-text-primary, #1e293b);
-}
-
-.tree-container :deep(.el-tree-node[data-status="disabled"]) .tree-node-label {
-  color: var(--color-text-secondary, #64748b);
-}
+.catalog { display:grid; grid-template-columns: minmax(255px,30%) minmax(0,1fr); gap:20px; }
+.catalog > section { background: var(--color-bg-container); border: 1px solid var(--color-border-base); border-radius: 14px; padding:20px; min-width:0; overflow-wrap:anywhere; }
+h3 { margin:0 0 16px; font-size:18px; }
+p { color:var(--color-text-secondary); margin:6px 0; font-size:14px; }
+.el-tree { overflow:auto; margin-top:16px; }
+.el-tree :deep(.el-tree-node__content) { height:auto; min-height:42px; border-radius:8px; white-space:normal; }
+.el-tree :deep(.is-current > .el-tree-node__content) { color:var(--color-primary); background:var(--el-color-primary-light-9); }
+.tree-node { min-width:95px; padding:8px 0; }
+.tree-node-actions { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:20px; }
+.tree-node-actions .el-button { margin:0; }
+.children { padding-top:18px; border-top:1px solid var(--color-border-base); }
+.children button { width:100%; text-align:left; padding:14px; background:none; border:0; border-bottom:1px solid var(--color-border-base); cursor:pointer; color:var(--color-primary); overflow-wrap:anywhere; }
+@media(max-width:760px) { .catalog { grid-template-columns:minmax(0,1fr); } }
 </style>

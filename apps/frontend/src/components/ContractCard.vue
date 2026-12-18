@@ -32,7 +32,7 @@
       </div>
       <div class="line amounts">
         <span
-          >已开票 <b>{{ money(contract.invoicedAmount) }}</b></span
+          >已开票 <b>{{ money(contract.invoicedAmount) }}</b> · {{ billingRate }}%</span
         ><span
           >待开票 <b>{{ money(contract.uninvoicedAmount) }}</b></span
         >
@@ -43,7 +43,7 @@
     </section>
     <div class="line caption">
       <b
-        ><el-icon><Wallet /></el-icon> 合同回款</b
+        ><el-icon><Wallet /></el-icon> 发票回款</b
       >
       <span
         >{{ bills.length }} 张票 · {{ contract.receiptCount ?? receiptCount }} 笔到账</span
@@ -55,6 +55,7 @@
     <div
       v-if="bills.length"
       class="tiles"
+      :class="{ grouped: groups.length }"
       :style="{
         gridTemplateColumns: `repeat(${visible.length}, minmax(0,1fr))`,
       }"
@@ -194,9 +195,9 @@
           >去收款</el-button
         >
         <el-button
-          v-if="!canCollect && !canInvoice"
+          text
           @click="emit('view', contract.id)"
-          >查看详情</el-button
+          >详情</el-button
         >
       </div>
     </footer>
@@ -205,7 +206,7 @@
     v-if="open"
     v-model="open"
     title="收款明细"
-    size="510px"
+    size="min(510px, 100vw)"
     @opened="locateReceipt"
     append-to-body
   >
@@ -474,6 +475,9 @@ const groups = computed(() =>
   font: 13px/1.45 Arial, 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
   font-variant-numeric: tabular-nums;
   container-type: inline-size;
+  display:flex;
+  flex-direction:column;
+  overflow-wrap:anywhere;
 }
 .contract-card:hover,
 .contract-card:focus-within {
@@ -490,9 +494,7 @@ footer,
   min-width: 0;
 }
 .clip {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
   min-width: 0;
 }
 .title {
@@ -513,7 +515,7 @@ strong {
   margin: 4px 0 8px;
 }
 .line > span:last-child {
-  flex-shrink: 0;
+  min-width: 0; overflow-wrap: anywhere;
 }
 .el-icon {
   vertical-align: -2px;
@@ -534,7 +536,7 @@ strong {
 }
 .amounts span,
 .amounts b {
-  white-space: nowrap;
+  overflow-wrap: anywhere; max-width: 100%;
 }
 .amounts b {
   font-size: 14px;
@@ -565,13 +567,15 @@ section .amounts {
 .tiles,
 .empty {
   display: grid;
-  min-height: 113px;
+  min-height: 110px;
   position: relative;
   margin: 8px 0 3px;
 }
 .empty {
+  min-height:45px;
   place-items: center;
 }
+.tiles.grouped { padding-bottom:46px; }
 .tile {
   background: none;
   border: 0;
@@ -590,7 +594,7 @@ section .amounts {
   border-radius: 8px;
 }
 .tile b {
-  white-space: nowrap;
+  overflow-wrap: anywhere; max-width: 100%;
   font-size: clamp(11px, 3.45cqw, 14px);
 }
 .index {
@@ -600,6 +604,7 @@ section .amounts {
   width: 42px;
   height: 42px;
   display: grid;
+  min-height:45px;
   place-items: center;
   position: relative;
   font-weight: 600;
@@ -663,12 +668,14 @@ section .amounts {
   font-size: 16px;
 }
 footer {
+  margin-top:auto;
   padding-top: 8px;
   flex-wrap: wrap;
   cursor: default;
 }
 .primary-actions {
   margin-left: auto;
+  flex-wrap:wrap;
 }
 footer :deep(.el-button) {
   padding: 0 8px;
@@ -687,7 +694,7 @@ footer :deep(.el-button) {
   border-bottom: 1px solid var(--color-border-light);
 }
 .allocation b {
-  white-space: nowrap;
+  overflow-wrap: anywhere; max-width: 100%;
 }
 .detail {
   font-size: 14px;
@@ -700,7 +707,7 @@ footer :deep(.el-button) {
   overflow-wrap: anywhere;
 }
 .receipt b {
-  white-space: nowrap;
+  overflow-wrap: anywhere; max-width: 100%;
 }
 @container (max-width:330px) {
   .tile {

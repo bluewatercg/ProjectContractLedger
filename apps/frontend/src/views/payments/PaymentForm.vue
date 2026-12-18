@@ -2,114 +2,141 @@
   <div v-loading="loading" class="page-container">
     <header class="page-header">
       <div>
-        <h2 class="page-title">{{ allocating ? '分配收款' : id ? '编辑收款' : '登记收款' }}</h2>
-        <p v-if="original" class="page-description">PAY-{{ id }} · {{ payerName(original) }} · {{ checks[original.check_status] }}</p>
-        <p v-else class="page-description">先登记实际到账，合同和发票可以后补。已有流水请直接调整分配。</p>
+        <h2 class="page-title">{{ allocating ? '分配收款' : id ? '编辑收款' : '登记收款' }}<el-tag v-if="allocating" :type="totals.remaining ? 'warning' : 'success'">{{ totals.remaining < 0 ? '超额分配' : !totals.remaining ? '已分配' : totals.allocated ? '部分分配' : '待分配' }}</el-tag>
+          <small v-if="original">PAY-{{ id }}</small>
+        </h2>
+        <p v-if="original" class="page-description">{{ payerName(original) }} ／ 银行流水号 {{ original.reference_number || '—' }} · {{ checks[original.check_status] }}</p>
+        <p v-else class="page-description">先记下实际到账，合同和发票可以后补。</p>
       </div>
       <el-button @click="router.back()">返回</el-button>
     </header>
     <el-alert v-if="error" type="error" :closable="false" :title="error" />
     <el-form v-else-if="ready" :key="kitId" :disabled="saving" label-position="top" @submit.prevent>
-      <ReceiptSummary :amount="form.amount" :totals="totals" />
-      <div v-if="!allocating" class="table-container panel">
-        <h3>到账信息</h3>
-        <div class="grid">
-          <el-form-item label="实际付款方" required>
-            <el-radio-group v-model="payerMode">
-              <el-radio label="manual">手工输入</el-radio>
-              <el-radio label="customer">客户</el-radio>
-              <el-radio label="agent">其他公司代付</el-radio>
-            </el-radio-group>
-            <el-input v-if="payerMode === 'manual'" v-model="manualName" placeholder="直接输入付款方名称，无需建档" maxlength="200" />
-            <CustomerSelect v-else-if="payerMode === 'agent'" key="agent" v-model="agentId" placeholder="请选择代付公司" />
-            <CustomerSelect v-else key="customer" v-model="customerId" placeholder="请选择付款客户" />
-          </el-form-item>
-          <el-form-item label="到账金额（元）" required>
-            <el-input-number :model-value="form.amount || undefined" :controls="false" :precision="2" :min="0" placeholder="请输入实际到账金额" @update:model-value="form.amount = $event || 0" />
-          </el-form-item>
-          <el-form-item label="到账日期" required>
-            <el-date-picker v-model="form.payment_date" value-format="YYYY-MM-DD" placeholder="请选择到账日期" />
-          </el-form-item>
-          <el-form-item label="收款方式" required>
-            <el-select v-model="form.payment_method">
-              <el-option v-for="(text, value) in methods" :key="value" :value="value" :label="text" />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="银行流水号"><el-input v-model="form.reference_number" maxlength="100" /></el-form-item>
-          <el-form-item label="备注"><el-input v-model="form.notes" maxlength="500" /></el-form-item>
-        </div>
-        <template v-if="correction">
-          <el-alert title="更正到账信息将撤销原核对或审批，需重新核对。仅调整分配和提醒日期不影响核对。" type="warning" :closable="false" />
-          <el-form-item label="更正说明" required>
-            <el-input v-model="reason" type="textarea" maxlength="500" placeholder="请说明本次更正的原因" />
-          </el-form-item>
-        </template>
-      </div>
-      <section class="table-container panel">
-        <div class="spread">
-          <h3>分配明细（选填）</h3>
-          <el-button type="primary" plain @click="add()">{{ rows.length ? '添加一行' : '添加分配' }}</el-button>
-        </div>
-        <p v-if="!rows.length" class="empty">尚未分配。签约后可关联多份合同，开票后可在原分配行补选发票。</p>
-        <el-table v-else :data="rows" row-key="key" class="allocations">
-          <el-table-column label="合同" min-width="210">
-            <template #default="{ row }">
-              <ContractSelect :model-value="row.contract_id || null" @change="(id: number | null) => selectContract(row, id)" />
-              <small>{{ choices[row.contract_id]?.contract.contract_number }}</small>
+      <ReceiptSummary v-if="allocating" :amount="form.amount" :totals="totals">
+        <template #receipt>{{ form.payment_date?.slice(0, 10) }} · {{ methods[form.payment_method] }}</template>
+        <template #contracts>{{ rows?.length || 0 }} 行分配明细</template>
+        <template #bills>{{ totals.invoiced ? '已关联发票' : '尚未关联发票' }}</template>
+        <template #reminder>{{ totals.remaining > 0 ? (reminder ? reminder.slice(0, 10) + ' 提醒' : '未设置提醒') : totals.remaining === 0 ? '已全部分配' : '请调整分配金额' }}</template>
+      </ReceiptSummary>
+      <div class="workspace" :class="{ registration: !allocating }">
+        <div class="sheet">
+          <div v-if="!allocating" class="panel">
+            <h3>到账信息</h3>
+            <div class="grid">
+              <el-form-item label="实际付款方" required>
+                <el-radio-group v-model="payerMode">
+                  <el-radio label="manual">手工输入</el-radio>
+                  <el-radio label="customer">客户</el-radio>
+                  <el-radio label="agent">其他公司代付</el-radio>
+                </el-radio-group>
+                <el-input v-if="payerMode === 'manual'" v-model="manualName" placeholder="直接输入付款方名称，无需建档" maxlength="200" />
+                <CustomerSelect v-else-if="payerMode === 'agent'" key="agent" v-model="agentId" placeholder="请选择代付公司" />
+                <CustomerSelect v-else key="customer" v-model="customerId" placeholder="请选择付款客户" />
+              </el-form-item>
+              <el-form-item label="到账金额（元）" required>
+                <el-input-number :model-value="form.amount || undefined" :controls="false" :precision="2" :min="0" placeholder="请输入实际到账金额" @update:model-value="form.amount = $event || 0" />
+              </el-form-item>
+              <el-form-item label="到账日期" required>
+                <el-date-picker v-model="form.payment_date" value-format="YYYY-MM-DD" placeholder="请选择到账日期" />
+              </el-form-item>
+              <el-form-item label="收款方式" required>
+                <el-select v-model="form.payment_method">
+                  <el-option v-for="(text, value) in methods" :key="value" :value="value" :label="text" />
+                </el-select>
+              </el-form-item>
+              <el-form-item label="银行流水号"><el-input v-model="form.reference_number" maxlength="100" /></el-form-item>
+              <el-form-item label="备注"><el-input v-model="form.notes" maxlength="500" /></el-form-item>
+            </div>
+            <template v-if="correction">
+              <el-alert title="更正到账信息将撤销原核对或审批，需重新核对。仅调整分配和提醒日期不影响核对。" type="warning" :closable="false" />
+              <el-form-item label="更正说明" required>
+                <el-input v-model="reason" type="textarea" maxlength="500" placeholder="请说明本次更正的原因" />
+              </el-form-item>
             </template>
-          </el-table-column>
-          <el-table-column label="发票（选填）" min-width="170">
-            <template #default="{ row }">
-              <el-select v-model="row.invoice_id" clearable filterable :disabled="!choices[row.contract_id]" placeholder="暂不关联发票">
-                <el-option v-for="bill in choices[row.contract_id]?.invoices" :key="bill.id" :label="bill.invoice_number" :value="bill.id" />
-              </el-select>
-            </template>
-          </el-table-column>
-          <el-table-column label="收款计划（选填）" min-width="170">
-            <template #default="{ row }">
-              <el-select v-model="row.plan_id" clearable filterable :disabled="!choices[row.contract_id]" placeholder="不选期次">
-                <el-option v-for="plan in choices[row.contract_id]?.plans" :key="plan.id" :value="plan.id" :label="`${plan.phase_name} · ${plan.due_date}`" />
-              </el-select>
-            </template>
-          </el-table-column>
-          <el-table-column label="本次分配（元）" width="156">
-            <template #default="{ row }">
-              <el-input-number :model-value="row.amount || undefined" :controls="false" :precision="2" :min="0" placeholder="分配金额" @update:model-value="row.amount = $event || 0" />
-            </template>
-          </el-table-column>
-          <el-table-column label="操作" width="118">
-            <template #default="{ row, $index }">
-              <el-button link type="primary" @click="add(row.contract_id)">拆分</el-button>
-              <el-button link type="danger" @click="rows.splice($index, 1)">移除</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-        <div v-if="rows.length" class="spread">
-          <p>分配合计 {{ money(totals.allocated) }} · 补选发票或期次不会增加到账金额。</p>
-          <el-button link type="danger" @click="rows = []">清空分配</el-button>
-        </div>
-      </section>
-      <section class="table-container panel">
-        <div class="grid">
-          <div>
-            <h3>分配进度</h3>
-            <el-progress :percentage="progress" :status="totals.remaining < 0 ? 'exception' : undefined" />
-            <p v-if="totals.remaining < 0" role="alert">分配合计超过到账金额 {{ money(-totals.remaining) }}</p>
-            <p v-else>剩余 {{ money(totals.remaining) }} 可稍后分配</p>
           </div>
-          <el-form-item v-if="totals.remaining > 0" label="待分配提醒日期（选填）">
-            <el-date-picker v-model="reminder" value-format="YYYY-MM-DD" placeholder="不设置提醒" clearable />
-            <small>到期仍有待分配余额时提醒。</small>
-          </el-form-item>
+          <section class="panel">
+            <div class="spread">
+              <h3>分配明细 <small v-if="!allocating">（选填）</small></h3>
+              <el-button type="primary" plain @click="add()">{{ rows.length ? '添加一行' : '添加分配' }}</el-button>
+            </div>
+            <p v-if="!rows.length" class="empty">尚未分配。签约后可关联多份合同，开票后可在原分配行补选发票。</p>
+            <el-table v-else :data="rows" row-key="key" class="allocations">
+              <el-table-column type="index" label="序号" width="60" />
+              <el-table-column label="合同" min-width="210">
+                <template #default="{ row }">
+                  <ContractSelect :model-value="row.contract_id || null" @change="(id: number | null) => selectContract(row, id)" />
+                  <small>{{ choices[row.contract_id]?.contract.contract_number }}</small>
+                </template>
+              </el-table-column>
+              <el-table-column label="发票（选填）" min-width="170">
+                <template #default="{ row }">
+                  <el-select v-model="row.invoice_id" clearable filterable :disabled="!choices[row.contract_id]" placeholder="暂不关联发票">
+                    <el-option v-for="bill in choices[row.contract_id]?.invoices" :key="bill.id" :label="bill.invoice_number" :value="bill.id" />
+                  </el-select>
+                </template>
+              </el-table-column>
+              <el-table-column label="收款计划（选填）" min-width="170">
+                <template #default="{ row }">
+                  <el-select v-model="row.plan_id" clearable filterable :disabled="!choices[row.contract_id]" placeholder="不选期次">
+                    <el-option v-for="plan in choices[row.contract_id]?.plans" :key="plan.id" :value="plan.id" :label="`${plan.phase_name} · ${plan.due_date}`" />
+                  </el-select>
+                </template>
+              </el-table-column>
+              <el-table-column label="本次分配（元）" width="190">
+                <template #default="{ row }">
+                  <el-input-number :model-value="row.amount || undefined" :controls="false" :precision="2" :min="0" placeholder="分配金额" @update:model-value="row.amount = $event || 0" />
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" width="124" fixed="right">
+                <template #default="{ row, $index }">
+                  <el-button link type="primary" @click="add(row.contract_id)">拆分</el-button>
+                  <el-button link type="danger" @click="rows.splice($index, 1)">移除</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+            <div v-if="rows.length" class="spread">
+              <p>分配合计 {{ money(totals.allocated) }} · 补选发票或期次不会增加到账金额。</p>
+              <el-button link type="danger" @click="rows = []">清空分配</el-button>
+            </div>
+          </section>
+          <section class="panel">
+            <h3 v-if="!allocating && totals.remaining > 0">待分配提醒</h3>
+            <div class="grid">
+              <div v-if="allocating || rows.length">
+                <h3>分配进度</h3>
+                <el-progress :percentage="progress" :status="totals.remaining < 0 ? 'exception' : undefined" />
+                <p v-if="totals.remaining < 0" role="alert">分配合计超过到账金额 {{ money(-totals.remaining) }}</p>
+                <p v-else>剩余 {{ money(totals.remaining) }} 可稍后分配</p>
+              </div>
+              <el-form-item v-if="totals.remaining > 0" :label="allocating ? '待分配提醒日期（选填）' : '提醒日期（选填）'">
+                <el-date-picker v-model="reminder" value-format="YYYY-MM-DD" placeholder="不设置提醒" clearable />
+                <small>到期仍有待分配余额时提醒。</small>
+              </el-form-item>
+            </div>
+            <footer>
+              <span v-if="allocating">{{ kitStore.currentKit?.name }}</span>
+              <el-button @click="router.back()">取消</el-button>
+              <el-button type="primary" :loading="saving" :disabled="totals.remaining < 0" @click="save">
+                {{ correction ? '保存更正' : allocating ? '保存分配' : '保存收款' }}
+              </el-button>
+            </footer>
+          </section>
         </div>
-        <footer>
-          <span>{{ kitStore.currentKit?.name }}</span>
-          <el-button @click="router.back()">取消</el-button>
-          <el-button type="primary" :loading="saving" :disabled="totals.remaining < 0" @click="save">
-            {{ correction ? '保存更正' : allocating ? '保存分配' : '保存收款' }}
-          </el-button>
-        </footer>
-      </section>
+        <aside v-if="!allocating" class="sheet">
+          <section class="panel">
+            <h3>金额核对</h3>
+            <p>本笔到账 <b>{{ money(form.amount || 0) }}</b></p>
+            <p>已分配 <b class="assigned">{{ money(totals.allocated) }}</b></p>
+            <p>{{ totals.remaining < 0 ? '超额分配' : '待分配' }} <b class="balance">{{ money(Math.abs(totals.remaining)) }}</b></p>
+            <p>所属套账 <b>{{ kitStore.currentKit?.name }}</b></p>
+          </section>
+          <section class="panel">
+            <h3>稍后补充关联</h3>
+            <p>签约后，从收款详情选择合同，填入分配金额。</p>
+            <p>开票后，在原分配行补选发票，无需重复登记。</p>
+          </section>
+        </aside>
+      </div>
     </el-form>
   </div>
 </template>
@@ -279,16 +306,31 @@ async function save() {
 </script>
 
 <style scoped>
-.panel { padding: 20px; margin-bottom: 18px; }
+.page-container { min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.page-header, .page-title, .header-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.page-header .el-button { margin: 0; }
+.page-description { margin: 6px 0 0; color: var(--color-text-secondary); font-size: 14px; }
+:deep(.el-table .cell) { white-space: normal; overflow-wrap: anywhere; word-break: normal; }
+.registration { display: grid; grid-template-columns: minmax(0, 1fr) minmax(270px, 29%); gap: 18px; align-items: start; }
+.sheet { min-width: 0; background: white; border: 1px solid var(--color-border-base); border-radius: 14px; }
+.panel { padding: 20px 24px; }
+.panel + .panel { border-top: 1px solid var(--color-border-base); }
+aside p { display: flex; gap: 10px; justify-content: space-between; margin: 14px 0 0; line-height: 1.7; }
+aside b { max-width: 68%; text-align: right; font-size: 15px; color: var(--color-text-primary); }
+.assigned { color: #008969; }
+.balance { color: #a96107; }
+@media (max-width: 1120px) { .registration { grid-template-columns: minmax(0, 1fr); } }
 h3 { margin: 0 0 18px; font-size: 16px; }
 .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; align-items: end; }
 .spread, footer { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: space-between; }
 .spread h3 { margin: 0; }
 .allocations, .empty { margin-top: 18px; }
 .empty { padding: 20px; background: #faf9ff; border: 1px dashed #ccc5fc; border-radius: 8px; }
-p, small, footer span { color: var(--color-text-secondary); font-size: 13px; }
+p, small, footer .el-button { margin: 0; }
+footer span { color: var(--color-text-secondary); font-size: 13px; }
 [role="alert"] { color: #bc3030; }
-footer { border-top: 1px solid var(--color-border-base); padding-top: 18px; margin-top: 16px; }
+footer { justify-content: flex-end; border-top: 1px solid var(--color-border-base); padding-top: 18px; margin-top: 16px; }
+footer .el-button { margin: 0; }
 footer span { margin-right: auto; }
 :deep(.el-input-number), :deep(.el-date-editor.el-input) { width: 100%; }
 :deep(.el-radio-group) { margin-bottom: 6px; }

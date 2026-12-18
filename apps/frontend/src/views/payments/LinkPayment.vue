@@ -1,7 +1,7 @@
 <template>
   <el-button type="primary" plain @click="open">关联已有流水</el-button>
-  <el-dialog v-model="visible" title="关联已有流水" width="min(850px, 95vw)" append-to-body>
-    <p>选择原收款后调整分配。已分配到本合同的款项可直接补选发票或期次，无需再次登记。</p>
+  <el-dialog v-model="visible" title="关联已有收款" width="min(850px, 95vw)" append-to-body>
+    <p><b>合同 #{{ props.contractId }}</b> · 选择原收款后调整分配。已分配到本合同的款项可直接补选发票或期次，无需再次登记。</p>
     <div class="search">
       <el-input v-model="keyword" placeholder="付款方、PAY-编号或银行流水号" clearable @keyup.enter="search" @clear="search" />
       <el-button type="primary" @click="search">查询</el-button>
@@ -11,9 +11,9 @@
         <template #default="{ row }">PAY-{{ row.id }} · {{ payerName(row) }}<br>{{ row.reference_number }}</template>
       </el-table-column>
       <el-table-column label="到账日期" width="120"><template #default="{ row }">{{ row.payment_date?.slice(0, 10) }}</template></el-table-column>
-      <el-table-column label="到账金额" min-width="110" align="right"><template #default="{ row }">{{ money(row.amount) }}</template></el-table-column>
-      <el-table-column label="本合同已分配" min-width="120" align="right"><template #default="{ row }">{{ money(row.assigned) }}</template></el-table-column>
-      <el-table-column label="待分配" min-width="110" align="right"><template #default="{ row }">{{ money(row.remaining) }}</template></el-table-column>
+      <el-table-column label="到账金额" min-width="136" align="right"><template #default="{ row }">{{ money(row.amount) }}</template></el-table-column>
+      <el-table-column label="本合同已分配" min-width="136" align="right"><template #default="{ row }">{{ money(row.assigned) }}</template></el-table-column>
+      <el-table-column label="待分配" min-width="136" align="right"><template #default="{ row }">{{ money(row.remaining) }}</template></el-table-column>
       <el-table-column label="操作" width="108" fixed="right">
         <template #default="{ row }"><el-button link type="primary" @click="link(row.id)">{{ row.assigned ? '调整分配' : '选择流水' }}</el-button></template>
       </el-table-column>
@@ -75,6 +75,8 @@ function link(id: number) {
 </script>
 
 <style scoped>
-.search { display: flex; gap: 12px; margin-bottom: 16px; }
+.search { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
+.search .el-input { flex: 1 1 210px; }
+:deep(.el-table .cell) { overflow-wrap: anywhere; white-space: normal; }
 .el-pagination { margin-top: 16px; overflow-x: auto; }
 </style>

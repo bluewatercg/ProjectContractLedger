@@ -1,36 +1,21 @@
 <template>
   <div class="invoice-plan-panel">
     <div class="header">
-      <h3 class="title">开票计划</h3>
-      <p class="subtitle">
-        按期管理本合同的开票安排，支持按照期数名称、比例、金额和日期进行配置。
-      </p>
+      <h3>分期开票计划</h3>
+      <el-button type="primary" @click="addRow">新增一期</el-button>
     </div>
-
-    <el-alert
-      type="info"
-      show-icon
-      class="mb-3"
-      title="说明"
-      :closable="false"
-    >
-      <template #default>
-        <div>
-          <div>1）计划金额之和建议与合同金额一致，用于对齐合同收支；</div>
-          <div>2）需要开某期的票时，直接点该行「开票」，合同、客户与该期金额会自动带入，保存后即可上传发票附件；</div>
-          <div>3）已有发票想并入某一期，点该行「关联发票」，填写该票计入本期的金额；</div>
-          <div>4）提醒天数用于后续的开票提醒列表。</div>
-        </div>
-      </template>
-    </el-alert>
-
+    <div class="plan-total">
+      <span>计划金额 <b>¥{{ formatCurrency(totalPlannedAmount) }}</b></span>
+      <span v-if="totalMismatch" class="text-danger">与合同总额差额 ¥{{ formatCurrency(contractAmount - totalPlannedAmount) }}</span>
+      <span v-else>与合同总额一致</span>
+      <span>已分摊 <b>¥{{ formatCurrency(editablePlans.reduce((sum, row) => sum + Number(row.actual_invoiced_amount || 0), 0)) }}</b></span>
+    </div>
     <el-table
       :data="editablePlans"
-      border
       style="width: 100%"
       class="mb-3"
     >
-      <el-table-column label="#" width="60" type="index" />
+
 
       <el-table-column label="期数名称" min-width="160">
         <template #default="scope">
@@ -42,9 +27,9 @@
         </template>
       </el-table-column>
 
-      <el-table-column label="支付比例(%)" width="150">
+      <el-table-column label="比例 (%)" width="100">
         <template #default="scope">
-          <el-input-number
+          <el-input-number :controls="false"
             v-model="scope.row.pay_ratio_percent"
             :min="0"
             :max="100"
@@ -57,9 +42,9 @@
         </template>
       </el-table-column>
 
-      <el-table-column label="计划金额" width="180">
+      <el-table-column label="计划金额" width="155">
         <template #default="scope">
-          <el-input-number
+          <el-input-number :controls="false"
             v-model="scope.row.planned_amount"
             :min="0"
             :precision="2"
@@ -87,9 +72,9 @@
         </template>
       </el-table-column>
 
-      <el-table-column label="提前提醒天数" width="140">
+      <el-table-column label="提醒 (天)" width="100">
         <template #default="scope">
-          <el-input-number
+          <el-input-number :controls="false"
             v-model="scope.row.remind_days_before"
             :min="0"
             :max="365"
@@ -100,7 +85,7 @@
         </template>
       </el-table-column>
 
-      <el-table-column label="当前状态" width="140">
+      <el-table-column label="当前状态" width="108">
         <template #default="scope">
           <el-tag :type="getStatusType(scope.row.status)" size="small">
             {{ getStatusText(scope.row.status) }}
@@ -108,14 +93,12 @@
         </template>
       </el-table-column>
 
-      <el-table-column label="已分摊 / 计划" width="180">
+      <el-table-column label="已分摊" width="130" align="right">
         <template #default="scope">
           <div class="allocated-cell">
             <span :class="isOverAllocated(scope.row) ? 'text-danger' : ''">
               ¥{{ formatCurrency(scope.row.actual_invoiced_amount) }}
             </span>
-            <span class="allocated-sep">/</span>
-            <span class="text-muted">¥{{ formatCurrency(scope.row.planned_amount) }}</span>
             <span v-if="isOverAllocated(scope.row)" class="over-tag">
               +¥{{ formatCurrency(overAmount(scope.row)) }}
             </span>
@@ -123,13 +106,13 @@
         </template>
       </el-table-column>
 
-      <el-table-column label="操作" width="250" fixed="right">
+      <el-table-column label="操作" width="170" fixed="right">
         <template #default="scope">
           <el-button
             v-if="scope.row.id"
             type="success"
             size="small"
-            text
+            link
             @click="createInvoiceForPlan(scope.row)"
           >
             开票
@@ -138,7 +121,7 @@
             v-if="scope.row.id"
             type="primary"
             size="small"
-            text
+            link
             @click="openAllocationDialog(scope.row)"
           >
             关联发票
@@ -148,7 +131,7 @@
             @confirm="handleDeleteRow(scope.$index, scope.row)"
           >
             <template #reference>
-              <el-button type="danger" size="small" text>删除</el-button>
+              <el-button type="danger" size="small" link>删除</el-button>
             </template>
           </el-popconfirm>
         </template>
@@ -156,21 +139,7 @@
     </el-table>
 
     <div class="actions-row">
-      <div class="left-info">
-        <el-button type="primary" link @click="addRow">+ 新增一期</el-button>
-        <span class="summary-text">
-          当前计划金额合计：
-          <span :class="totalMismatch ? 'text-danger' : 'text-primary'">
-            ¥{{ formatCurrency(totalPlannedAmount) }}
-          </span>
-          <span v-if="contractAmount">
-            ，合同金额：¥{{ formatCurrency(contractAmount) }}，差额：
-            <span :class="totalMismatch ? 'text-danger' : 'text-muted'">
-              ¥{{ formatCurrency(contractAmount - totalPlannedAmount) }}
-            </span>
-          </span>
-        </span>
-      </div>
+      <span>已有发票可关联至对应期次，调整计划后请保存。</span>
       <div class="right-actions">
         <el-button @click="resetFromProps">重置</el-button>
         <el-button type="primary" :loading="saving" @click="handleSave">保存计划</el-button>
@@ -181,7 +150,7 @@
     <el-dialog
       v-model="allocationDialogVisible"
       :title="`关联发票 · ${activePlanLabel}`"
-      width="820px"
+      width="min(820px, 95vw)" append-to-body
       :close-on-click-modal="false"
     >
       <div v-loading="allocationLoading">
@@ -624,60 +593,14 @@ const overAmount = (row: PlanFormItem) =>
 </script>
 
 <style scoped>
-.invoice-plan-panel {
-  margin-top: 8px;
-}
-
-.header {
-  margin-bottom: 12px;
-}
-
-.title {
-  font-size: 16px;
-  font-weight: 600;
-  margin-bottom: 4px;
-}
-
-.subtitle {
-  font-size: 12px;
-  color: #909399;
-}
-
-.actions-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-top: 8px;
-}
-
-.left-info {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  font-size: 13px;
-}
-
-.summary-text {
-  color: #606266;
-}
-
-.text-primary {
-  color: #409eff;
-}
-
-.text-danger {
-  color: #f56c6c;
-}
-
-.text-muted {
-  color: #909399;
-}
-
-.right-actions {
-  display: flex;
-  gap: 8px;
-}
-
+.header, .actions-row, .plan-total { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin: 14px 0; }
+h3 { margin: 0; font-size: 16px; }
+.plan-total, .actions-row { color: var(--color-text-secondary); font-size: 14px; }
+.plan-total { padding: 18px; background: #f7f7ff; border-radius: 10px; justify-content: flex-start; }
+.plan-total b { color: var(--color-text-primary); font-size: 18px; }
+.plan-total span:last-child { margin-left: auto; }
+.invoice-plan-panel :deep(.el-table .cell) { padding-inline: 7px; }
+.text-danger { color: var(--el-color-danger); }
 .currency-symbol {
   font-size: 12px;
   color: #909399;
@@ -689,14 +612,13 @@ const overAmount = (row: PlanFormItem) =>
 
 .allocated-cell {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 4px;
   font-size: 13px;
 }
 
-.allocated-sep {
-  color: #c0c4cc;
-}
 
 .over-tag {
   color: #f56c6c;

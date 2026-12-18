@@ -3,7 +3,7 @@
     <div class="page-header">
       <div class="page-header-text">
         <h2 class="page-title">合同管理</h2>
-        <p class="page-subtitle">管理所有合同、跟踪开票与收款进度</p>
+        <p class="page-subtitle">共 {{ total }} 份合同，{{ contracts.length < total ? "已加载合同中" : "" }}{{ contracts.filter(c => (c.lifecycle_status || c.status) === "active").length }} 份履约中</p>
       </div>
       <el-button type="primary" @click="$router.push('/contracts/create')">
         <el-icon><Plus /></el-icon>
@@ -11,7 +11,7 @@
       </el-button>
     </div>
 
-    <div class="table-container">
+    <div class="ledger">
       <div class="table-toolbar">
         <div class="table-search">
           <el-input
@@ -27,26 +27,17 @@
           </el-input>
           <CustomerSelect
             v-model="customerFilter"
-            placeholder="选择客户筛选（支持搜索）"
-            width="250px"
+            placeholder="全部客户"
+            width="190px"
             @change="handleCustomerFilter"
           />
-          <div class="filter-group">
-            <span class="filter-label">合同状态:</span>
-            <el-segmented
-              v-model="statusFilter"
-              :options="contractStatusOptions"
-              @change="handleFilter"
-            />
-          </div>
-          <div class="filter-group">
-            <span class="filter-label">财务状态:</span>
-            <el-segmented
-              v-model="billingStatusFilter"
-              :options="billingStatusOptions"
-              @change="handleFilter"
-            />
-          </div>
+          <el-select v-model="statusFilter" placeholder="履约状态" @change="handleFilter">
+            <el-option v-for="option in contractStatusOptions" :key="option.value" :value="option.value" :label="option.value ? option.label : '履约状态'" />
+          </el-select>
+          <el-select v-model="billingStatusFilter" placeholder="财务状态" @change="handleFilter">
+            <el-option v-for="option in billingStatusOptions" :key="option.value" :value="option.value" :label="option.value ? option.label : '财务状态'" />
+          </el-select>
+          <el-button @click="resetFilters">重置</el-button>
         </div>
         <div class="view-switcher">
           <el-segmented
@@ -88,7 +79,7 @@
             v-if="!loading && contracts.length === 0"
             class="card-empty-state"
           >
-            <div class="empty-icon">📦📝💰</div>
+
             <div class="empty-text">{{ hasFilters ? '没有符合筛选条件的合同' : '还没有创建任何合同' }}</div>
             <el-button v-if="hasFilters" type="primary" size="large" @click="resetFilters">
               清空筛选
@@ -123,144 +114,74 @@
             style="width: 100%"
             :row-class-name="getRowClassName"
           >
-            <el-table-column
-              prop="contract_number"
-              label="合同编号"
-              width="140"
-              fixed
-            />
-            <el-table-column
-              prop="title"
-              label="合同标题"
-              min-width="180"
-              show-overflow-tooltip
-            />
-            <el-table-column
-              prop="customer.name"
-              label="客户名称"
-              width="150"
-              show-overflow-tooltip
-            />
-            <el-table-column
-              prop="project_owner"
-              label="项目负责人"
-              min-width="160"
-              show-overflow-tooltip
-            >
-              <template #default="{ row }">{{ row.project_owner || "未填写" }}</template>
-            </el-table-column>
-            <el-table-column
-              prop="businessCategory.name"
-              label="业务分类"
-              width="120"
-              show-overflow-tooltip
-            >
+            <el-table-column label="合同 / 编号" min-width="160">
               <template #default="{ row }">
-                <span v-if="row.businessCategory">{{
-                  row.businessCategory.name
-                }}</span>
-                <span v-else style="color: #c0c4cc">-</span>
+                <router-link class="contract-title" :to="`/contracts/${row.id}`" :title="row.title">{{ row.title }}</router-link>
+                <small>{{ row.contract_number }}</small>
               </template>
             </el-table-column>
-            <el-table-column label="财务状况" width="280">
+            <el-table-column label="客户 / 负责人" min-width="155">
+              <template #default="{ row }">{{ row.customer?.name }}<small>负责人：{{ row.project_owner || '未填写' }}</small><small>{{ row.businessCategory?.name }}</small></template>
+            </el-table-column>
+            <el-table-column label="合同总额" align="right" min-width="108">
+              <template #default="{ row }"><strong>{{ formatCurrency(row.total_amount) }}</strong></template>
+            </el-table-column>
+            <el-table-column label="已开票" align="right" min-width="108">
               <template #default="{ row }">
-                <div class="financial-status-cell">
-                  <div class="financial-header">
-                    <span class="contract-amount"
-                      >¥{{ formatCurrency(row.total_amount) }}</span
-                    >
-                    <el-tag
-                      :type="getBillingStatusType(row.billingStatus)"
-                      size="small"
-                      round
-                    >
-                      {{ row.billingStatusText || "-" }}
-                    </el-tag>
-                  </div>
-                  <div class="financial-progress">
-                    <div class="progress-item">
-                      <span class="progress-label">开票</span>
-                      <span class="progress-value">
-                        ¥{{ formatCurrency(row.invoicedAmount || 0) }}
-                        <span class="progress-percent"
-                          >{{
-                            getInvoicePercent(
-                              row.invoicedAmount,
-                              row.total_amount,
-                            )
-                          }}%</span
-                        >
-                      </span>
-                    </div>
-                    <div class="progress-item">
-                      <span class="progress-label">合同已收</span>
-                      <span class="progress-value">
-                        ¥{{ formatCurrency(row.paidAmount || 0) }}
-                        <span class="progress-percent"
-                          >{{
-                            getPaymentPercent(row.paidAmount, row.total_amount)
-                          }}%</span
-                        >
-                      </span>
-                    </div>
-                  </div>
-                  <div
-                    class="financial-remaining"
-                    v-if="row.unpaidAmount > 0 || row.uninvoicedAmount > 0 || row.overpaidAmount > 0"
-                  >
-                    <span v-if="row.uninvoicedAmount > 0" class="remaining-tag"
-                      >未开 ¥{{ formatCurrency(row.uninvoicedAmount) }}</span
-                    >
-                    <span
-                      v-if="row.overpaidAmount > 0"
-                      class="remaining-tag"
-                      >超收 ¥{{ formatCurrency(row.overpaidAmount) }}</span
-                    >
-                    <span
-                      v-if="row.unpaidAmount > 0"
-                      class="remaining-tag remaining-danger"
-                      >未收 ¥{{ formatCurrency(row.unpaidAmount) }}</span
-                    >
-                  </div>
-                </div>
+                {{ formatCurrency(row.invoicedAmount) }}
+                <progress v-if="row.total_amount > 0" :value="row.invoicedAmount || 0" :max="row.total_amount"
+                  :aria-label="`开票率 ${getInvoicePercent(row.invoicedAmount, row.total_amount)}%`"
+                  :title="`开票率 ${getInvoicePercent(row.invoicedAmount, row.total_amount)}%`" />
               </template>
             </el-table-column>
-            <el-table-column prop="end_date" label="到期日" width="110" />
-            <el-table-column prop="status" label="履约状态" width="122">
+            <el-table-column label="票面待收" align="right" min-width="108">
+              <template #default="{ row }">
+                <span :class="{due: row.unpaidAmount > 0}">{{ formatCurrency(row.unpaidAmount) }}</span>
+                <small v-if="row.overpaidAmount">超收 {{ formatCurrency(row.overpaidAmount) }}</small>
+              </template>
+            </el-table-column>
+            <el-table-column label="财务状态" width="116">
+              <template #default="{ row }">
+                <el-tag :type="getBillingStatusType(row.billingStatus)" size="small">{{ row.billingStatusText || '-' }}</el-tag>
+                <small>已收 {{ getPaymentPercent(row.paidAmount, row.total_amount) }}%</small>
+              </template>
+            </el-table-column>
+            <el-table-column prop="status" label="履约 / 到期日" width="125">
               <template #default="{ row }">
                 <el-tag :type="getStatusType(row.lifecycle_status || row.status)" size="small" round>{{
                   getStatusText(row.lifecycle_status || row.status)
                 }}</el-tag>
+                <small>{{ row.end_date || '—' }}</small>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="280" fixed="right">
+            <el-table-column label="操作" width="158" fixed="right">
               <template #default="{ row }">
                 <div class="action-group">
-                  <el-button size="small" @click="viewContract(row.id)"
+                  <el-button link size="small" @click="viewContract(row.id)"
                     >查看</el-button
                   >
-                  <el-button
+                  <el-button link
                     size="small"
                     type="primary"
                     @click="editContract(row.id)"
                     >编辑</el-button
                   >
                   <ContractRenewalButton :contract="row" size="small" plain />
-                  <el-button
+                  <el-button link
                     v-if="row.uninvoicedAmount > 0 && row.status === 'active'"
                     size="small"
                     type="warning"
                     @click="goToInvoice(row.id)"
                     >去开票</el-button
                   >
-                  <el-button
+                  <el-button link
                     v-if="row.unpaidAmount > 0 && row.invoicedAmount > 0"
                     size="small"
                     type="success"
                     @click="goToPayment(row.id)"
                     >去收款</el-button
                   >
-                  <el-button
+                  <el-button link
                     size="small"
                     type="danger"
                     @click="deleteContract(row.id)"
@@ -371,9 +292,8 @@ const handleViewModeChange = (mode: "table" | "card") => {
 
 
 // 格式化货币
-const formatCurrency = (amount: number) => {
-  return new Intl.NumberFormat("zh-CN").format(amount || 0);
-};
+const currency = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const formatCurrency = (amount: number) => currency.format(amount || 0);
 
 const getInvoicePercent = (invoicedAmount: number, totalAmount: number) => {
   if (!totalAmount || totalAmount === 0) return "0";
@@ -545,275 +465,26 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.page-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: var(--spacing-6);
-  padding-bottom: var(--spacing-4);
-  border-bottom: 1px solid var(--color-border-lighter);
-}
-
-.page-header-text {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-1);
-}
-
-.page-title {
-  font-size: var(--font-size-2xl);
-  font-weight: var(--font-weight-semibold);
-  color: var(--color-text-primary);
-  margin: 0;
-  line-height: var(--line-height-tight);
-}
-
-.page-subtitle {
-  font-size: var(--font-size-sm);
-  color: var(--color-text-muted);
-  margin: 0;
-}
-
-.load-more-status {
-  text-align: center;
-  padding: var(--spacing-5) 0;
-  color: var(--color-text-muted);
-  font-size: var(--font-size-sm);
-}
-
-.table-infinite-container {
-  overflow-y: auto;
-  max-height: calc(100vh - 280px);
-}
-
-.table-toolbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: var(--spacing-5);
-  flex-wrap: wrap;
-  gap: var(--spacing-3);
-}
-
-.table-search {
-  display: flex;
-  gap: var(--spacing-3);
-  flex-wrap: wrap;
-  align-items: center;
-  flex: 1;
-  min-width: 0;
-}
-
-.filter-group {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-}
-
-.filter-label {
-  font-size: var(--font-size-xs);
-  color: var(--color-text-muted);
-  font-weight: var(--font-weight-medium);
-  white-space: nowrap;
-}
-
-.view-switcher {
-  display: flex;
-  align-items: center;
-  flex-shrink: 0;
-}
-
-:deep(.el-segmented) {
-  --el-segmented-bg-color: var(--color-bg-hover);
-  --el-segmented-item-selected-bg-color: var(--color-bg-container);
-  --el-segmented-item-selected-color: var(--color-primary);
-  --el-segmented-item-color: var(--color-text-muted);
-  border-radius: var(--radius-full);
-}
-
-:deep(.el-segmented__item) {
-  border-radius: var(--radius-full);
-}
-
-/* 表格财务数据 */
-:deep(.el-table) {
-  --el-table-border-color: var(--color-border-lighter);
-  --el-table-header-bg-color: var(--color-bg-hover);
-  --el-table-header-text-color: var(--color-text-secondary);
-  --el-table-text-color: var(--color-text-regular);
-  --el-table-row-hover-bg-color: var(--color-bg-hover);
-}
-
-:deep(.el-table th.el-table__cell) {
-  font-weight: var(--font-weight-semibold);
-  font-size: var(--font-size-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.financial-status-cell {
-  padding: var(--spacing-2) var(--spacing-3);
-  border-radius: var(--radius-base);
-  background: var(--color-bg-hover);
-  border: 1px solid var(--color-border-lighter);
-}
-
-.financial-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: var(--spacing-2);
-}
-
-.contract-amount {
-  font-size: var(--font-size-base);
-  font-weight: var(--font-weight-semibold);
-  color: var(--color-text-primary);
-  font-variant-numeric: tabular-nums;
-  font-feature-settings: "tnum";
-}
-
-.financial-progress {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-1);
-}
-
-.progress-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: var(--font-size-xs);
-}
-
-.progress-label {
-  color: var(--color-text-muted);
-  font-weight: var(--font-weight-medium);
-}
-
-.progress-value {
-  color: var(--color-text-regular);
-  font-variant-numeric: tabular-nums;
-  font-feature-settings: "tnum";
-}
-
-.progress-percent {
-  font-size: 11px;
-  color: var(--color-text-muted);
-  margin-left: var(--spacing-1);
-}
-
-.financial-remaining {
-  display: flex;
-  gap: var(--spacing-2);
-  margin-top: var(--spacing-2);
-  padding-top: var(--spacing-2);
-  border-top: 1px dashed var(--color-border-base);
-}
-
-.remaining-tag {
-  font-size: var(--font-size-xs);
-  color: var(--color-text-muted);
-  font-variant-numeric: tabular-nums;
-  font-feature-settings: "tnum";
-}
-
-.remaining-danger {
-  color: var(--color-danger);
-  font-weight: var(--font-weight-medium);
-}
-
-.action-group {
-  display: flex;
-  gap: var(--spacing-1);
-  flex-wrap: wrap;
-}
-
-.contracts-grid {
-  display: grid;
-  gap: var(--spacing-4);
-  padding: 0 clamp(10px, 1.4vw, 20px) 18px;
-  align-items: start;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 335px), 1fr));
-}
-
-
-@media (min-width: 1280px) {
-  .contracts-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 0 12px 14px; }
-  .table-container:has(.contracts-grid) .table-toolbar { margin-bottom: 12px; padding: 10px 12px; }
-}
-@media (min-width: 1740px) {
-  .contracts-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-}
-@media (min-width: 2200px) {
-  .contracts-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-}
-
-/* 卡片空状态 */
-.card-empty-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: var(--spacing-16) var(--spacing-5);
-  grid-column: 1 / -1;
-  color: var(--color-text-muted);
-}
-
-.empty-icon {
-  font-size: var(--font-size-4xl);
-  margin-bottom: var(--spacing-4);
-  opacity: 0.5;
-}
-
-.empty-text {
-  font-size: var(--font-size-base);
-  color: var(--color-text-muted);
-  margin-bottom: var(--spacing-5);
-}
-
-/* 窄屏适配 */
-@media (max-width: 767px) {
-  .page-header {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: var(--spacing-3);
-  }
-
-  .table-toolbar {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .table-search {
-    flex-direction: column;
-    align-items: stretch;
-    width: 100%;
-    gap: var(--spacing-2);
-  }
-
-  .table-search :deep(.el-input),
-  .table-search :deep(.el-select) {
-    width: 100% !important;
-  }
-
-  .filter-group {
-    width: 100%;
-    flex-wrap: wrap;
-  }
-
-  .filter-group :deep(.el-segmented) {
-    flex: 1;
-    overflow-x: auto;
-  }
-
-  .filter-group :deep(.el-segmented__group) {
-    width: max-content;
-    min-width: 100%;
-  }
-
-  .view-switcher {
-    justify-content: center;
-  }
-}
+.table-toolbar, .table-search { display:flex; flex-wrap:wrap; gap:12px; align-items:center; }
+.table-toolbar { margin-bottom:18px; justify-content:space-between; }
+.table-search > * { max-width:100%; }
+.table-search .el-button { margin:0; }
+.table-infinite-container { overflow:auto; max-height:max(360px, calc(100vh - 330px)); }
+.load-more-status { text-align:center; color:var(--color-text-secondary); font-size:13px; }
+.el-table :deep(.cell) { overflow-wrap:anywhere; word-break:normal; padding:0 8px; font-variant-numeric:tabular-nums; }
+.contract-title { color: var(--color-primary); font-weight: 600; text-decoration: none; }
+.contract-title:hover { text-decoration: underline; }
+.el-table progress { display: block; margin: 6px 0 0 auto; width: 88px; max-width: 100%; height: 6px; accent-color: var(--color-primary); }
+.view-switcher { flex-shrink: 0; }
+small { display:block; color:var(--color-text-secondary); font-size:12px; }
+.page-subtitle { color:var(--color-text-secondary); font-size:14px; margin:6px 0 0; }
+.table-toolbar, .table-infinite-container { background: var(--color-bg-container); border: 1px solid var(--color-border-base); border-radius: 14px; padding:16px; }
+.table-search .el-select { width:140px; }
+.contracts-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr)); gap:16px; max-height:max(440px,calc(100vh - 295px)); overflow:auto; }
+.action-group { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+.action-group :deep(.el-button) { margin:0; padding:3px; }
+.card-empty-state { text-align:center; grid-column:1/-1; padding:36px; }
+.empty-text { margin-bottom:14px; }
+.el-table strong { color:var(--color-text-primary); }
+.el-table .due { color:var(--el-color-warning-dark-2); }
 </style>

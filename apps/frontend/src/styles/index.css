@@ -39,6 +39,22 @@ textarea {
 }
 
 /* ==================== 布局系统 Layout System ==================== */
+.ledger-brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  font-size: 18px;
+  line-height: 1.4;
+  font-weight: 700;
+  color: var(--color-text-primary);
+  white-space: nowrap;
+}
+
+.ledger-brand img {
+  width: 33px;
+  height: 33px;
+}
+
 .layout-container {
   height: 100vh;
   display: flex;
@@ -47,7 +63,6 @@ textarea {
 
 .layout-header {
   background: var(--color-bg-container);
-  box-shadow: var(--shadow-base);
   z-index: var(--z-index-sticky);
 }
 
@@ -58,16 +73,12 @@ textarea {
 }
 
 .layout-sidebar {
-  width: 250px;
   background: var(--color-bg-container);
-  box-shadow: var(--shadow-base);
   overflow-y: auto;
-  transition: var(--transition-transform);
 }
 
 .layout-main {
   flex: 1;
-  padding: var(--spacing-5);
   overflow-y: auto;
   background: var(--color-bg-page);
 }
@@ -83,17 +94,18 @@ textarea {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: var(--spacing-6);
-  padding-bottom: var(--spacing-4);
-  border-bottom: 1px solid var(--color-border-lighter);
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: var(--spacing-5);
 }
 
 .page-title {
-  font-size: var(--font-size-2xl);
-  font-weight: var(--font-weight-semibold);
-  color: var(--color-text-primary);
+  font-size: 28px;
+  line-height: 1.3;
+  font-weight: var(--font-weight-bold);
+  color: #112541;
   margin: 0;
-  letter-spacing: -0.02em;
+  letter-spacing: .05px;
 }
 
 .page-description {
@@ -463,14 +475,6 @@ textarea {
 
 /* ==================== 响应式设计 Responsive Design ==================== */
 @media (max-width: 768px) {
-  .layout-sidebar {
-    width: 200px;
-  }
-
-  .layout-main {
-    padding: var(--spacing-4);
-  }
-
   .page-container {
     padding: 0;
   }

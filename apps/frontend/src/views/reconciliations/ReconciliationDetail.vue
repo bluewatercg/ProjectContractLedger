@@ -26,11 +26,12 @@
       </section>
       <div class="columns">
         <section class="panel summary">
-          <h3>本笔核对</h3>
+          <h3>本笔核对 <router-link :to="`/payments/${row.id}`">查看收款</router-link></h3>
           <dl>
             <div><dt>到账日期</dt><dd>{{ dateText(row.payment_date) }}</dd></div>
             <div><dt>银行流水号</dt><dd>{{ row.reference_number || '—' }}</dd></div>
             <div><dt>实际付款方</dt><dd>{{ row.payer_name || '—' }}</dd></div>
+            <div><dt>提交人</dt><dd>{{ row.submitter || '—' }}</dd></div>
             <div><dt>收款备注</dt><dd>{{ row.notes || '—' }}</dd></div>
             <div><dt>核对备注</dt><dd>{{ row.check_notes || '—' }}</dd></div>
             <div><dt>审批意见</dt><dd>{{ row.review_notes || '—' }}</dd></div>
@@ -139,21 +140,28 @@ watch([() => route.params.id, isPayment, () => kit.currentKitId], load, { immedi
 <style scoped>
 .detail { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .page-header { margin: 0; flex-wrap: wrap; gap: 12px; }
-.panel { background: white; border: 1px solid var(--color-border-light); border-radius: 12px; }
+.panel { background: white; border: 1px solid var(--color-border-base); border-radius: 14px; }
+.page-title, .buttons { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.buttons .el-button { margin: 0; }
+h3 { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+h3 a { font-size: 14px; font-weight: 400; }
+.overview > div + div { border-left: 1px solid var(--color-border-base); }
+.overview > div:last-child strong { color: #a96107; }
+:deep(.el-table .cell) { white-space: normal; overflow-wrap: anywhere; word-break: normal; }
 .summary { padding: 20px; min-width: 0; }
 .overview { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); font-size: 13px; color: var(--color-text-secondary); overflow: hidden; }
 .overview > div { padding: 22px; }
-.overview > div:first-child { background: #f4f2ff; }
+.overview > div:first-child { background: radial-gradient(ellipse at 70% -30%, #f6f5ff 68%, #eeeaff 69%, white 96%); }
 strong { display: block; font-size: 21px; margin: 10px 0; color: var(--color-text-primary); }
 .columns { display: grid; gap: 16px; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
 h3 { margin: 0 0 18px; font-size: 16px; }
-dl { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-bottom: 20px; }
+dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-bottom: 20px; }
 dt { color: var(--color-text-secondary); font-size: 13px; }
 dd { margin: 6px 0 0; white-space: pre-line; }
 a { color: #543bf5; text-decoration: none; }
 .el-descriptions { margin: 18px 0; white-space: pre-line; }
 @media (max-width: 860px) {
-  .overview { grid-template-columns: 1fr 1fr; }
+  .overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .overview > div { padding: 12px; }
   .columns { grid-template-columns: minmax(0, 1fr); }
   strong { font-size: 17px; }

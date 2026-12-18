@@ -46,7 +46,7 @@
           </template>
           <el-button native-type="submit" type="primary">查询</el-button>
           <el-button link type="primary" @click="reset">重置</el-button>
-          <small>最新到账优先</small>
+          <small v-if="!selecting">最新到账优先</small>
         </form>
         <el-alert v-if="failed" type="error" title="加载失败，请重试" :closable="false">
           <el-button link type="primary" @click="load">重新加载</el-button>
@@ -72,9 +72,9 @@
             <template #default="{ row }">{{ row.payer_name || '—' }}<small>{{ row.reference_number || '—' }}</small></template>
           </el-table-column>
           <el-table-column label="到账金额（元）" min-width="134" align="right"><template #default="{ row }"><b>{{ money(row.amount) }}</b></template></el-table-column>
-          <el-table-column label="关联业务" min-width="130">
+          <el-table-column :label="selecting ? '关联发票 / 合同' : '关联业务'" min-width="130">
             <template #default="{ row }">
-              {{ contracts(row) }}<small>{{ invoices(row) }}</small>
+              {{ selecting ? invoices(row) : contracts(row) }}<small>{{ selecting ? contracts(row) : invoices(row) }}</small>
             </template>
           </el-table-column>
           <el-table-column v-if="selecting" label="发票收款情况" min-width="145">
@@ -90,7 +90,7 @@
             <el-table-column label="核对状态" width="100"><template #default="{ row }"><CheckStatus :status="row.check_status" /></template></el-table-column>
             <el-table-column label="审批情况" min-width="110"><template #default="{ row }">{{ approvalText(row) }}</template></el-table-column>
           </template>
-          <el-table-column label="操作" fixed="right" width="125">
+          <el-table-column label="操作" fixed="right" width="116">
             <template #default="{ row }">
               <el-button link type="primary" @click="router.push(`/reconciliations/${row.id}?payment=1`)">查看</el-button>
               <el-button v-if="canSubmit(row)" link type="primary" @click="dialog = [row]">{{ row.check_status === 'rejected' ? '重提' : '核对' }}</el-button>
@@ -258,7 +258,11 @@ small { display: block; font-size: 12px; color: var(--color-text-secondary); mar
 .filters .el-select { width: 142px; }
 .filters small { margin-left: auto; }
 .body, .progress { padding: 18px 20px; }
-.body .el-table { border: 1px solid var(--color-border-light); border-radius: 9px; font-size: 13px; }
+.body .el-table { font-size: 13px; }
+.body :deep(.el-table .cell) { white-space: normal; overflow-wrap: anywhere; word-break: normal; }
+.checks { min-width: 0; overflow-wrap: anywhere; }
+.page-title { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.el-pagination { overflow-x: auto; }
 .body :deep(.el-table td.el-table__cell) { padding: 11px 0; }
 .body :deep(.el-table th.el-table__cell) { background: var(--color-bg-page); }
 .el-pagination { display: flex; justify-content: flex-end; flex-wrap: wrap; margin-top: 18px; gap: 5px; }

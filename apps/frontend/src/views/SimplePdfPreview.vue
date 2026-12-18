@@ -1,8 +1,8 @@
 <template>
   <div class="simple-pdf-preview-page">
     <div class="preview-header">
-      <h3>PDF 预览</h3>
-      <el-button @click="closePreview" type="primary" size="small">
+      <h3>{{ attachmentType === 'invoice' ? '发票附件' : '合同附件' }} · PDF 预览</h3>
+      <el-button @click="closePreview" type="primary">
         关闭预览
       </el-button>
     </div>
@@ -68,7 +68,7 @@ const closePreview = () => {
   padding: 0;
   display: flex;
   flex-direction: column;
-  background-color: #f5f5f5;
+  background-color: #e9edf5;
 }
 
 .preview-header {
@@ -78,20 +78,23 @@ const closePreview = () => {
   padding: 16px 24px;
   background-color: white;
   border-bottom: 1px solid #e4e7ed;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
 .preview-header h3 {
   margin: 0;
-  color: #303133;
+  color: var(--color-text-primary);
   font-size: 18px;
   font-weight: 600;
 }
 
 .preview-content {
   flex: 1;
-  margin: 16px;
-  height: calc(100vh - 120px);
+  min-height: 0;
+  width: 100%;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .error-container {

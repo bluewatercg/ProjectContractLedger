@@ -8,29 +8,21 @@
       </el-button>
     </div>
 
-    <div class="table-container">
-      <div class="table-toolbar">
-        <div class="table-search">
+    <div class="invoice-sheet">
+      <div class="invoice-toolbar">
+        <div class="invoice-search">
           <ContractSelect
             v-model="contractFilter"
             placeholder="选择合同筛选（支持搜索）"
-            width="250px"
+            width="min(260px, 100%)"
             @change="handleContractFilter"
           />
-          <el-select
-            v-model="statusFilter"
-            placeholder="状态筛选"
-            style="width: 120px"
-            @change="handleFilter"
-          >
-            <el-option label="全部" value="" />
-            <el-option label="草稿" value="draft" />
-            <el-option label="已开票" value="sent" />
-            <el-option label="已支付" value="paid" />
-            <el-option label="逾期" value="overdue" />
-            <el-option label="已作废" value="cancelled" />
-            <el-option label="坏账" value="bad_debt" />
-          </el-select>
+          <el-radio-group v-model="statusFilter" aria-label="发票状态" @change="handleFilter">
+            <el-radio-button v-for="status in ['', 'draft', 'sent', 'paid', 'overdue', 'cancelled', 'bad_debt']" :key="status" :value="status">
+              {{ status === 'paid' ? '已结清' : status ? getStatusText(status) : '全部' }}
+            </el-radio-button>
+          </el-radio-group>
+          <span>共 {{ total }} 张</span>
         </div>
       </div>
 
@@ -47,38 +39,42 @@
         :infinite-scroll-disabled="disabled"
       >
         <el-table :data="invoices" style="width: 100%">
-          <el-table-column prop="invoice_number" label="发票编号" width="150" />
-          <el-table-column prop="contract.title" label="合同标题" />
-          <el-table-column prop="contract.customer.name" label="客户名称" />
-          <el-table-column prop="total_amount" label="发票金额" width="120">
+          <el-table-column label="发票编号" min-width="130">
+            <template #default="{ row }"><router-link :to="`/invoices/${row.id}`">{{ row.invoice_number }}</router-link></template>
+          </el-table-column>
+          <el-table-column label="合同 / 客户" min-width="185">
             <template #default="{ row }">
-              ¥{{ formatCurrency(row.total_amount) }}
+              <span class="contract-title" :title="row.contract?.title">{{ row.contract?.title || '—' }}</span>
+              <div class="customer">{{ row.contract?.customer?.name || '—' }}</div>
             </template>
           </el-table-column>
+          <el-table-column label="票面金额" min-width="150" align="right">
+            <template #default="{ row }">¥{{ formatCurrency(row.total_amount) }}</template>
+          </el-table-column>
           <el-table-column prop="issue_date" label="开票日期" width="120" />
-          <el-table-column prop="due_date" label="到期日期" width="120" />
+          <el-table-column prop="due_date" label="收款到期日" width="120" />
           <el-table-column prop="status" label="状态" width="100">
             <template #default="{ row }">
               <el-tag :type="getStatusType(row.status)">
-                {{ getStatusText(row.status) }}
+                {{ row.status === 'paid' ? '已结清' : getStatusText(row.status) }}
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="280">
+          <el-table-column label="操作" width="202" fixed="right">
             <template #default="{ row }">
-              <el-button size="small" @click="viewInvoice(row.id)"
+              <el-button link type="primary" @click="viewInvoice(row.id)"
                 >查看</el-button
               >
               <el-button
                 v-if="row.status !== 'cancelled'"
-                size="small"
+                link
                 type="primary"
                 @click="editInvoice(row.id)"
                 >编辑</el-button
               >
               <el-button
                 v-if="row.status !== 'cancelled'"
-                size="small"
+                link
                 type="warning"
                 :disabled="!canVoidInvoice(row) || voidLoading"
                 :loading="voidLoading"
@@ -89,7 +85,7 @@
               </el-button>
               <el-button
                 v-if="row.status !== 'cancelled'"
-                size="small"
+                link
                 type="danger"
                 @click="deleteInvoice(row.id)"
                 >删除</el-button
@@ -138,9 +134,8 @@ watch(() => kitStore.currentKitId, () => {
 });
 
 // 格式化货币
-const formatCurrency = (amount: number) => {
-  return new Intl.NumberFormat("zh-CN").format(amount);
-};
+const currency = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const formatCurrency = (amount: number) => currency.format(amount);
 
 // 获取状态类型
 const getStatusType = (status: string) => {
@@ -352,9 +347,16 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.invoice-sheet { border: 1px solid var(--color-border-base); border-radius: 14px; background: var(--color-bg-container); min-width: 0; overflow-wrap: anywhere; overflow: hidden; }
+.invoice-search { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; padding: 18px 22px; color: var(--color-text-secondary); }
+.invoice-search > span { margin-left: auto; }
+.invoice-search :deep(.el-radio-button__inner) { padding-inline: 12px; }
+.invoice-sheet :deep(.cell) { white-space: normal; overflow-wrap: anywhere; padding: 0 10px; }
+.invoice-sheet a { color: var(--color-primary); font-weight: 600; }
+.customer { margin-top: 4px; font-size: 12px; color: var(--color-text-secondary); }
 .table-infinite-container {
   overflow-y: auto;
-  max-height: calc(100vh - 250px);
+  max-height: max(320px, calc(100vh - 280px));
 }
 
 .load-more-status {

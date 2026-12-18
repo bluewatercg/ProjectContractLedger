@@ -11,7 +11,8 @@
         </el-select>
       </div>
       <el-button type="primary" native-type="submit" :loading="loading">查询</el-button>
-      <el-button text @click="reset">重置</el-button>
+      <el-button @click="reset">重置</el-button>
+      <span v-if="!dirty" class="kit-name">{{ kit.currentKit?.name }}</span>
       <div class="actions">
         <el-button :disabled="locked" @click="print = true">打印</el-button>
         <el-dropdown :disabled="locked" @command="download">
@@ -22,20 +23,21 @@
         </el-dropdown>
       </div>
     </form>
-    <el-alert v-if="error || dirty" :type="error ? 'error' : 'warning'" :closable="false" :title="error || `条件已修改。上次查询：${range}。重新查询后可打印或导出。`" />
+    <el-alert show-icon v-if="error || dirty" :type="error ? 'error' : 'warning'" :closable="false" :title="error || `条件已修改，请重新查询。上次查询：${range}。重新查询后可打印或导出。`" />
     <div v-if="result || loading" v-loading="loading" :class="{ stale: dirty }">
-      <p class="basis">{{ range }} · 单位：元　{{ note }}</p>
       <component v-if="result" :is="views[kind]" :data="result" @open="forward" />
+      <p class="basis">{{ range }} · 单位：元　{{ note }}</p>
     </div>
     <PrintPreview v-if="!locked && print" v-model="print" :report-title="title" :date-range="range">
       <p>单位：元　{{ note }}</p>
       <component v-if="result" :is="views[kind]" :data="result" printing />
     </PrintPreview>
     <el-dialog v-model="failed" title="报表导出失败" width="min(92vw, 500px)">
-      <strong>未生成 {{ formats[attempt] }} 文件</strong>
+      <strong class="failure">未生成 {{ formats[attempt] }} 文件</strong>
       <p>{{ failure }}　本次没有下载文件。筛选条件已保留，可重试或更换格式。</p>
-      <p>{{ title }} · {{ kit.currentKit?.name }} · {{ range }}</p>
-      <el-select v-model="retryFormat" aria-label="导出格式">
+      <div class="export-scope"><b>报表</b><span>{{ title }} · {{ kit.currentKit?.name }}</span><b>范围</b><span>{{ range }}</span></div>
+      <label for="retry-format">导出格式</label>
+      <el-select id="retry-format" v-model="retryFormat" aria-label="导出格式">
         <el-option v-for="(name, key) in formats" :key="key" :label="name" :value="key" />
       </el-select>
       <template #footer>
@@ -145,12 +147,16 @@ async function download(format: Format) {
 
 <style scoped>
 .report-filter, label, .actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.report-filter { padding: 16px 18px; border-radius: 0 0 12px 12px; background: var(--el-bg-color); font-size: 14px; }
 .report-filter :deep(.el-date-editor) { width: min(270px,100%); box-sizing: border-box; }
 .group-by-filter { width: 150px; }
 .sr-only { position: absolute; clip-path: inset(50%); }
-.actions { margin-left: auto; }
+.failure { color: var(--el-color-danger); font-size: 17px; }
+.export-scope { display: grid; grid-template-columns: auto 1fr; gap: 12px; padding: 16px; margin: 16px 0; background: #f6f7fc; border-radius: 10px; overflow-wrap: anywhere; }
+.export-scope span { text-align: right; }
+.export-scope + label { margin-bottom: 8px; }
+.financial-report .report-filter { margin-bottom: 20px; }
+.basis { padding: 12px 16px; background: #edf2fc; border-radius: 10px; overflow-wrap: anywhere; }
 .basis { font-size: 13px; color: var(--el-text-color-regular); line-height: 1.7; }
-.el-alert { margin-top: 14px; }
+.el-alert { margin: 16px 0; }
 label { min-width: 0; }
 </style>

@@ -2,8 +2,8 @@
   <section class="relation-panel">
     <div class="relation-header">
       <div>
-        <h3>续签关系</h3>
-        <p>{{ relationText }}</p>
+        <h3>合同时间线</h3>
+        <p v-if="timeline && timeline.items.length > 1">{{ relationText }} · {{ timeline.items.length }} 份合同</p>
       </div>
       <el-tag v-if="timeline?.hasBrokenLink || timeline?.hasCycle" type="warning">
         关系需检查
@@ -75,14 +75,6 @@ const handleView = (id: number) => {
 </script>
 
 <style scoped>
-.relation-panel {
-  margin-top: 24px;
-  padding: 16px;
-  border: 1px solid #e4e7ed;
-  border-radius: 8px;
-  background: #fff;
-}
-
 .relation-header {
   display: flex;
   justify-content: space-between;
@@ -90,15 +82,16 @@ const handleView = (id: number) => {
   margin-bottom: 12px;
 }
 
+.relation-header > div { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
 .relation-header h3 {
   margin: 0;
-  font-size: 18px;
-  color: #303133;
+  font-size: 16px;
+  color: var(--color-text-primary);
 }
 
 .relation-header p {
-  margin: 6px 0 0;
-  color: #606266;
+  margin: 0; overflow-wrap: anywhere;
+  color: var(--color-text-secondary);
   font-size: 13px;
 }
 

@@ -2,9 +2,10 @@
   <div class="attachment-list">
     <div class="list-header">
       <h4>附件列表</h4>
-      <span class="attachment-count">{{ attachments.length }} 个文件</span>
+      <span class="attachment-count">共 {{ attachments.length }} 个文件</span>
     </div>
 
+    <slot />
     <div v-if="loading" class="loading-container">
       <el-skeleton :rows="3" animated />
     </div>
@@ -43,7 +44,7 @@
         <div class="file-actions">
           <el-button
             type="primary"
-            size="small"
+            link
             :icon="Download"
             @click="downloadFile(attachment)"
           >
@@ -51,8 +52,8 @@
           </el-button>
           <el-button
             v-if="showPreview(attachment.file_name)"
-            type="info"
-            size="small"
+            type="primary"
+            link
             :icon="View"
             @click="previewFile(attachment)"
           >
@@ -61,7 +62,7 @@
           <el-button
             v-if="!props.readOnly"
             type="danger"
-            size="small"
+            link
             :icon="Delete"
             @click="deleteFile(attachment)"
             :disabled="deleting"
@@ -227,102 +228,15 @@ defineExpose({
 </script>
 
 <style scoped>
-.attachment-list {
-  width: 100%;
-}
-
-.list-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 16px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid #ebeef5;
-}
-
-.list-header h4 {
-  margin: 0;
-  color: #303133;
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.attachment-count {
-  color: #909399;
-  font-size: 12px;
-}
-
-.loading-container,
-.empty-container {
-  padding: 20px;
-}
-
-.attachment-items {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.attachment-item {
-  display: flex;
-  align-items: center;
-  padding: 12px;
-  border: 1px solid #ebeef5;
-  border-radius: 6px;
-  background-color: #fafafa;
-  transition: all 0.3s;
-}
-
-.attachment-item:hover {
-  background-color: #f5f7fa;
-  border-color: #c6e2ff;
-}
-
-.file-icon {
-  margin-right: 12px;
-  color: #409eff;
-}
-
-.file-info {
-  flex: 1;
-  min-width: 0;
-}
-
-.file-name {
-  font-size: 14px;
-  font-weight: 500;
-  color: #303133;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  margin-bottom: 4px;
-}
-
-.file-meta {
-  display: flex;
-  gap: 16px;
-  font-size: 12px;
-  color: #909399;
-}
-
-.file-actions {
-  display: flex;
-  gap: 8px;
-  margin-left: 12px;
-}
-
-.preview-container {
-  text-align: center;
-}
-
-.preview-image {
-  max-width: 100%;
-  max-height: 70vh;
-  object-fit: contain;
-}
-
-.preview-pdf {
-  width: 100%;
-  height: 70vh;
-}
+.list-header, .attachment-item, .file-actions, .file-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.list-header { margin: 16px 0; }
+h4 { margin: 0; font-size: 16px; }
+.attachment-count, .file-meta { font-size: 13px; color: var(--color-text-secondary); }
+.attachment-item { border-bottom: 1px solid var(--color-border-base); padding: 18px 6px; }
+.file-icon { color: var(--color-primary); }
+.file-info { display: flex; flex: 1 1 280px; gap: 10px 18px; flex-wrap: wrap; overflow-wrap: anywhere; }
+.file-name { flex: 1 1 220px; font-weight: 500; }
+.file-meta { gap: 8px 24px; }
+.file-actions { margin-left: auto; }
+.file-actions :deep(.el-button) { margin: 0; }
 </style>

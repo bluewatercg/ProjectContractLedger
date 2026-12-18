@@ -1,16 +1,15 @@
 <template>
   <div class="not-found-container">
-    <div class="not-found-content">
-      <div class="not-found-icon">
-        <el-icon size="120"><Warning /></el-icon>
-      </div>
-      <h1 class="not-found-title">404</h1>
-      <p class="not-found-message">抱歉，您访问的页面不存在</p>
-      <div class="not-found-actions">
-        <el-button type="primary" @click="goHome">返回首页</el-button>
-        <el-button @click="goBack">返回上页</el-button>
-      </div>
-    </div>
+    <header class="ledger-brand"><img src="/ledger.svg" alt="">客户合同管理系统</header>
+    <main>
+      <div aria-label="404">4<span>0</span>4</div>
+      <h1>找不到此页面</h1>
+      <p>页面可能已移动或链接有误，请返回工作台继续操作。</p>
+      <nav>
+        <el-button @click="goBack"><el-icon><Back /></el-icon>返回上页</el-button>
+        <el-button type="primary" @click="goHome"><el-icon><House /></el-icon>返回首页</el-button>
+      </nav>
+    </main>
   </div>
 </template>
 
@@ -29,43 +28,13 @@ const goBack = () => {
 </script>
 
 <style scoped>
-.not-found-container {
-  height: 100vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: #f5f5f5;
-}
-
-.not-found-content {
-  text-align: center;
-  padding: 40px;
-  background: white;
-  border-radius: 12px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
-}
-
-.not-found-icon {
-  color: #e6a23c;
-  margin-bottom: 24px;
-}
-
-.not-found-title {
-  font-size: 72px;
-  font-weight: 600;
-  color: #333;
-  margin-bottom: 16px;
-}
-
-.not-found-message {
-  font-size: 18px;
-  color: #666;
-  margin-bottom: 32px;
-}
-
-.not-found-actions {
-  display: flex;
-  gap: 16px;
-  justify-content: center;
-}
+.not-found-container { min-height: 100vh; display: grid; grid-template-rows: 68px 1fr; }
+header { padding: 0 26px; background: white; border-bottom: 1px solid var(--color-border-base); }
+main { display: grid; place-items: center; align-content: center; gap: 18px; padding: 24px; text-align: center; }
+main div { font: 700 136px/1 Arial, sans-serif; letter-spacing: -7px; color: #e4dffe; }
+main span { color: var(--color-primary); }
+h1 { font-size: 25px; }
+p { color: var(--color-text-secondary); }
+nav { margin-top: 16px; }
+.el-icon { margin-right: 7px; }
 </style>
