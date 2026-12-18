@@ -1,11 +1,12 @@
 import { Provide, Inject } from '@midwayjs/core';
 import { InjectEntityModel, InjectDataSource } from '@midwayjs/typeorm';
 import { Repository, DataSource, EntityManager, In } from 'typeorm';
-import { invoiceSummary, issuedInvoice } from '../utils/invoice-summary';
+import { cents, invoiceSummary, issuedInvoice } from '../utils/invoice-summary';
 import { Invoice } from '../entity/invoice.entity';
 import { Contract } from '../entity/contract.entity';
 import { Customer } from '../entity/customer.entity';
-import { Payment } from '../entity/payment.entity';
+import { InvoiceReceipt } from '../entity/invoice-receipt.entity';
+import { InvoicePlanAllocation } from '../entity/invoice-plan-allocation.entity';
 import { InvoicePaymentAllocation } from '../entity/invoice-payment-allocation.entity';
 import {
   CreateInvoiceDto,
@@ -94,10 +95,9 @@ export class InvoiceService {
       // 生成发票编号
       const invoiceNumber = await this.generateInvoiceNumber();
 
-      // 计算税额和总额
       const { amount, tax_rate = 0 } = createInvoiceDto;
-      const tax_amount = amount * (tax_rate / 100);
-      const total_amount = amount + tax_amount;
+      const tax_amount = Math.round(cents(amount) * Number(tax_rate) / 100) / 100;
+      const total_amount = (cents(amount) + cents(tax_amount)) / 100;
 
       const { plan_allocations, ...invoiceFields } = createInvoiceDto;
 
@@ -230,7 +230,7 @@ export class InvoiceService {
 
     const invoice = await this.invoiceRepository.findOne({
       where: whereCondition,
-      relations: ['contract', 'contract.customer', 'payments'],
+      relations: ['contract', 'contract.customer', 'contract.invoice_plans', 'plan_allocations', 'payments'],
     });
 
     if (!invoice) {
@@ -289,15 +289,16 @@ export class InvoiceService {
         return null;
       }
       if (invoice.status === 'cancelled') throw new Error('已作废发票不可编辑');
-      if (updateInvoiceDto.contract_id !== undefined) {
-        const contract = await manager.findOne(Contract, {
-          where: { id: updateInvoiceDto.contract_id, kit_id: kitId },
-        });
-        if (!contract) throw new Error('合同不存在或不属于当前套账');
+      if (updateInvoiceDto.contract_id !== undefined && updateInvoiceDto.contract_id !== invoice.contract_id) {
+        throw new Error('请在原合同下编辑发票');
+      }
+      const { plan_allocations, ...fields } = updateInvoiceDto;
+      if (plan_allocations !== undefined && !Array.isArray(plan_allocations)) {
+        throw new Error('分摊数据格式不正确');
       }
 
       // 处理日期字段
-      const updateData = { ...updateInvoiceDto } as any;
+      const updateData = { ...fields } as any;
       if (updateData.issue_date) {
         updateData.issue_date = DateUtil.parseDate(
           updateData.issue_date
@@ -312,24 +313,36 @@ export class InvoiceService {
         updateData.amount !== undefined ||
         updateData.tax_rate !== undefined
       ) {
-        const amount = updateData.amount ?? invoice.amount;
-        const tax_rate = updateData.tax_rate ?? invoice.tax_rate;
-        const tax_amount = amount * (tax_rate / 100);
-        const total_amount = amount + tax_amount;
-
-        updateData.tax_amount = tax_amount;
-        updateData.total_amount = total_amount;
+        const amount = cents(updateData.amount ?? invoice.amount);
+        const tax = Math.round(amount * Number(updateData.tax_rate ?? invoice.tax_rate) / 100);
+        updateData.tax_amount = tax / 100;
+        updateData.total_amount = (amount + tax) / 100;
+      }
+      if (updateData.total_amount !== undefined && cents(updateData.total_amount) !== cents(invoice.total_amount)) {
+        if (plan_allocations === undefined) {
+          const allocated = await manager.sum(InvoicePlanAllocation, 'allocated_amount', { invoice_id: id, kit_id: kitId });
+          if (cents(allocated) > cents(updateData.total_amount)) {
+            throw new Error('发票总额不能低于已分摊金额，请先调整分摊');
+          }
+        }
+        const received = await manager.sum(InvoiceReceipt, 'amount', { invoice_id: id, kit_id: kitId, status: 'completed' });
+        if (cents(received) + cents(invoice.bad_debt_amount) > cents(updateData.total_amount)) {
+          throw new Error('发票总额不能低于已收款和坏账合计');
+        }
+        if (received && invoice.status !== 'bad_debt') {
+          updateData.status = cents(received) === cents(updateData.total_amount) ? 'paid' : 'sent';
+        }
       }
 
       Object.assign(invoice, updateData);
       const savedInvoice = await manager.save(invoice);
 
       // 分摊：若提交了 plan_allocations 则整体替换，否则金额或状态变化时重算
-      if (Array.isArray(updateData.plan_allocations)) {
+      if (plan_allocations !== undefined) {
         await this.invoicePlanAllocationService.replaceInvoiceAllocations(
           savedInvoice,
           kitId,
-          updateData.plan_allocations,
+          plan_allocations,
           manager
         );
       } else if (
@@ -380,8 +393,8 @@ export class InvoiceService {
       ) {
         throw new Error('请先撤销坏账处理后再作废');
       }
-      const paymentCount = await manager.count(Payment, {
-        where: { invoice_id: id, status: In(['pending', 'completed']) },
+      const paymentCount = await manager.count(InvoiceReceipt, {
+        where: { invoice_id: id, kit_id: kitId, status: In(['pending', 'completed']) },
       });
       if (invoice.status === 'paid' || paymentCount > 0) {
         throw new Error('发票存在已完成或待处理收款，请先处理收款记录');
@@ -425,6 +438,10 @@ export class InvoiceService {
       }
       if (invoice.status === 'cancelled')
         throw new Error('已作废发票不可删除，请保留审计记录');
+
+      if (await manager.countBy(InvoiceReceipt, { invoice_id: id, kit_id: kitId })) {
+        throw new Error('发票已关联收款，请先解除关联');
+      }
 
       // 记录涉及的计划，删除后需重算
       const affectedPlanIds =
@@ -578,7 +595,7 @@ export class InvoiceService {
     const status = hasAttachments ? 'sent' : 'draft';
     if (invoice.status === status) return;
     if (status === 'draft') {
-      const paid = await manager.sum(Payment, 'amount', {
+      const paid = await manager.sum(InvoiceReceipt, 'amount', {
         invoice_id: invoice.id,
         kit_id: invoice.kit_id,
         status: 'completed',

@@ -1,302 +1,162 @@
 <template>
   <div class="page-container">
     <div class="page-header">
-      <h2 class="page-title">支付管理</h2>
-      <el-button type="primary" @click="$router.push('/payments/create')">
-        <el-icon><Plus /></el-icon>
-        新建支付
-      </el-button>
+      <div>
+        <h2 class="page-title">收款管理</h2>
+        <p class="page-description">{{ kit.currentKit?.name }} · 本页已到账流水小计</p>
+      </div>
+      <div class="header-actions">
+        <el-button @click="filters.unallocated = true; search()">待分配</el-button>
+        <el-button type="primary" @click="router.push('/payments/create')">登记收款</el-button>
+      </div>
     </div>
-    
+    <ReceiptSummary :amount="summary.amount" :totals="summary.totals" label="本页到账" />
     <div class="table-container">
       <div class="table-toolbar">
         <div class="table-search">
-          <InvoiceSelect
-            v-model="invoiceFilter"
-            placeholder="选择发票筛选（支持搜索）"
-            width="250px"
-            @change="handleInvoiceFilter"
-          />
-          <el-select v-model="statusFilter" placeholder="状态筛选" style="width: 120px" @change="handleFilter">
-            <el-option label="全部" value="" />
-            <el-option label="待处理" value="pending" />
-            <el-option label="已完成" value="completed" />
-            <el-option label="失败" value="failed" />
+          <el-tag v-if="filters.contractId" closable @close="filters.contractId = undefined; search()">合同 #{{ filters.contractId }}</el-tag>
+          <el-input v-model="filters.keyword" clearable placeholder="付款方、收款编号或流水号" style="width: 230px" @keyup.enter="search" @clear="search" />
+          <el-select v-model="filters.unallocated" clearable placeholder="全部分配状态" @change="search">
+            <el-option label="待分配（含部分）" :value="true" />
           </el-select>
+          <el-select v-model="filters.checkStatus" clearable placeholder="全部核对状态" @change="search">
+            <el-option v-for="(label, key) in checks" :key="key" :value="key" :label="label" />
+          </el-select>
+          <InvoiceSelect :key="kit.currentKitId || 0" v-model="invoiceId" placeholder="发票筛选" width="160px" @change="(id: number | null) => { invoiceId = id; search() }" />
+          <el-select v-model="filters.status" clearable placeholder="到账状态" @change="search">
+            <el-option v-for="(label, key) in statusText" :key="key" :value="key" :label="label" />
+          </el-select>
+          <el-button type="primary" @click="search">查询</el-button>
+          <el-button link @click="reset">重置</el-button>
         </div>
       </div>
-      
-      <SkeletonLoader v-if="loading && currentPage === 1" type="table" :rows="10" :columns="10" />
-      <div v-else class="table-infinite-container" v-infinite-scroll="loadMore" :infinite-scroll-disabled="disabled">
-        <el-table
-          :data="payments"
-          style="width: 100%"
-      >
-        <el-table-column prop="id" label="支付ID" width="80" />
-        <el-table-column prop="invoice.invoice_number" label="发票编号" width="150" />
-        <el-table-column label="合同编号" width="140">
+      <el-table v-loading="loading" :data="payments" row-key="id">
+        <el-table-column label="收款编号 / 日期" width="145">
           <template #default="{ row }">
-            <el-link
-              v-if="row.invoice?.contract?.contract_number"
-              type="primary"
-              @click="viewContract(row.invoice.contract.id)"
-              :underline="false"
-            >
-              {{ row.invoice.contract.contract_number }}
-            </el-link>
-            <span v-else>-</span>
+            <el-link type="primary" @click="router.push(`/payments/${row.id}`)">PAY-{{ row.id }}</el-link>
+            <small>{{ row.payment_date?.slice(0, 10) }}</small>
           </template>
         </el-table-column>
-        <el-table-column prop="invoice.contract.title" label="合同标题" min-width="180" show-overflow-tooltip />
-        <el-table-column prop="invoice.contract.customer.name" label="客户名称" width="150" />
-        <el-table-column prop="amount" label="支付金额" width="120">
+        <el-table-column label="实际付款方 / 流水号" min-width="185">
+          <template #default="{ row }">{{ payerName(row) }}<small>{{ row.reference_number || methods[row.payment_method] }}</small></template>
+        </el-table-column>
+        <el-table-column label="到账金额" min-width="135" align="right">
+          <template #default="{ row }"><strong>{{ money(row.amount) }}</strong><small v-if="row.status !== 'completed'">{{ statusText[row.status] }}</small></template>
+        </el-table-column>
+        <el-table-column label="关联业务" min-width="160">
           <template #default="{ row }">
-            ¥{{ formatCurrency(row.amount) }}
+            <span v-if="!row.allocations?.length">未分配</span>
+            <template v-else>
+              <el-link type="primary" @click="router.push(`/contracts/${row.allocations[0].contract_id}`)">{{ row.allocations[0].contract?.contract_number || `合同 #${row.allocations[0].contract_id}` }}</el-link>
+              <small v-if="row.allocations.length > 1">共 {{ row.allocations.length }} 条分配</small>
+              <small v-else>{{ row.allocations[0].invoice?.invoice_number || (row.allocations[0].invoice_id ? `发票 #${row.allocations[0].invoice_id}` : '未关联发票') }}</small>
+            </template>
           </template>
         </el-table-column>
-        <el-table-column prop="payment_date" label="支付日期" width="120">
+        <el-table-column label="待分配" min-width="134" align="right">
           <template #default="{ row }">
-            {{ formatDate(row.payment_date) }}
+            <strong :class="{ pending: row.remaining > 0 }">{{ money(row.remaining) }}</strong>
+            <small v-if="row.remaining && row.reminder_date">{{ row.reminder_date.slice(0, 10) }} 提醒</small>
           </template>
         </el-table-column>
-        <el-table-column prop="payment_method" label="支付方式" width="120">
-          <template #default="{ row }">
-            {{ getPaymentMethodText(row.payment_method) }}
-          </template>
+        <el-table-column label="核对状态" min-width="142">
+          <template #default="{ row }"><CheckStatus :status="row.check_status" /></template>
         </el-table-column>
-        <el-table-column prop="reference_number" label="参考号" width="150" />
-        <el-table-column prop="status" label="状态" width="100">
+        <el-table-column label="操作" width="220" fixed="right">
           <template #default="{ row }">
-            <el-tag :type="getStatusType(row.status)">
-              {{ getStatusText(row.status) }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="200" fixed="right">
-          <template #default="{ row }">
-            <el-button size="small" @click="viewPayment(row.id)">查看</el-button>
-            <el-button size="small" type="primary" @click="editPayment(row.id)">编辑</el-button>
-            <el-button size="small" type="danger" @click="deletePayment(row.id)">删除</el-button>
+            <el-button link type="primary" @click="router.push(`/payments/${row.id}`)">查看</el-button>
+            <el-button link type="primary" @click="router.push(`/payments/${row.id}/edit?allocate=1`)">分配</el-button>
+            <el-button link type="primary" @click="router.push('/reconciliations')">核对</el-button>
+            <el-button link @click="router.push(`/payments/${row.id}/edit`)">编辑</el-button>
+            <el-button v-if="row.check_status === 'unchecked'" link type="danger" @click="remove(row.id)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
-      </div>
-      
-      <div class="load-more-status" v-if="payments.length > 0">
-        <p v-if="loading">加载中...</p>
-        <p v-if="noMore">没有更多数据了</p>
-      </div>
+      <el-pagination v-model:current-page="page" :total="total" :page-size="20" layout="total, prev, pager, next" @current-change="load" />
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue'
-import { useRouter, useRoute } from 'vue-router'
-import { type TagProps, ElMessage, ElMessageBox } from 'element-plus'
-import { paymentApi } from '@/api'
-import { useKitStore } from '@/stores/kit'
+import { computed, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { paymentApi } from '@/api/payment'
 import type { Payment } from '@/api/types'
+import { useKitStore } from '@/stores/kit'
 import InvoiceSelect from '@/components/InvoiceSelect.vue'
-import SkeletonLoader from '@/components/SkeletonLoader.vue'
+import ReceiptSummary from './ReceiptSummary.vue'
+import CheckStatus from '@/views/reconciliations/CheckStatus.vue'
+import { allocationTotals, cents, checks, methods, money, payerName, statusText } from './receipt'
 
 const router = useRouter()
-const route = useRoute()
-const kitStore = useKitStore()
-
-// 状态
+const { query } = useRoute()
+const kit = useKitStore()
 const loading = ref(false)
-const payments = ref<Payment[]>([])
-const invoiceFilter = ref<number | null>(null)
-const statusFilter = ref('')
-const currentPage = ref(1)
-const pageSize = ref(20)
+const payments = ref<(Payment & { remaining: number })[]>([])
+const page = ref(1)
 const total = ref(0)
-const noMore = ref(false)
-
-const disabled = computed(() => loading.value || noMore.value)
-
-watch([() => kitStore.viewAllKits, () => kitStore.currentKitId], () => {
-  fetchPayments(false)
+const invoiceId = ref<number | null>(Number(query.invoiceId) || null)
+const filters = ref<Parameters<typeof paymentApi.getPayments>[0]>({
+  status: typeof query.status === 'string' ? query.status : undefined,
+  contractId: Number(query.contractId) || undefined,
+  unallocated: query.unallocated === 'true' || undefined
 })
-
-// 格式化货币
-const formatCurrency = (amount: number) => {
-  return new Intl.NumberFormat('zh-CN').format(amount)
-}
-
-// 格式化日期
-const formatDate = (dateString: string) => {
-  if (!dateString) return '-'
-  const date = new Date(dateString)
-  if (isNaN(date.getTime())) return '-'
-  return date.toLocaleDateString('zh-CN')
-}
-
-// 获取支付方式文本
-const getPaymentMethodText = (method: string) => {
-  const methodMap: Record<string, string> = {
-    cash: '现金',
-    bank_transfer: '银行转账',
-    check: '支票',
-    credit_card: '信用卡',
-    other: '其他'
-  }
-  return methodMap[method] || method
-}
-
-// 获取状态类型
-const getStatusType = (status: string) => {
-  const statusMap: Record<string, TagProps['type']> = {
-    pending: 'warning',
-    completed: 'success',
-    failed: 'danger'
-  }
-  return statusMap[status] || 'info'
-}
-
-// 获取状态文本
-const getStatusText = (status: string) => {
-  const statusMap: Record<string, string> = {
-    pending: '待处理',
-    completed: '已完成',
-    failed: '失败'
-  }
-  return statusMap[status] || status
-}
-
-// 获取支付记录列表
-const fetchPayments = async (append = false) => {
-  try {
-    if (!append) {
-      currentPage.value = 1
-      payments.value = []
-      noMore.value = false
-    }
-    
-    loading.value = true
-    const response = await paymentApi.getPayments({
-      page: currentPage.value,
-      limit: pageSize.value,
-      invoiceId: invoiceFilter.value || undefined,
-      status: statusFilter.value,
-      viewAll: kitStore.viewAllKits
-    })
-
-    if (response.success && response.data) {
-      const newItems = response.data.items || []
-      const totalCount = response.data.total
-      
-      if (append) {
-        payments.value = [...payments.value, ...newItems]
-      } else {
-        payments.value = newItems
-      }
-      
-      total.value = totalCount
-      if (payments.value.length >= totalCount || newItems.length < pageSize.value) {
-        noMore.value = true
-      }
-    }
-  } catch (error) {
-    console.error('Failed to fetch payments:', error)
-    noMore.value = true // 出错时停止无限滚动，防止无限重试
-  } finally {
+const summary = computed(() => {
+  const settled = payments.value.filter(p => p.status === 'completed')
+  const amount = settled.reduce((sum, p) => sum + cents(p.amount), 0) / 100
+  return { amount, totals: allocationTotals(amount, settled.flatMap(p => p.allocations)) }
+})
+let version = 0
+async function load() {
+  const request = ++version
+  payments.value = []
+  if (!kit.currentKitId) {
     loading.value = false
+    return
   }
-}
-
-// 发票筛选处理
-const handleInvoiceFilter = (invoiceId: number | null) => {
-  invoiceFilter.value = invoiceId
-  fetchPayments(false)
-}
-
-// 筛选处理
-const handleFilter = () => {
-  fetchPayments(false)
-}
-
-// 无限滚动加载更多
-const loadMore = () => {
-  if (disabled.value) return
-  currentPage.value++
-  fetchPayments(true)
-}
-
-// 查看支付记录
-const viewPayment = (id: number) => {
-  router.push(`/payments/${id}`)
-}
-
-// 编辑支付记录
-const editPayment = (id: number) => {
-  router.push(`/payments/${id}/edit`)
-}
-
-// 删除支付记录
-const deletePayment = async (id: number) => {
+  loading.value = true
   try {
-    await ElMessageBox.confirm('确定要删除这条支付记录吗？', '提示', {
-      confirmButtonText: '确定',
-      cancelButtonText: '取消',
-      type: 'warning'
-    })
-    
-    const response = await paymentApi.deletePayment(id, {
-      viewAll: kitStore.viewAllKits,
-    })
-    if (response.success) {
-      ElMessage.success('删除成功')
-      fetchPayments()
-    }
-  } catch (error) {
-    if (error !== 'cancel') {
-      console.error('Failed to delete payment:', error)
-    }
+    const { data } = await paymentApi.getPayments({ ...filters.value, invoiceId: invoiceId.value || undefined,
+      page: page.value, limit: 20, sortBy: 'payment_date', sortOrder: 'DESC' })
+    if (request !== version || !data) return
+    payments.value = data.items.map(p => ({ ...p, remaining: p.unallocated_amount ?? allocationTotals(p.amount, p.allocations).remaining }))
+    total.value = data.total
+  } catch {
+    if (request === version) ElMessage.error('无法加载收款列表')
+  } finally {
+    if (request === version) loading.value = false
   }
 }
-
-// 查看合同
-const viewContract = (id: number) => {
-  router.push(`/contracts/${id}`)
+function search() {
+  page.value = 1
+  load()
 }
-
-// 初始化URL参数
-const initFromUrlParams = () => {
-  // 从URL查询参数初始化筛选条件（用于从Dashboard跳转）
-  const { status, invoiceId } = route.query
-  
-  if (status && typeof status === 'string') {
-    statusFilter.value = status
-  }
-  
-  if (invoiceId) {
-    const id = parseInt(invoiceId as string, 10)
-    if (!isNaN(id)) {
-      invoiceFilter.value = id
-    }
-  }
+function reset() {
+  invoiceId.value = null
+  filters.value = {}
+  total.value = 0
+  search()
 }
-
-// 组件挂载时获取数据
-onMounted(() => {
-  // 先初始化URL参数，再获取数据
-  initFromUrlParams()
-  fetchPayments()
-})
+async function remove(id: number) {
+  const current = kit.currentKitId
+  const confirmed = await ElMessageBox.confirm(`确定删除 PAY-${id} 及其全部分配？`, '删除收款', { type: 'warning' }).then(() => true, () => false)
+  if (!confirmed || !current || current !== kit.currentKitId) return
+  const result = await paymentApi.deletePayment(id)
+  if (result.success) {
+    ElMessage.success('收款已删除')
+    if (payments.value.length === 1 && page.value > 1) page.value--
+    load()
+  } else ElMessage.error(result.message || '删除失败')
+}
+watch(() => kit.currentKitId, reset)
+load()
 </script>
 
 <style scoped>
-.table-infinite-container {
-  overflow-y: auto;
-  max-height: calc(100vh - 250px);
-}
-
-.load-more-status {
-  text-align: center;
-  padding: 20px 0;
-  color: #909399;
-  font-size: 14px;
-}
+.table-search :deep(.el-select) { width: 155px; }
+small { display: block; color: var(--color-text-secondary); }
+.pending { color: #985c08; }
+.el-pagination { justify-content: flex-end; padding: 18px; overflow-x: auto; }
+.page-header { flex-wrap: wrap; gap: 12px; }
 </style>

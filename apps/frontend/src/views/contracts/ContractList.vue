@@ -77,7 +77,6 @@
             v-for="contract in contracts"
             :key="contract.id"
             :contract="contract"
-            :kit-name="kitStore.viewAllKits ? getKitName(contract.kit_id) : undefined"
             @view="viewContract"
             @edit="editContract"
             @invoice="goToInvoice"
@@ -163,18 +162,6 @@
                 <span v-else style="color: #c0c4cc">-</span>
               </template>
             </el-table-column>
-            <!-- 套账列（仅在查看全部时显示） -->
-            <el-table-column
-              v-if="kitStore.viewAllKits"
-              label="所属套账"
-              width="120"
-            >
-              <template #default="{ row }">
-                <el-tag size="small" type="info">{{
-                  getKitName(row.kit_id)
-                }}</el-tag>
-              </template>
-            </el-table-column>
             <el-table-column label="财务状况" width="280">
               <template #default="{ row }">
                 <div class="financial-status-cell">
@@ -206,12 +193,12 @@
                       </span>
                     </div>
                     <div class="progress-item">
-                      <span class="progress-label">收款</span>
+                      <span class="progress-label">合同已收</span>
                       <span class="progress-value">
                         ¥{{ formatCurrency(row.paidAmount || 0) }}
                         <span class="progress-percent"
                           >{{
-                            getPaymentPercent(row.paidAmount - (row.overpaidAmount || 0), row.total_amount)
+                            getPaymentPercent(row.paidAmount, row.total_amount)
                           }}%</span
                         >
                       </span>
@@ -342,8 +329,7 @@ const hasFilters = computed(() =>
   Boolean(searchQuery.value || customerFilter.value || statusFilter.value || billingStatusFilter.value),
 );
 
-// 监听 kitStore 的 viewAllKits 和 currentKitId 变化，自动刷新数据
-watch([() => kitStore.viewAllKits, () => kitStore.currentKitId], () => {
+watch(() => kitStore.currentKitId, () => {
   currentPage.value = 1;
   contracts.value = [];
   noMore.value = false;
@@ -383,11 +369,6 @@ const handleViewModeChange = (mode: "table" | "card") => {
   handleFilter(); // 切换视图时重置并刷新
 };
 
-// 获取套账名称
-const getKitName = (kitId: number) => {
-  const kit = kitStore.kits.find((k) => k.id === kitId);
-  return kit?.name || "未知套账";
-};
 
 // 格式化货币
 const formatCurrency = (amount: number) => {
@@ -450,7 +431,6 @@ const fetchContracts = async (append = false) => {
       status: statusFilter.value,
       billingStatus: billingStatusFilter.value,
       search: searchQuery.value || undefined,
-      viewAll: kitStore.viewAllKits,
     });
 
     if (response.success && response.data) {
@@ -546,9 +526,7 @@ const deleteContract = async (id: number) => {
       type: "warning",
     });
 
-    const response = await contractApi.deleteContract(id, {
-      viewAll: kitStore.viewAllKits,
-    });
+    const response = await contractApi.deleteContract(id);
     if (response.success) {
       ElMessage.success("删除成功");
       fetchContracts();

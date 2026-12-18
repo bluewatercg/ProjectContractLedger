@@ -79,7 +79,8 @@ export class CustomerController {
   ): Promise<ApiResponse> {
     try {
       const kitId = this.ctx.state?.kitId;
-      const userId = this.ctx.state?.user?.id || 1; // 默认使用1作为系统用户ID
+      const userId = this.ctx.state?.user?.id;
+      if (!userId) throw new Error('请先登录');
 
       if (!kitId) {
         return {
@@ -175,8 +176,7 @@ export class CustomerController {
     @Query() query: PaginationQuery & { search?: string; viewAll?: string }
   ): Promise<ApiResponse> {
     try {
-      // 如果 viewAll=true，则不传 kitId（查看全部套账）
-      const kitId = query.viewAll === 'true' ? undefined : this.ctx.state?.kitId;
+      const kitId = this.ctx.state?.kitId;
       const result = await this.customerService.getCustomers(query, kitId);
       return {
         success: true,
@@ -206,13 +206,6 @@ export class CustomerController {
     type: 'integer',
     example: 1,
   })
-  @ApiQuery({
-    name: 'viewAll',
-    description: '是否查看全部套账（true 时忽略当前套账过滤）',
-    required: false,
-    type: 'string',
-    example: 'true',
-  })
   @ApiOkResponse({
     description: '获取客户详情成功',
     schema: {
@@ -240,7 +233,7 @@ export class CustomerController {
     @Query('viewAll') viewAll?: string
   ): Promise<ApiResponse> {
     try {
-      const kitId = viewAll === 'true' ? undefined : this.ctx.state?.kitId;
+      const kitId = this.ctx.state?.kitId;
       const customer = await this.customerService.getCustomerById(id, kitId);
       if (!customer) {
         return {
@@ -276,13 +269,6 @@ export class CustomerController {
     description: '客户ID',
     type: 'integer',
     example: 1,
-  })
-  @ApiQuery({
-    name: 'viewAll',
-    description: '是否查看全部套账（true 时忽略当前套账过滤）',
-    required: false,
-    type: 'string',
-    example: 'true',
   })
   @ApiBody({
     description: '客户更新信息',
@@ -328,7 +314,7 @@ export class CustomerController {
     @Query('viewAll') viewAll?: string
   ): Promise<ApiResponse> {
     try {
-      const kitId = viewAll === 'true' ? undefined : this.ctx.state?.kitId;
+      const kitId = this.ctx.state?.kitId;
       const customer = await this.customerService.updateCustomer(
         id,
         updateCustomerDto,
@@ -369,13 +355,6 @@ export class CustomerController {
     type: 'integer',
     example: 1,
   })
-  @ApiQuery({
-    name: 'viewAll',
-    description: '是否查看全部套账（true 时忽略当前套账过滤）',
-    required: false,
-    type: 'string',
-    example: 'true',
-  })
   @ApiOkResponse({
     description: '客户删除成功',
     schema: {
@@ -413,7 +392,7 @@ export class CustomerController {
     @Query('viewAll') viewAll?: string
   ): Promise<ApiResponse> {
     try {
-      const kitId = viewAll === 'true' ? undefined : this.ctx.state?.kitId;
+      const kitId = this.ctx.state?.kitId;
       const success = await this.customerService.deleteCustomer(id, kitId);
       if (!success) {
         return {

@@ -87,14 +87,12 @@ import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import { customerApi, contractApi } from '@/api'
-import { useKitStore } from '@/stores/kit'
 import type { Customer } from '@/api/types'
 import { cooperation } from './cooperation'
 import CustomerContractGroups from '@/components/CustomerContractGroups.vue'
 
 const router = useRouter()
 const route = useRoute()
-const kitStore = useKitStore()
 
 // 状态
 const loading = ref(false)
@@ -144,9 +142,7 @@ const formatCurrency = (amount: number) => {
 const fetchCustomer = async () => {
   try {
     loading.value = true
-    const response = await customerApi.getCustomerById(customerId.value, {
-      viewAll: kitStore.viewAllKits,
-    })
+    const response = await customerApi.getCustomerById(customerId.value)
     
     if (response.success && response.data) {
       customer.value = response.data
@@ -209,9 +205,7 @@ const deleteContract = async (id: number) => {
       type: 'warning'
     })
     
-    const response = await contractApi.deleteContract(id, {
-      viewAll: kitStore.viewAllKits,
-    })
+    const response = await contractApi.deleteContract(id)
     if (response.success) {
       ElMessage.success('删除成功')
       fetchCustomer() // 重新获取客户信息以更新合同列表

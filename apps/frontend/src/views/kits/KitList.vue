@@ -1,425 +1,229 @@
 <template>
-  <div class="kit-list-container">
-    <div class="page-header">
-      <h2>套账管理</h2>
-      <el-button type="primary" @click="handleCreate">
-        <el-icon><Plus /></el-icon> 新建套账
-      </el-button>
-    </div>
-
-    <!-- 搜索栏 -->
-    <div class="search-bar">
-      <el-form :inline="true" :model="searchForm" class="search-form">
-        <el-form-item label="套账名称">
-          <el-input v-model="searchForm.name" placeholder="请输入套账名称" clearable @keyup.enter="handleSearch" />
-        </el-form-item>
-        <el-form-item label="状态">
-          <el-select v-model="searchForm.status" placeholder="请选择状态" clearable style="width: 150px">
-            <el-option label="启用" value="active" />
-            <el-option label="禁用" value="inactive" />
-          </el-select>
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" @click="handleSearch">查询</el-button>
-          <el-button @click="handleReset">重置</el-button>
-        </el-form-item>
-      </el-form>
-    </div>
-
-    <!-- 数据表格 -->
-    <div class="table-container">
-      <el-table :data="filteredData" v-loading="loading" border style="width: 100%">
-        <el-table-column prop="id" label="ID" width="80" align="center" />
-        <el-table-column prop="name" label="套账名称" min-width="150" />
-        <el-table-column prop="code" label="套账编码" min-width="120" />
-        <el-table-column prop="description" label="描述" min-width="200" show-overflow-tooltip />
-        <el-table-column prop="status" label="状态" width="100" align="center">
-          <template #default="{ row }">
-            <el-tag :type="row.status === 'active' ? 'success' : 'danger'">
-              {{ row.status === 'active' ? '启用' : '禁用' }}
-            </el-tag>
+  <section class="kit-page" v-loading="loading">
+    <header>
+      <div><h2>套账管理</h2><p>分别管理套账的访问权限和对账审批。</p></div>
+      <el-button type="primary" @click="open('create')"><el-icon><Plus /></el-icon>新建套账</el-button>
+    </header>
+    <div class="panel">
+      <form class="filters" @submit.prevent="search">
+        <el-input v-model.trim="keyword" clearable placeholder="搜索套账名称或编码" aria-label="搜索套账" @clear="search">
+          <template #prefix><el-icon><Search /></el-icon></template>
+        </el-input>
+        <el-select v-model="status" aria-label="套账状态" placeholder="全部状态" clearable @change="search">
+          <el-option label="启用" value="active" /><el-option label="停用" value="inactive" />
+        </el-select>
+        <el-select v-model="approval" aria-label="审批模式" placeholder="全部审批模式" clearable @change="search">
+          <el-option label="开启" value="on" /><el-option label="免审批" value="off" />
+        </el-select>
+        <el-button type="primary" native-type="submit">查询</el-button>
+        <el-button link type="primary" @click="reset">重置</el-button>
+      </form>
+      <el-table :data="filtered.slice((page - 1) * 10, page * 10)" row-key="id" empty-text="暂无匹配的套账">
+        <el-table-column label="套账 / 编码" min-width="180">
+          <template #default="{ row }"><strong>{{ row.name }}</strong>
+            <el-tag v-if="row.id === store.currentKitId" size="small">当前</el-tag>
+            <small>{{ row.code }}</small>
           </template>
         </el-table-column>
-        <el-table-column prop="created_at" label="创建时间" width="180" align="center">
-          <template #default="{ row }">
-            {{ formatDate(row.created_at) }}
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="250" align="center" fixed="right">
-          <template #default="{ row }">
-            <el-button type="primary" link size="small" @click="handleEdit(row)">编辑</el-button>
-            <el-button type="success" link size="small" @click="handleManageUsers(row)">用户授权</el-button>
-            <el-button type="danger" link size="small" @click="handleDelete(row)">删除</el-button>
-          </template>
-        </el-table-column>
+        <el-table-column label="授权人数" width="100"><template #default="{ row }">{{ row.userIds.length }} 人</template></el-table-column>
+        <el-table-column label="对账审批" width="110"><template #default="{ row }">
+          <el-tag :type="row.reconciliation_requires_approval ? 'primary' : 'info'">{{ row.reconciliation_requires_approval ? '开启' : '免审批' }}</el-tag>
+        </template></el-table-column>
+        <el-table-column label="指定审批人" min-width="150"><template #default="{ row }">{{ names(row.approverIds) }}</template></el-table-column>
+        <el-table-column label="套账状态" width="100"><template #default="{ row }">
+          <el-tag :type="row.status === 'active' ? 'success' : 'info'">{{ row.status === 'active' ? '启用' : '停用' }}</el-tag>
+        </template></el-table-column>
+        <el-table-column label="操作" width="215" fixed="right"><template #default="{ row }">
+          <el-button link type="primary" @click="open('edit', row)">编辑</el-button>
+          <el-button link type="primary" @click="open('grant', row)">用户授权</el-button>
+          <el-button link type="primary" @click="toggle(row)">{{ row.status === 'active' ? '停用' : '重新启用' }}</el-button>
+        </template></el-table-column>
       </el-table>
+      <footer>共 {{ filtered.length }} 条记录<el-pagination v-model:current-page="page" :total="filtered.length" layout="prev, pager, next" background small /></footer>
     </div>
+    <p class="notice"><el-icon><InfoFilled /></el-icon> 未开启审批的套账，确认核对后直接生效。切换设置不改变已有记录的审批状态。</p>
 
-    <!-- 新建/编辑对话框 -->
-    <el-dialog v-model="dialogVisible" :title="isEdit ? '编辑套账' : '新建套账'" width="500">
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="100px">
-        <el-form-item label="套账名称" prop="name">
-          <el-input v-model="form.name" placeholder="请输入套账名称" />
-        </el-form-item>
-        <el-form-item label="套账编码" prop="code">
-          <el-input v-model="form.code" placeholder="请输入套账编码（唯一）" :disabled="isEdit" />
-        </el-form-item>
-        <el-form-item label="描述" prop="description">
-          <el-input v-model="form.description" type="textarea" :rows="3" placeholder="请输入描述" />
-        </el-form-item>
-        <el-form-item label="状态" v-if="isEdit">
-          <el-select v-model="form.status" style="width: 100%">
-            <el-option label="启用" value="active" />
-            <el-option label="禁用" value="inactive" />
-          </el-select>
+    <el-dialog v-model="visible" :title="mode === 'grant' ? `用户授权 · ${draft.name}` : mode === 'edit' ? '编辑套账' : '新建套账'"
+      width="min(720px, calc(100vw - 24px))" align-center :close-on-click-modal="false" destroy-on-close>
+      <el-form v-if="mode !== 'grant'" label-position="top" :model="draft">
+        <div class="pair">
+          <el-form-item label="套账名称" required><el-input v-model.trim="draft.name" maxlength="100" /></el-form-item>
+          <el-form-item label="套账编码" required><el-input v-model.trim="draft.code" maxlength="50" :disabled="mode === 'edit'" /></el-form-item>
+        </div>
+        <el-form-item label="描述"><el-input v-model.trim="draft.description" type="textarea" maxlength="500" /></el-form-item>
+        <el-form-item label="套账状态">
+          <el-radio-group v-model="draft.status"><el-radio value="active">启用</el-radio><el-radio value="inactive">停用</el-radio></el-radio-group>
         </el-form-item>
       </el-form>
-      <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="handleSubmit" :loading="submitLoading">确定</el-button>
-      </template>
-    </el-dialog>
-
-    <!-- 用户授权对话框 -->
-    <el-dialog v-model="userDialogVisible" title="用户授权" width="min(720px, calc(100vw - 32px))">
-      <div class="user-auth-container">
-        <p class="kit-info">当前套账: <strong>{{ selectedKit?.name }}</strong></p>
-        
-        <el-transfer
-          v-model="selectedUserIds"
-          :data="allUsers"
-          :titles="['未授权用户', '已授权用户']"
-          :props="{ key: 'id', label: 'display_name' }"
-          filterable
-          filter-placeholder="搜索用户"
-        />
+      <div class="approval">
+        <div class="line"><strong>对账需要审批</strong><el-switch v-model="draft.reconciliation_requires_approval" aria-label="对账需要审批" :active-text="draft.reconciliation_requires_approval ? '已开启' : '关闭'" /></div>
+        <p>{{ draft.reconciliation_requires_approval ? '指定审批人中的任意一人可以审批，也可以审批自己提交的记录。' : '确认对账即生效，保留操作人和时间。已有待审批记录仍需审批。' }}</p>
       </div>
+      <template v-if="mode === 'grant' || mode === 'create' || draft.reconciliation_requires_approval">
+        <div class="line members"><el-input v-model.trim="query" placeholder="搜索姓名或用户名" aria-label="搜索用户" clearable />
+          <span>已授权 {{ draft.userIds.length }} 人 · 审批人 {{ draft.approverIds.length }} 人</span>
+        </div>
+        <el-table :data="options" row-key="id" max-height="300" empty-text="无匹配用户">
+          <el-table-column label="用户" min-width="160"><template #default="{ row }">
+            {{ row.full_name || row.username }}{{ row.id === auth.user?.id ? '（本人）' : '' }}
+            <small>{{ row.username }} {{ row.status === 'inactive' ? '已停用' : '' }}</small>
+          </template></el-table-column>
+          <el-table-column label="系统角色" width="100"><template #default="{ row }">{{ row.role === 'admin' ? '管理员' : '普通用户' }}</template></el-table-column>
+          <el-table-column label="访问套账" align="center" width="100"><template #default="{ row }">
+            <el-checkbox :model-value="draft.userIds.includes(row.id)" :aria-label="`${row.username} 访问套账`"
+              :disabled="row.status !== 'active' && !draft.userIds.includes(row.id)" @change="access(row.id, !!$event)" />
+          </template></el-table-column>
+          <el-table-column label="对账审批人" align="center" width="115"><template #default="{ row }">
+            <el-checkbox v-if="draft.userIds.includes(row.id) && row.status === 'active'" :model-value="draft.approverIds.includes(row.id)"
+              :aria-label="`${row.username} 对账审批人`" @change="setFlag(draft.approverIds, row.id, !!$event)" />
+            <span v-else>—</span>
+          </template></el-table-column>
+        </el-table>
+        <p class="notice">仅限本套账。审批人必须有套账访问权限；管理员身份不自动授予审批权。</p>
+      </template>
       <template #footer>
-        <el-button @click="userDialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="handleSaveUserAuth" :loading="authLoading">保存</el-button>
+        <el-button @click="visible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="save">{{ mode === 'grant' ? '保存授权' : mode === 'create' ? '创建套账' : '保存' }}</el-button>
       </template>
     </el-dialog>
-  </div>
+  </section>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted } from 'vue'
+import { computed, ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import type { FormInstance, FormRules } from 'element-plus'
-import { getAllKits, createKit, updateKit, deleteKit, getUserKits, assignUserToKit, removeUserFromKit } from '@/api/kit'
-import { getUserList } from '@/api/user'
-import type { Kit } from '@/api/kit'
+import { getAllKits, createKit, updateKit, type ManagedKit } from '@/api/kit'
+import { getUserList, type User, type UserListResult } from '@/api/user'
 import { useAuthStore } from '@/stores/auth'
 import { useKitStore } from '@/stores/kit'
 
-const authStore = useAuthStore()
-const kitStore = useKitStore()
-
-// 搜索表单
-const searchForm = reactive({
-  name: '',
-  status: ''
-})
-
-// 表格数据
+const store = useKitStore()
+const auth = useAuthStore()
+const kits = ref<ManagedKit[]>([])
+const users = ref<User[]>([])
 const loading = ref(false)
-const tableData = ref<Kit[]>([])
-
-// 过滤后的数据
-const filteredData = computed(() => {
-  return tableData.value.filter(kit => {
-    const nameMatch = !searchForm.name || kit.name.includes(searchForm.name)
-    const statusMatch = !searchForm.status || kit.status === searchForm.status
-    return nameMatch && statusMatch
-  })
-})
-
-// 对话框
-const dialogVisible = ref(false)
-const isEdit = ref(false)
-const formRef = ref<FormInstance>()
-const submitLoading = ref(false)
-
-const form = reactive({
-  id: 0,
-  name: '',
-  code: '',
-  description: '',
-  status: 'active'
-})
-
-const rules: FormRules = {
-  name: [{ required: true, message: '请输入套账名称', trigger: 'blur' }],
-  code: [
-    { required: true, message: '请输入套账编码', trigger: 'blur' },
-    { pattern: /^[a-zA-Z0-9_-]+$/, message: '编码只能包含字母、数字、下划线和横线', trigger: 'blur' }
-  ]
+const keyword = ref('')
+const status = ref('')
+const approval = ref('')
+const page = ref(1)
+const searchKey = ref('')
+const filtered = computed(() => kits.value.filter(k =>
+  (!status.value || k.status === status.value) &&
+  (!approval.value || k.reconciliation_requires_approval === (approval.value === 'on')) &&
+  `${k.name} ${k.code}`.toLowerCase().includes(searchKey.value)))
+function search() {
+  searchKey.value = keyword.value.toLowerCase()
+  page.value = 1
 }
-
-// 用户授权对话框
-const userDialogVisible = ref(false)
-const selectedKit = ref<Kit | null>(null)
-const selectedUserIds = ref<number[]>([])
-const allUsers = ref<{ id: number; display_name: string }[]>([])
-const authLoading = ref(false)
-
-// 加载数据
-const loadData = async () => {
+function reset() {
+  keyword.value = status.value = approval.value = ''
+  search()
+}
+const display = computed(() => new Map(users.value.map(u => [u.id, u.full_name || u.username])))
+function names(ids: number[]) {
+  return ids.map(id => display.value.get(id) || `用户 ${id}`).join('、') || '—'
+}
+async function load() {
   loading.value = true
   try {
-    const kits = await getAllKits()
-    tableData.value = kits || []
-  } catch (error) {
-    console.error('Failed to load kit list:', error)
-    ElMessage.error('获取套账列表失败')
+    const members: User[] = []
+    for (let page = 1; ; page++) {
+      const result: UserListResult = await getUserList({ page, pageSize: 100 })
+      members.push(...result.list)
+      if (members.length >= result.total || !result.list.length) break
+    }
+    users.value = members
+    kits.value = await getAllKits()
   } finally {
     loading.value = false
   }
 }
+onMounted(load)
 
-// 搜索
-const handleSearch = () => {
-  // 过滤由 computed 自动处理
+const mode = ref<'grant' | 'edit' | 'create'>('create')
+const visible = ref(false)
+const saving = ref(false)
+const query = ref('')
+const options = computed(() => users.value.filter(u => `${u.full_name || ''} ${u.username}`.toLowerCase().includes(query.value.toLowerCase())))
+function blank(): ManagedKit {
+  return { id: 0, name: '', code: '', description: '', status: 'active', reconciliation_requires_approval: false,
+    userIds: auth.user ? [auth.user.id] : [], approverIds: [] }
 }
-
-// 重置
-const handleReset = () => {
-  searchForm.name = ''
-  searchForm.status = ''
+const draft = ref(blank())
+function open(action: typeof mode.value, row?: ManagedKit) {
+  mode.value = action
+  query.value = ''
+  draft.value = row ? { ...row, userIds: [...row.userIds], approverIds: [...row.approverIds] } : blank()
+  visible.value = true
 }
-
-// 格式化日期
-const formatDate = (dateStr: string) => {
-  if (!dateStr) return '-'
-  const date = new Date(dateStr)
-  return date.toLocaleString('zh-CN')
+function setFlag(list: number[], id: number, checked: boolean) {
+  const index = list.indexOf(id)
+  if (checked && index < 0) list.push(id)
+  if (!checked && index >= 0) list.splice(index, 1)
 }
-
-// 新建
-const handleCreate = () => {
-  isEdit.value = false
-  form.id = 0
-  form.name = ''
-  form.code = ''
-  form.description = ''
-  form.status = 'active'
-  dialogVisible.value = true
+function access(id: number, checked: boolean) {
+  setFlag(draft.value.userIds, id, checked)
+  if (!checked) setFlag(draft.value.approverIds, id, false)
 }
-
-// 编辑
-const handleEdit = (row: Kit) => {
-  isEdit.value = true
-  form.id = row.id
-  form.name = row.name
-  form.code = row.code
-  form.description = row.description || ''
-  form.status = row.status
-  dialogVisible.value = true
+async function refresh() {
+  await Promise.all([load(), auth.user && store.refreshKits(auth.user.id)])
 }
-
-// 提交表单
-const handleSubmit = async () => {
-  if (!formRef.value) return
-  
-  await formRef.value.validate(async (valid) => {
-    if (!valid) return
-    
-    submitLoading.value = true
-    try {
-      if (isEdit.value) {
-        await updateKit(form.id, {
-          name: form.name,
-          description: form.description,
-          status: form.status
-        })
-        ElMessage.success('更新成功')
-      } else {
-        await createKit({
-          name: form.name,
-          code: form.code,
-          description: form.description
-        })
-        ElMessage.success('创建成功')
-      }
-      dialogVisible.value = false
-      loadData()
-    } catch (error: any) {
-      ElMessage.error(error.message || '操作失败')
-    } finally {
-      submitLoading.value = false
-    }
-  })
-}
-
-// 删除
-const handleDelete = async (row: Kit) => {
+async function toggle(row: ManagedKit) {
+  const active = row.status === 'active'
+  const action = active ? '停用' : '重新启用'
   try {
-    await ElMessageBox.confirm(
-      `确定要删除套账 "${row.name}" 吗？删除后该套账下的数据将无法访问！`,
-      '警告',
-      { confirmButtonText: '确定', cancelButtonText: '取消', type: 'warning' }
-    )
-    
-    await deleteKit(row.id)
-    ElMessage.success('删除成功')
-    loadData()
-    
-    // 刷新当前用户的套账列表
-    if (authStore.user?.id) {
-      await kitStore.refreshKits(authStore.user.id)
-    }
-  } catch (error: any) {
-    if (error !== 'cancel') {
-      ElMessage.error(error.message || '删除失败')
-    }
-  }
+    await ElMessageBox.confirm(`确定${action}套账「${row.name}」吗？历史记录和用户授权将保留。`, action)
+  } catch { return }
+  await updateKit(row.id, { status: active ? 'inactive' : 'active' })
+  await refresh()
 }
-
-// 用户授权管理
-const handleManageUsers = async (row: Kit) => {
-  selectedKit.value = row
-  authLoading.value = true
-  
+async function save() {
+  if (saving.value) return
+  const { id, name, code, description, status, userIds, approverIds, reconciliation_requires_approval } = draft.value
+  if (!name || !code) return ElMessage.warning('请填写套账名称和编码')
+  if (reconciliation_requires_approval && !approverIds.length) return ElMessage.warning('请至少指定一位有访问权限的审批人')
+  saving.value = true
   try {
-    // 获取所有用户
-    const userResult = await getUserList({ page: 1, pageSize: 1000 })
-    allUsers.value = (userResult.list || []).map((u: any) => ({
-      id: u.id,
-      display_name: `${u.full_name || u.username} (${u.username})`
-    }))
-    
-    // 获取已授权的用户（通过查询每个用户的套装）
-    const authorizedIds: number[] = []
-    for (const user of allUsers.value) {
-      try {
-        const kits = await getUserKits(user.id)
-        if (kits.some((k: Kit) => k.id === row.id)) {
-          authorizedIds.push(user.id)
-        }
-      } catch {
-        // 忽略错误
-      }
+    const grants = { userIds, approverIds, reconciliation_requires_approval }
+    if (!id) await createKit({ name, code, description, status, ...grants })
+    else if (mode.value === 'grant') await updateKit(id, grants)
+    else {
+      const original = kits.value.find(k => k.id === id)!
+      const changed = [userIds, approverIds].some((list, i) => {
+        const previous = i ? original.approverIds : original.userIds
+        return previous.length !== list.length || previous.some(uid => !list.includes(uid))
+      })
+      await updateKit(id, { name, description, status, reconciliation_requires_approval, ...(changed ? grants : {}) })
     }
-    selectedUserIds.value = authorizedIds
-    
-    userDialogVisible.value = true
-  } catch (error) {
-    ElMessage.error('获取用户列表失败')
+    visible.value = false
+    ElMessage.success('已保存')
+    await refresh()
   } finally {
-    authLoading.value = false
+    saving.value = false
   }
 }
-
-// 保存用户授权
-const handleSaveUserAuth = async () => {
-  if (!selectedKit.value) return
-  
-  authLoading.value = true
-  try {
-    const kitId = selectedKit.value.id
-    
-    // 获取当前已授权的用户
-    const currentAuthorized: number[] = []
-    for (const user of allUsers.value) {
-      try {
-        const kits = await getUserKits(user.id)
-        if (kits.some((k: Kit) => k.id === kitId)) {
-          currentAuthorized.push(user.id)
-        }
-      } catch {
-        // 忽略错误
-      }
-    }
-    
-    // 新增授权
-    const toAdd = selectedUserIds.value.filter(id => !currentAuthorized.includes(id))
-    for (const userId of toAdd) {
-      await assignUserToKit(userId, kitId, false)
-    }
-    
-    // 移除授权
-    const toRemove = currentAuthorized.filter(id => !selectedUserIds.value.includes(id))
-    for (const userId of toRemove) {
-      await removeUserFromKit(userId, kitId)
-    }
-    
-    // 刷新当前用户的套账列表（以便右上角下拉框更新）
-    if (authStore.user?.id) {
-      await kitStore.refreshKits(authStore.user.id)
-    }
-    
-    ElMessage.success('授权保存成功')
-    userDialogVisible.value = false
-  } catch (error: any) {
-    ElMessage.error(error.message || '保存授权失败')
-  } finally {
-    authLoading.value = false
-  }
-}
-
-onMounted(() => {
-  loadData()
-})
 </script>
 
 <style scoped>
-.kit-list-container {
-  padding: 20px;
-}
-
-.page-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 20px;
-}
-
-.page-header h2 {
-  margin: 0;
-  font-size: 20px;
-  color: #303133;
-}
-
-.search-bar {
-  background: #fff;
-  padding: 16px;
-  border-radius: 8px;
-  margin-bottom: 16px;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
-}
-
-.table-container {
-  background: #fff;
-  padding: 16px;
-  border-radius: 8px;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
-}
-
-.user-auth-container {
-  padding: 0 20px;
-}
-
-.user-auth-container :deep(.el-transfer) {
-  display: flex;
-  align-items: center;
-}
-
-.user-auth-container :deep(.el-transfer-panel) {
-  flex: 1;
-  min-width: 0;
-}
-
-.user-auth-container :deep(.el-transfer__buttons) {
-  flex-shrink: 0;
-}
-
-.kit-info {
-  margin-bottom: 20px;
-  font-size: 14px;
-  color: #606266;
-}
-
-.kit-info strong {
-  color: #409EFF;
-}
+.kit-page { --el-color-primary: #543bf5; color: #162b49; }
+header, footer, .line, .filters { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+h2 { margin: 0; font-size: 24px; }
+p, small, footer, .members { color: #5f7392; font-size: 13px; }
+p { margin: 6px 0 0; line-height: 1.7; }
+.panel { margin: 22px 0 16px; background: white; padding: 20px; border: 1px solid #dfe6f2; border-radius: 12px; }
+.filters { justify-content: flex-start; margin-bottom: 18px; }
+.filters .el-input, .members .el-input { width: min(265px, 100%); }
+.filters .el-select { width: 145px; }
+.el-button + .el-button { margin-left: 6px; }
+small { display: block; margin-top: 3px; }
+strong + .el-tag { margin-left: 10px; }
+.el-table { --el-table-header-bg-color: #f5f7fc; --el-table-header-text-color: #4e6485; --el-table-text-color: #152948; border: 1px solid #e1e8f3; border-radius: 8px; }
+.panel :deep(.el-table td) { padding: 15px 0; }
+footer { margin-top: 18px; }
+.approval, .notice { color: #4936be; padding: 13px 16px; background: #f5f4ff; border-radius: 8px; }
+.approval { color: inherit; border: 1px solid #e5e2ff; }
+.notice, .members { margin: 16px 0; }
+.pair { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(200px,100%),1fr)); gap: 0 18px; }
+:deep(.el-dialog__body) { max-height: 68vh; overflow-y: auto; padding: 8px; }
+@media (max-width: 600px) { .panel { padding: 12px; } .filters .el-select { flex: 1 1 125px; } }
 </style>

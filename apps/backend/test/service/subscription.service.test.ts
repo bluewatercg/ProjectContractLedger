@@ -20,6 +20,8 @@ const createService = () => {
   };
   
   service.subscriptionRepository = {
+    manager: { transaction: jest.fn(work => work({ getRepository: () => service.subscriptionRepository })) },
+    update: jest.fn().mockResolvedValue({ affected: 1 }),
     createQueryBuilder: jest.fn().mockReturnValue(mockQueryBuilder),
     create: jest.fn(data => data),
     save: jest.fn(async data => ({ id: data.id || 1, ...data })),
@@ -40,7 +42,7 @@ const createService = () => {
     createQueryBuilder: jest.fn().mockReturnValue(mockQueryBuilder),
   } as any;
   service.pushLogRepository = {
-    findOne: jest.fn(),
+    find: jest.fn().mockResolvedValue([]),
     create: jest.fn(data => data),
     save: jest.fn(async data => ({ id: 1, ...data })),
   } as any;
@@ -88,6 +90,7 @@ describe('SubscriptionService.createSubscription', () => {
     });
     
     await service.createSubscription({
+      current_expiry_date: '2026-04-01',
       type_id: 1,
       name: '企微认证',
       subject: '主体',
@@ -100,6 +103,7 @@ describe('SubscriptionService.createSubscription', () => {
     } as any, 2, 9);
 
     expect(service.subscriptionRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+      next_reminder_start_date: '2026-03-02',
       kit_id: 2,
       type_id: 1,
       name: '企微认证',
@@ -117,6 +121,17 @@ describe('SubscriptionService.createSubscription', () => {
 });
 
 describe('SubscriptionService.updateSubscription', () => {
+  it('rejects edits based on the previous term after a renewal', async () => {
+    const service = createService();
+    (service.subscriptionRepository.findOne as jest.Mock).mockResolvedValue({
+      id: 5, kit_id: 2, current_expiry_date: '2027-01-31',
+    });
+    await expect(service.updateSubscription(5, {
+      previous_expiry_date: '2026-01-31', current_expiry_date: '2026-01-31',
+    }, 2, 9)).rejects.toThrow('当前到期日已变更');
+    expect(service.subscriptionRepository.save).not.toHaveBeenCalled();
+  });
+
   it('updates subscription with correct data', async () => {
     const service = createService();
     const subscription = {
@@ -181,7 +196,8 @@ describe('SubscriptionService.updateSubscription', () => {
     }, 2, 9);
 
     expect(service.subscriptionRepository.save).toHaveBeenCalledWith(expect.objectContaining({
-      current_expiry_date: new Date('2026-11-13'),
+      current_expiry_date: '2026-11-13',
+      next_reminder_start_date: '2026-10-14',
       renewal_period_value: 2,
       renewal_period_unit: 'month',
     }));
@@ -204,7 +220,7 @@ describe('SubscriptionService.updateSubscription', () => {
     await service.updateSubscription(5, { start_date: '2026-09-13' }, 2, 9);
 
     expect(service.subscriptionRepository.save).toHaveBeenCalledWith(expect.objectContaining({
-      start_date: new Date('2026-09-13'),
+      start_date: '2026-09-13',
     }));
   });
 
@@ -271,48 +287,16 @@ describe('SubscriptionService.updateSubscription', () => {
     expect(service.subscriptionRepository.save).toHaveBeenCalledWith(expect.objectContaining({ status: 'inactive' }));
   });
 
-  it('keeps inactive when disabling subscription explicitly', async () => {
+  it('toggles status without writing a stale expiry over a concurrent renewal', async () => {
     const service = createService();
-    const subscription = {
-      id: 5,
-      kit_id: 2,
-      type_id: 1,
-      name: '企微认证',
-      subject: '主体',
-      provider: '腾讯云',
-      owner_name: '张三',
-      cc_names: '李四,王五',
-      fee: 300,
-      notes: '年度认证费用',
-      status: 'active',
-    };
-    (service.subscriptionRepository.findOne as jest.Mock).mockResolvedValue(subscription);
-
     await service.disableSubscription(5, 2, 9);
-
-    expect(service.subscriptionRepository.save).toHaveBeenCalledWith(expect.objectContaining({ status: 'inactive' }));
-  });
-
-  it('explicitly enables an inactive subscription', async () => {
-    const service = createService();
-    const subscription = {
-      id: 5,
-      kit_id: 2,
-      type_id: 1,
-      name: '企微认证',
-      subject: '主体',
-      provider: '腾讯云',
-      owner_name: '张三',
-      cc_names: '李四,王五',
-      fee: 300,
-      notes: '年度认证费用',
-      status: 'inactive',
-    };
-    (service.subscriptionRepository.findOne as jest.Mock).mockResolvedValue(subscription);
-
+    expect(service.subscriptionRepository.update).toHaveBeenCalledWith(
+      { id: 5, kit_id: 2 }, { status: 'inactive', updated_by: 9 }
+    );
     await service.enableSubscription(5, 2, 9);
-
-    expect(service.subscriptionRepository.save).toHaveBeenCalledWith(expect.objectContaining({ status: 'active' }));
+    expect(service.subscriptionRepository.update).toHaveBeenCalledWith(
+      { id: 5, kit_id: 2 }, { status: 'active', updated_by: 9 }
+    );
   });
 });
 
@@ -384,52 +368,65 @@ describe('SubscriptionService.deleteRenewalLog', () => {
 });
 
 describe('SubscriptionService.getDueSubscriptionsForPush', () => {
-  it('returns active subscriptions that are due for push notification', async () => {
+  const row = {
+    id: 8, kit_id: 2, status: 'active', name: '证书', subject: '主体',
+    current_expiry_date: '2026-06-10', remind_days_before: 2, reminder_mode: 'daily',
+    remind_days_after: 2, renewal_url: 'https://example.org/renew',
+  };
+
+  it('uses the main expiry and Shanghai calendar even without a renewal', async () => {
     const service = createService();
-    
-    // Mock subscription with renewal records
-    const subscriptionWithRenewal = {
-      id: 1,
-      kit_id: 2,
-      name: '企微认证',
-      subject: '主体',
-      owner_name: '张三',
-      status: 'active',
-      renewalRecords: [{
-        id: 1,
-        renewal_date: '2024-01-01',
-        next_reminder_date: '2024-01-10',
-        remind_days_before: 30,
-        reminder_mode: 'daily',
-        renewal_method: '在线支付',
-        status: 'active'
-      }]
-    };
-    
-    const getMany = jest.fn().mockResolvedValue([subscriptionWithRenewal]);
-    const whereMock = jest.fn().mockReturnThis();
-    const andWhereMock = jest.fn().mockReturnThis();
-    const innerJoinMock = jest.fn().mockReturnThis();
-    const innerJoinAndSelectMock = jest.fn().mockReturnThis();
-    const leftJoinAndSelectMock = jest.fn().mockReturnThis();
-    const orderByMock = jest.fn().mockReturnThis();
-    const mockQueryBuilder = {
-      innerJoin: innerJoinMock,
-      innerJoinAndSelect: innerJoinAndSelectMock,
-      leftJoinAndSelect: leftJoinAndSelectMock,
-      where: whereMock,
-      andWhere: andWhereMock,
-      orderBy: orderByMock,
-      getMany,
-    };
-    (service.subscriptionRepository.createQueryBuilder as jest.Mock).mockReturnValue(mockQueryBuilder);
-    (service.pushLogRepository.findOne as jest.Mock).mockResolvedValue(null);
+    const qb = service.subscriptionRepository.createQueryBuilder() as jest.Mocked<ReturnType<typeof service.subscriptionRepository.createQueryBuilder>>;
+    qb.getMany.mockResolvedValue([row] as unknown as Awaited<ReturnType<typeof qb.getMany>>);
+    const due = (time: string) => service.getDueSubscriptionsForPush(2, new Date(time));
+    expect(await due('2026-06-07T15:59:59Z')).toEqual([]);
+    expect(await due('2026-06-07T16:00:00Z')).toMatchObject([{
+      id: 8, daysUntilExpiry: 2, current_expiry_date: '2026-06-10', renewal_url: row.renewal_url,
+    }]);
+    expect(await due('2026-06-10')).toMatchObject([{ daysUntilExpiry: 0 }]);
+    expect(await due('2026-06-11')).toMatchObject([{ daysUntilExpiry: -1 }]);
+    expect(await due('2026-06-12')).toMatchObject([{ daysUntilExpiry: -2 }]);
+    expect(await due('2026-06-13')).toEqual([]);
+    expect(qb.andWhere).toHaveBeenCalledWith('subscription.kit_id = :kitId', { kitId: 2 });
+  });
 
-    const result = await service.getDueSubscriptionsForPush(2, new Date('2024-01-10'));
+  it('honors manual starts, once, disabled and finite overdue reminders', async () => {
+    const service = createService();
+    const qb = service.subscriptionRepository.createQueryBuilder() as jest.Mocked<ReturnType<typeof service.subscriptionRepository.createQueryBuilder>>;
+    qb.getMany.mockResolvedValue([
+      { ...row, reminder_mode: 'once', next_reminder_start_date: '2026-06-09' },
+      { ...row, id: 9, reminder_mode: 'none' },
+      { ...row, id: 10, current_expiry_date: null },
+      { ...row, id: 11, status: 'inactive' },
+      { ...row, id: 12, remind_days_after: 0 },
+    ] as unknown as Awaited<ReturnType<typeof qb.getMany>>);
+    const ids = async (date: string) => (await service.getDueSubscriptionsForPush(2, new Date(date))).map(x => x.id);
+    expect(await ids('2026-06-08')).toEqual([12]);
+    expect(await ids('2026-06-09')).toEqual([8, 12]);
+    expect(await ids('2026-06-10')).toEqual([12]);
+    expect(await ids('2026-06-11')).toEqual([8]);
+  });
 
-    expect(whereMock).toHaveBeenCalledWith('subscription.status = :status', { status: 'active' });
-    expect(andWhereMock).toHaveBeenCalledWith('subscription.kit_id = :kitId', { kitId: 2 });
-    expect(result).toHaveLength(1);
-    expect(result[0].id).toBe(1);
+  it('only suppresses reminders after successful delivery, with the selected business day', async () => {
+    const service = createService();
+    const qb = service.subscriptionRepository.createQueryBuilder() as jest.Mocked<ReturnType<typeof service.subscriptionRepository.createQueryBuilder>>;
+    qb.getMany.mockResolvedValue([row] as unknown as Awaited<ReturnType<typeof qb.getMany>>);
+    const logs: unknown[] = [];
+    const insert = {
+      insert: jest.fn().mockReturnThis(), into: jest.fn().mockReturnThis(),
+      values: jest.fn(values => { logs.push(...values); return insert; }),
+      orIgnore: jest.fn().mockReturnThis(), execute: jest.fn(),
+    };
+    service.pushLogRepository.createQueryBuilder = jest.fn().mockReturnValue(insert);
+    const query = () => service.getDueSubscriptionsForPush(2, new Date('2026-06-10T16:10:00Z'));
+    const items = await query();
+    expect(await query()).toEqual(items);
+    await service.markSubscriptionsPushed(items, 2);
+    expect(logs).toMatchObject([{
+      kit_id: 2, push_date: '2026-06-11', subscription_id: 8, push_type: 'overdue', days_until_expiry: -1,
+    }]);
+    (service.pushLogRepository.find as jest.Mock).mockResolvedValue(logs);
+    expect(await query()).toEqual([]);
+    expect(await service.getDueSubscriptionsForPush(2, new Date('2026-06-11'), false)).toEqual(items);
   });
 });

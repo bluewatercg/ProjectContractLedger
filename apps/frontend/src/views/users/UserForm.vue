@@ -22,9 +22,9 @@
         <el-form-item label="用户名" prop="username">
           <el-input v-model="form.username" :disabled="isEdit" placeholder="请输入用户名" />
         </el-form-item>
-        
-       
-        
+        <el-form-item label="邮箱" prop="email">
+          <el-input v-model.trim="form.email" type="email" maxlength="100" placeholder="请输入唯一邮箱地址" />
+        </el-form-item>
         <el-form-item label="密码" prop="password" :required="!isEdit">
           <el-input
             v-model="form.password"
@@ -37,9 +37,9 @@
         <el-form-item label="姓名" prop="full_name">
           <el-input v-model="form.full_name" placeholder="请输入真实姓名" />
         </el-form-item>
-        
-       
-        
+        <el-form-item label="电话" prop="phone">
+          <el-input v-model.trim="form.phone" type="tel" maxlength="20" placeholder="可填写手机号或座机" />
+        </el-form-item>
         <el-form-item label="角色" prop="role">
           <el-select v-model="form.role" placeholder="请选择角色">
             <el-option label="管理员" value="admin" />
@@ -94,7 +94,13 @@ const rules = reactive<FormRules>({
     { required: true, message: '请输入用户名', trigger: 'blur' },
     { min: 3, max: 50, message: '长度在 3 到 50 个字符', trigger: 'blur' }
   ],
- 
+  email: [
+    { required: true, message: '请输入邮箱', trigger: 'blur' },
+    { type: 'email', message: '邮箱格式不正确', trigger: 'blur' }
+  ],
+  password: [
+    { required: !isEdit.value, min: 6, max: 50, message: '密码长度为 6 到 50 个字符', trigger: 'blur' }
+  ],
   full_name: [
     { required: true, message: '请输入姓名', trigger: 'blur' },
     { min: 2, max: 50, message: '长度在 2 到 50 个字符', trigger: 'blur' }

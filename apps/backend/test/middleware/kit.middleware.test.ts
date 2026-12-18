@@ -67,4 +67,34 @@ describe('KitMiddleware', () => {
     expect(ctx.state.kitId).toBeUndefined();
     expect(next).not.toHaveBeenCalled();
   });
+
+  it.each(['', '0', '-3', '1.2', '9007199254740992'])('rejects %j even with a default', async header => {
+    const { middleware, ctx, kitService, next } = setup({ id: 12 }, header);
+    kitService.getUserDefaultKit.mockResolvedValue({ id: 7 });
+    await middleware.resolve()(ctx, next);
+    expect(ctx.status).toBe(400);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it.each([{ viewAll: 'true' }, { viewAll: ['true', 'false'] }, { kitId: '4' }, { kit_id: 0 }])('rejects conflicting scope %j', async query => {
+    const { middleware, ctx, next } = setup({ id: 12 });
+    ctx.query = query;
+    await middleware.resolve()(ctx, next);
+    expect(ctx.status).toBe(400);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it.each(['/api/v1/auth/login', '/api/v1/auth/register', '/api/v1/auth/refresh', '/api/v1/kits/user/12', '/api/v1/users', '/api/v1/wecom/config', '/health'])('allows bootstrap %s without a kit', async path => {
+    const { middleware, ctx, next } = setup({ id: 12 }, '', path);
+    await middleware.resolve()(ctx, next);
+    expect(next).toHaveBeenCalled();
+  });
+
+  it('does not accept an inaccessible kit', async () => {
+    const { middleware, ctx, kitService, next } = setup({ id: 12 });
+    kitService.checkUserKitAccess.mockResolvedValue(false);
+    await middleware.resolve()(ctx, next);
+    expect(ctx.status).toBe(403);
+    expect(next).not.toHaveBeenCalled();
+  });
 });

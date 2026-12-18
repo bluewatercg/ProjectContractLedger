@@ -81,8 +81,11 @@
       <div v-if="contract" id="payments" ref="paymentsSection" class="mt-6">
         <el-tabs v-model="activeTab">
           <el-tab-pane label="发票与收款" name="invoices">
-            <div v-if="contract.invoices && contract.invoices.length > 0">
-              <h3 class="text-lg font-semibold mb-4">关联发票及收款情况</h3>
+            <div class="receipt-actions">
+              <h3 class="text-lg font-semibold">关联发票及收款情况</h3>
+              <LinkPayment :contract-id="contract.id" />
+              <el-button type="primary" @click="goToCreatePayment()">登记新收款</el-button>
+            </div>
 
               <!-- 汇总统计 -->
               <div class="stats-container">
@@ -116,13 +119,18 @@
                   </div>
                 </div>
                 <div class="stat-card stat-card-orange">
-                  <div class="stat-label">已收款</div>
+                  <div class="stat-label">合同已收（含未开票）</div>
                   <div class="stat-value">
                     ¥{{ formatCurrency(contract.paidAmount ?? 0) }}
                   </div>
+                  <el-link type="primary" @click="router.push(`/payments?contractId=${contract.id}`)">查看分配流水</el-link>
+                </div>
+                <div class="stat-card">
+                  <div class="stat-label">其中已关联发票</div>
+                  <div class="stat-value">¥{{ formatCurrency(contract.invoicePaidAmount ?? 0) }}</div>
                 </div>
                 <div class="stat-card stat-card-red">
-                  <div class="stat-label">未收款</div>
+                  <div class="stat-label">发票待收</div>
                   <div class="stat-value">
                     ¥{{ formatCurrency(contract.unpaidAmount ?? 0) }}
                   <div v-if="contract.overpaidAmount" class="text-sm">超收 ¥{{ formatCurrency(contract.overpaidAmount) }}</div>
@@ -131,7 +139,7 @@
               </div>
 
               <!-- 发票列表 -->
-              <el-table
+              <el-table v-if="contract.invoices?.length"
                 :data="contract?.invoices || []"
                 border
                 style="width: 100%"
@@ -184,6 +192,7 @@
                           class="payment-item"
                         >
                           <div class="payment-header">
+                            <el-link type="primary" @click="router.push(`/payments/${payment.id}`)">PAY-{{ payment.id }}</el-link>
                             <div class="payment-amount">
                               <span class="amount-text"
                                 >¥{{ formatCurrency(payment.amount) }}</span
@@ -224,7 +233,7 @@
                         class="payment-summary"
                       >
                         已收 ¥{{ formatCurrency(balances.get(scope.row.id)?.paidAmount ?? 0) }} /
-                        未收 ¥{{ formatCurrency(balances.get(scope.row.id)?.unpaidAmount ?? 0) }}
+                        待收 ¥{{ formatCurrency(balances.get(scope.row.id)?.unpaidAmount ?? 0) }}
                         <span v-if="balances.get(scope.row.id)?.overpaidAmount">
                           / 超收 ¥{{ formatCurrency(balances.get(scope.row.id)?.overpaidAmount ?? 0) }}
                         </span>
@@ -235,16 +244,14 @@
                           @click="goToCreatePayment(scope.row.id)"
                           class="ml-2"
                         >
-                          收款
+                          登记新收款
                         </el-button>
                       </div>
                     </div>
                   </template>
                 </el-table-column>
               </el-table>
-            </div>
             <div v-else class="mt-6">
-              <h3 class="text-lg font-semibold mb-4">关联发票及收款情况</h3>
               <div class="text-center py-8 text-gray-500">
                 <p>该合同暂无关联发票</p>
                 <el-button
@@ -258,6 +265,9 @@
             </div>
           </el-tab-pane>
 
+          <el-tab-pane label="收款计划" name="paymentPlans" lazy>
+            <ContractPaymentPlanPanel :key="contract.id" :contract-id="contract.id" />
+          </el-tab-pane>
           <el-tab-pane label="开票计划" name="plans">
             <ContractInvoicePlanPanel
               :contract-id="contractId"
@@ -336,6 +346,8 @@ import type { Attachment } from "@/api/attachment";
 import FileUpload from "@/components/FileUpload.vue";
 import AttachmentList from "@/components/AttachmentList.vue";
 import ContractInvoicePlanPanel from "@/components/ContractInvoicePlanPanel.vue";
+import ContractPaymentPlanPanel from "@/components/ContractPaymentPlanPanel.vue";
+import LinkPayment from "@/views/payments/LinkPayment.vue";
 import ContractRelationPanel from "@/components/ContractRelationPanel.vue";
 import ContractRenewalButton from "@/components/ContractRenewalButton.vue";
 const router = useRouter();
@@ -347,7 +359,7 @@ const loading = ref(false);
 const contract = ref<Contract>();
 const attachments = ref<Attachment[]>([]);
 const attachmentsLoading = ref(false);
-const activeTab = ref<"invoices" | "plans">("invoices");
+const activeTab = ref<"invoices" | "plans" | "paymentPlans">("invoices");
 const paymentsSection = ref<HTMLElement>();
 
 watch([() => route.hash, () => contract.value?.id], async () => {
@@ -492,11 +504,12 @@ const getPaymentMethodText = (method: string) => {
 const fetchContract = async () => {
   try {
     loading.value = true;
-    const response = await contractApi.getContractById(contractId.value, {
-      viewAll: kitStore.viewAllKits,
-    });
+    const kitId = kitStore.currentKitId;
+    const id = contractId.value;
+    if (!kitId) return;
+    const response = await contractApi.getContractById(id);
 
-    if (response.success && response.data) {
+    if (response.success && response.data && kitId === kitStore.currentKitId && id === contractId.value) {
       contract.value = response.data;
     }
   } catch (error) {
@@ -561,8 +574,8 @@ const goToCreateInvoice = () => {
 };
 
 // 跳转到收款页面
-const goToCreatePayment = (invoiceId: number) => {
-  router.push(`/payments/create?invoiceId=${invoiceId}`);
+const goToCreatePayment = (invoiceId?: number) => {
+  router.push({ path: "/payments/create", query: { contractId: contractId.value, invoiceId } });
 };
 
 // 跳转到发票查看页面
@@ -638,13 +651,18 @@ onMounted(() => {
   fetchAttachments();
 });
 
-watch(contractId, async () => {
+watch([contractId, () => kitStore.currentKitId], async () => {
+  contract.value = undefined;
+  attachments.value = [];
+  if (!kitStore.currentKitId) return;
   await fetchContract();
   await fetchAttachments();
 });
 </script>
 
 <style scoped>
+.receipt-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
+.receipt-actions h3 { margin: 0 auto 0 0; }
 /* 页面标题区域 */
 .page-header {
   display: flex;

@@ -4,6 +4,7 @@ import { DataSource, EntityManager, In, Repository } from 'typeorm';
 import { InvoicePlanAllocation } from '../entity/invoice-plan-allocation.entity';
 import { ContractInvoicePlan } from '../entity/contract-invoice-plan.entity';
 import { Invoice } from '../entity/invoice.entity';
+import { cents } from '../utils/invoice-summary';
 
 export interface AllocationItem {
   plan_id: number;
@@ -14,9 +15,6 @@ export interface PlanSideAllocationItem {
   invoice_id: number;
   allocated_amount: number;
 }
-
-/** 金额比较容差，避免 decimal 与浮点混算产生的分位误差 */
-const AMOUNT_EPSILON = 0.01;
 
 @Provide()
 export class InvoicePlanAllocationService {
@@ -294,12 +292,12 @@ export class InvoicePlanAllocationService {
     }
 
     const total = normalized.reduce(
-      (sum, item) => sum + item.allocated_amount,
+      (sum, item) => sum + cents(item.allocated_amount),
       0
     );
-    if (total > Number(invoice.total_amount) + AMOUNT_EPSILON) {
+    if (total > cents(invoice.total_amount)) {
       throw new Error(
-        `分摊合计 ¥${total.toFixed(2)} 超过发票总额 ¥${Number(
+        `分摊合计 ¥${(total / 100).toFixed(2)} 超过发票总额 ¥${Number(
           invoice.total_amount
         ).toFixed(2)}`
       );
@@ -490,7 +488,7 @@ export class InvoicePlanAllocationService {
     const seen = new Set<number>();
     return items.map(item => {
       const raw = Number(item.allocated_amount);
-      if (!Number.isFinite(raw) || raw <= 0) {
+      if (!Number.isSafeInteger(cents(raw)) || raw <= 0 || cents(raw) / 100 !== raw) {
         throw new Error('分摊金额必须大于 0');
       }
       const id = Number((item as any)[key]);
@@ -549,7 +547,7 @@ export class InvoicePlanAllocationService {
       const used = usedElsewhere.get(invoiceId) ?? 0;
       const total = Number((used + amount).toFixed(2));
       const cap = Number(invoice.total_amount);
-      if (total > cap + AMOUNT_EPSILON) {
+      if (cents(total) > cents(cap)) {
         const remaining = Math.max(0, Number((cap - used).toFixed(2)));
         throw new Error(
           `发票 ${invoice.invoice_number} 分摊合计 ¥${total.toFixed(

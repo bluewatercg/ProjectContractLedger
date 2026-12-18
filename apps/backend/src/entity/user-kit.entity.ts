@@ -1,5 +1,6 @@
 import {
     Entity,
+    Unique,
     PrimaryGeneratedColumn,
     Column,
     CreateDateColumn,
@@ -10,6 +11,7 @@ import { User } from './user.entity';
 import { Kit } from './kit.entity';
 
 @Entity('user_kits')
+@Unique(['user_id', 'kit_id'])
 export class UserKit {
     @PrimaryGeneratedColumn()
     id: number;
@@ -22,6 +24,9 @@ export class UserKit {
 
     @Column({ type: 'boolean', default: false })
     is_default: boolean;
+
+    @Column({ type: 'boolean', default: false })
+    can_approve: boolean;
 
     @CreateDateColumn()
     created_at: Date;

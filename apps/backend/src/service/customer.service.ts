@@ -32,6 +32,13 @@ export class CustomerService {
   @Inject()
   contractService: any; // 同样使用延迟注入或 dynamic injection 如果必要，但 Midway 默认支持循环依赖处理
 
+  private profile(dto: UpdateCustomerDto) {
+    const { name, contact_person, phone, email, address, tax_number, bank_account, bank_name, notes } = dto;
+    const fields = { name, contact_person, phone, email, address, tax_number, bank_account, bank_name, notes };
+    for (const key of Object.keys(fields)) if (fields[key] === undefined) delete fields[key];
+    return fields;
+  }
+
   /**
    * 创建客户
    */
@@ -40,8 +47,9 @@ export class CustomerService {
     kitId: number,
     createdBy: number
   ): Promise<Customer> {
+    if (!kitId || !createdBy) throw new Error('请登录并选择当前套账');
     const customer = this.customerRepository.create({
-      ...createCustomerDto,
+      ...this.profile(createCustomerDto),
       kit_id: kitId,
       created_by: createdBy,
     });
@@ -274,8 +282,9 @@ export class CustomerService {
 
     // 丰富合同的财务信息
     if (customer.contracts && customer.contracts.length > 0) {
+      const receipts = await this.contractService.receiptsFor(customer.contracts);
       customer.contracts = customer.contracts.map(contract => {
-        const stats = this.contractService.calculateFinancialStats(contract);
+        const stats = this.contractService.calculateFinancialStats(contract, receipts.get(contract.id));
         return {
           ...contract,
           ...stats,
@@ -301,6 +310,7 @@ export class CustomerService {
     updateCustomerDto: UpdateCustomerDto,
     kitId?: number
   ): Promise<Customer | null> {
+    if (!kitId) throw new Error('请选择当前套账');
     const whereCondition: any = { id };
     if (kitId) {
       whereCondition.kit_id = kitId;
@@ -314,7 +324,7 @@ export class CustomerService {
       return null;
     }
 
-    Object.assign(customer, updateCustomerDto);
+    Object.assign(customer, this.profile(updateCustomerDto));
     const savedCustomer = await this.customerRepository.save(customer);
 
     // 清除相关缓存
@@ -329,6 +339,7 @@ export class CustomerService {
    * 删除客户
    */
   async deleteCustomer(id: number, kitId?: number): Promise<boolean> {
+    if (!kitId) throw new Error('请选择当前套账');
     const whereCondition: any = { id };
     if (kitId) {
       whereCondition.kit_id = kitId;

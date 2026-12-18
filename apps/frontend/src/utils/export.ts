@@ -1,4 +1,4 @@
-import { ElMessage } from 'element-plus'
+import { useKitStore } from '@/stores/kit'
 import { reportApi } from '@/api/report'
 import type { ExportReportDto } from '@/api/types'
 
@@ -13,7 +13,7 @@ export const downloadFile = (blob: Blob, filename: string) => {
   document.body.appendChild(link)
   link.click()
   document.body.removeChild(link)
-  window.URL.revokeObjectURL(url)
+  setTimeout(() => window.URL.revokeObjectURL(url), 1000)
 }
 
 /**
@@ -22,48 +22,17 @@ export const downloadFile = (blob: Blob, filename: string) => {
 export const exportReport = async (
   reportType: 'contract' | 'invoice' | 'payment' | 'reconciliation' | 'financial',
   format: 'excel' | 'pdf' | 'csv',
-  params: {
-    startDate?: string
-    endDate?: string
-    groupBy?: 'day' | 'month' | 'quarter' | 'year'
-  }
+  params: Pick<ExportReportDto, 'startDate' | 'endDate' | 'groupBy'>,
+  stillCurrent: () => boolean
 ) => {
-  try {
-    const dto: ExportReportDto = {
-      reportType,
-      format,
-      startDate: params.startDate,
-      endDate: params.endDate,
-      groupBy: params.groupBy || 'month'
-    }
-
-    ElMessage.info('正在生成导出文件，请稍候...')
-
-    const blob = await reportApi.exportReport(dto)
-
-    // 生成文件名
-    const timestamp = new Date().getTime()
-    const reportNames = {
-      contract: '合同报表',
-      invoice: '发票报表',
-      payment: '支付报表',
-      reconciliation: '对账报表',
-      financial: '财务汇总报表'
-    }
-    const extensions = {
-      excel: 'xlsx',
-      pdf: 'pdf',
-      csv: 'csv'
-    }
-
-    const filename = `${reportNames[reportType]}_${timestamp}.${extensions[format]}`
-
-    downloadFile(blob, filename)
-    ElMessage.success('导出成功')
-  } catch (error) {
-    console.error('Export error:', error)
-    ElMessage.error('导出失败，请重试')
-  }
+  const kit = useKitStore()
+  const id = kit.currentKitId
+  if (!id || !stillCurrent()) return
+  const blob = await reportApi.exportReport({ reportType, format, ...params })
+  if (!stillCurrent() || id !== kit.currentKitId) return
+  const names = { contract: '合同报表', invoice: '发票报表', payment: '收款报表', reconciliation: '对账报表', financial: '财务汇总' }
+  const extension = format === 'excel' ? 'xlsx' : format
+  downloadFile(blob, `${names[reportType]}_${id}_${params.startDate || '全部'}_${params.endDate || ''}.${extension}`)
 }
 
 /**

@@ -91,13 +91,13 @@
         }}</el-descriptions-item>
       </el-descriptions>
 
-      <!-- 支付情况 -->
       <div v-if="invoice" class="mt-6">
         <div class="flex items-center justify-between mb-4">
-          <h3 class="text-lg font-semibold">支付情况</h3>
-          <el-button v-if="!isVoided" type="primary" @click="createPayment">
-            添加支付记录
-          </el-button>
+          <h3 class="text-lg font-semibold">发票收款情况</h3>
+          <div v-if="!isVoided && invoice.status !== 'draft'">
+            <LinkPayment :contract-id="invoice.contract_id" :invoice-id="invoice.id" />
+            <el-button type="primary" @click="createPayment">登记新收款</el-button>
+          </div>
         </div>
 
         <!-- 支付统计 -->
@@ -116,7 +116,7 @@
             <el-col :span="8">
               <el-card class="summary-card">
                 <div class="summary-item">
-                  <div class="summary-label">已收款</div>
+                  <div class="summary-label">本票已收</div>
                   <div class="summary-value paid">
                     ¥{{ formatCurrency(getPaidAmount()) }}
                   </div>
@@ -126,7 +126,7 @@
             <el-col :span="8">
               <el-card class="summary-card">
                 <div class="summary-item">
-                  <div class="summary-label">{{ overpaidAmount ? "超收款" : "未收款" }}</div>
+                  <div class="summary-label">{{ overpaidAmount ? "超收款" : "发票待收" }}</div>
                   <div class="summary-value unpaid">
                     ¥{{ formatCurrency(overpaidAmount || unpaidAmount) }}
                   </div>
@@ -139,18 +139,22 @@
         <!-- 支付记录表格 -->
         <div v-if="invoice.payments && invoice.payments.length > 0">
           <el-table :data="invoice.payments" border style="width: 100%">
-            <el-table-column prop="id" label="支付ID" width="80" />
-            <el-table-column prop="amount" label="支付金额" width="120">
+            <el-table-column label="收款编号" width="130">
+              <template #default="{ row }">
+                <el-link type="primary" @click="viewPayment(row.id)">PAY-{{ row.id }}</el-link>
+              </template>
+            </el-table-column>
+            <el-table-column prop="amount" label="分配至本票" width="130">
               <template #default="{ row }">
                 ¥{{ formatCurrency(row.amount) }}
               </template>
             </el-table-column>
-            <el-table-column prop="payment_date" label="支付日期" width="120">
+            <el-table-column prop="payment_date" label="到账日期" width="120">
               <template #default="{ row }">
                 {{ formatDate(row.payment_date) }}
               </template>
             </el-table-column>
-            <el-table-column prop="payment_method" label="支付方式" width="120">
+            <el-table-column prop="payment_method" label="收款方式" width="120">
               <template #default="{ row }">
                 {{ getPaymentMethodText(row.payment_method) }}
               </template>
@@ -166,6 +170,9 @@
                   {{ getPaymentStatusText(row.status) }}
                 </el-tag>
               </template>
+            </el-table-column>
+            <el-table-column label="核对状态" min-width="125">
+              <template #default="{ row }">{{ checkLabel(row) }}</template>
             </el-table-column>
             <el-table-column prop="notes" label="备注" />
             <el-table-column label="操作" width="150">
@@ -187,7 +194,7 @@
 
         <!-- 无支付记录时的提示 -->
         <div v-else class="text-center py-8 text-gray-500">
-          <p>该发票暂无支付记录</p>
+          <p>该发票暂无关联收款</p>
         </div>
       </div>
 
@@ -285,14 +292,17 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, computed } from "vue";
+import { ref, onMounted, computed, watch } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { type TagProps, ElMessage, ElMessageBox } from "element-plus";
 import { invoiceApi } from "@/api";
 import { attachmentApi } from "@/api/attachment";
 import { badDebtApi } from "@/api/badDebt";
 import { useKitStore } from "@/stores/kit";
-import type { Invoice } from "@/api/types";
+import type { Invoice, Payment } from "@/api/types";
+import LinkPayment from "@/views/payments/LinkPayment.vue";
+import { checks, cents } from "@/views/payments/receipt";
+const checkLabel = (payment: Payment) => checks[payment.check_status];
 import type { Attachment } from "@/api/attachment";
 import FileUpload from "@/components/FileUpload.vue";
 import AttachmentList from "@/components/AttachmentList.vue";
@@ -335,7 +345,7 @@ const isVoided = computed(() => {
 // 是否可以作废（只检查 pending/completed 支付，failed 不阻止）
 const canVoidInvoice = computed(() => {
   if (!invoice.value) return false;
-  if (kitStore.viewAllKits) return false;
+  if (!kitStore.currentKitId) return false;
   if (["cancelled", "paid", "bad_debt"].includes(invoice.value.status))
     return false;
   if (
@@ -354,7 +364,7 @@ const canVoidInvoice = computed(() => {
 // 作废按钮禁用原因
 const voidDisabledReason = computed(() => {
   if (!invoice.value) return "";
-  if (kitStore.viewAllKits) return "请切换到对应套账后操作";
+  if (!kitStore.currentKitId) return "请切换到对应套账后操作";
   if (invoice.value.status === "cancelled") return "发票已作废";
   if (invoice.value.status === "paid") return "发票已支付";
   if (invoice.value.status === "bad_debt") return "发票已标记坏账";
@@ -503,18 +513,19 @@ const getPaidAmount = () => {
   }
   return invoice.value.payments
     .filter((payment) => payment.status === "completed")
-    .reduce((sum, payment) => sum + Number(payment.amount), 0);
+    .reduce((sum, payment) => sum + cents(payment.amount), 0) / 100;
 };
 
 // 获取发票详情
 const fetchInvoice = async () => {
   try {
     loading.value = true;
-    const response = await invoiceApi.getInvoiceById(invoiceId.value, {
-      viewAll: kitStore.viewAllKits,
-    });
+    const kitId = kitStore.currentKitId;
+    const id = invoiceId.value;
+    if (!kitId) return;
+    const response = await invoiceApi.getInvoiceById(id);
 
-    if (response.success && response.data) {
+    if (response.success && response.data && kitId === kitStore.currentKitId && id === invoiceId.value) {
       invoice.value = response.data;
     }
   } catch (error) {
@@ -542,7 +553,7 @@ const editPayment = (paymentId: number) => {
 
 // 创建支付记录
 const createPayment = () => {
-  router.push(`/payments/create?invoiceId=${invoiceId.value}`);
+  router.push({ path: "/payments/create", query: { contractId: invoice.value?.contract_id, invoiceId: invoiceId.value } });
 };
 
 // 标记坏账
@@ -665,6 +676,14 @@ const handleDeleteAttachment = async (attachmentId: number) => {
 
 // 组件挂载时获取数据
 onMounted(() => {
+  fetchInvoice();
+  fetchAttachments();
+});
+watch(() => kitStore.currentKitId, (id) => {
+  invoice.value = undefined;
+  attachments.value = [];
+  showBadDebtDialog.value = false;
+  if (!id) return;
   fetchInvoice();
   fetchAttachments();
 });

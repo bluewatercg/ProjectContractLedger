@@ -1,877 +1,279 @@
 <template>
-  <div class="page-container">
-    <div class="page-header">
-      <h2 class="page-title">发票对账</h2>
-      <div class="header-actions">
-        <el-button @click="showPendingInvoices">
-          <el-icon><DocumentChecked /></el-icon>
-          待对账发票
-        </el-button>
-        <el-button type="primary" @click="showManualReconcile">
-          <el-icon><Plus /></el-icon>
-          手动对账
-        </el-button>
+  <div class="page-container checks">
+    <header class="page-header">
+      <div>
+        <h2 class="page-title">{{ legacy ? '历史对账单' : selecting ? '待核对收款' : '逐笔对账' }}
+          <el-tag v-if="selecting" size="small">{{ total }} 笔</el-tag>
+        </h2>
+        <p class="page-description">{{ legacy ? '旧版对账单仅供查阅，不参与逐笔核对统计。' : selecting
+          ? '只显示已到账、尚未提交或已退回的流水。' : '按到账流水核对；还有尾款未收，不影响已到账的款项。' }}</p>
       </div>
-    </div>
-
-    <!-- 统计卡片 -->
-    <div class="stats-row" v-if="stats">
-      <el-card class="stat-card">
-        <div class="stat-label">总对账记录</div>
-        <div class="stat-value">{{ stats.total }}</div>
-      </el-card>
-      <el-card
-        class="stat-card"
-        v-for="item in stats.byStatus"
-        :key="item.status"
-      >
-        <div class="stat-label">{{ getStatusLabel(item.status) }}</div>
-        <div class="stat-value">{{ item.count }}</div>
-        <div class="stat-extra" v-if="item.totalDifference > 0">
-          差异: ¥{{ formatCurrency(item.totalDifference) }}
-        </div>
-      </el-card>
-    </div>
-
-    <div class="table-container">
-      <div class="table-toolbar">
-        <div class="table-search">
-          <el-select
-            v-model="statusFilter"
-            placeholder="对账状态"
-            style="width: 140px"
-            clearable
-            @change="handleFilter"
-          >
-            <el-option label="完全匹配" value="matched" />
-            <el-option label="未支付" value="unmatched" />
-            <el-option label="少付" value="underpaid" />
-            <el-option label="多付" value="overpaid" />
-            <el-option label="部分支付" value="partial" />
-          </el-select>
-          <el-select
-            v-model="approvalFilter"
-            placeholder="审批状态"
-            style="width: 140px"
-            clearable
-            @change="handleFilter"
-          >
-            <el-option label="待审批" value="pending" />
-            <el-option label="已通过" value="approved" />
-            <el-option label="已拒绝" value="rejected" />
-          </el-select>
-        </div>
+      <div class="buttons">
+        <template v-if="!legacy && !selecting">
+          <el-button text @click="switchView('legacy')">历史对账单</el-button>
+          <el-button :icon="List" @click="switchView('select')">待核对收款</el-button>
+          <el-button type="primary" :icon="Plus" @click="switchView('select')">选择收款</el-button>
+        </template>
+        <template v-else>
+          <el-button :icon="Back" @click="switchView()">返回</el-button>
+          <el-button v-if="selecting" type="primary" :disabled="!selected.length || loading" @click="dialog = selected">批量核对</el-button>
+        </template>
       </div>
-
-      <div
-        class="table-infinite-container"
-        v-infinite-scroll="loadMore"
-        :infinite-scroll-disabled="disabled"
-      >
-        <el-table
-          v-loading="loading && currentPage === 1"
-          :data="reconciliations"
-          style="width: 100%"
-        >
-          <el-table-column
-            prop="reconciliation_number"
-            label="对账单号"
-            width="180"
-          />
-          <el-table-column prop="invoice.invoice_number" label="发票编号" width="150" />
-          <el-table-column label="客户名称" width="150">
+    </header>
+    <el-alert v-if="!kit.currentKitId" title="请先选择套账" type="warning" :closable="false" />
+    <template v-else>
+      <section v-if="!legacy && !selecting" class="panel totals">
+        <div><span><el-icon><Checked /></el-icon> 已核对</span><strong>{{ stats?.checked ?? '—' }} 笔</strong><small>含本人审批和免审批</small></div>
+        <div><span>待核对</span><strong>{{ stats?.unchecked ?? '—' }} 笔</strong><small>含已退回、已收齐的尾款</small></div>
+        <div><span>待审批</span><strong>{{ stats?.pending ?? '—' }} 笔</strong><small>指定审批人可处理</small></div>
+        <div><span>本年收款</span><strong>{{ stats?.thisYear ?? '—' }} 笔</strong><small>按到账日统计</small></div>
+      </section>
+      <section class="panel body" v-loading="loading">
+        <form v-if="!legacy" class="filters" @submit.prevent="search">
+          <el-input v-model="filters.keyword" :prefix-icon="Search" clearable placeholder="收款编号、客户、流水号或发票" aria-label="搜索收款" />
+          <el-select v-if="selecting" v-model="filters.method" placeholder="全部收款方式" clearable aria-label="收款方式">
+            <el-option v-for="(label, key) in methods" :key="key" :value="key" :label="label" />
+          </el-select>
+          <template v-else>
+            <el-select v-model="filters.status" placeholder="全部状态" clearable aria-label="核对状态">
+              <el-option label="已核对" value="checked" /><el-option label="待核对" value="unchecked" />
+              <el-option label="待审批" value="pending" /><el-option label="已退回" value="rejected" />
+            </el-select>
+            <el-select v-model="filters.approval" placeholder="全部审批方式" clearable aria-label="审批方式">
+              <el-option label="本人审批" value="self" /><el-option label="他人审批" value="other" />
+              <el-option label="免审批" value="exempt" />
+            </el-select>
+          </template>
+          <el-button native-type="submit" type="primary">查询</el-button>
+          <el-button link type="primary" @click="reset">重置</el-button>
+          <small>最新到账优先</small>
+        </form>
+        <el-alert v-if="failed" type="error" title="加载失败，请重试" :closable="false">
+          <el-button link type="primary" @click="load">重新加载</el-button>
+        </el-alert>
+        <el-table v-else-if="legacy" :data="records" empty-text="暂无历史对账单">
+          <el-table-column label="原对账单号" min-width="180">
+            <template #default="{ row }"><router-link :to="`/reconciliations/${row.id}`">{{ row.reconciliation_number }}</router-link></template>
+          </el-table-column>
+          <el-table-column label="发票号码" min-width="135"><template #default="{ row }">{{ row.invoice?.invoice_number || '—' }}</template></el-table-column>
+          <el-table-column label="原收款金额（元）" min-width="150" align="right"><template #default="{ row }">{{ money(row.paid_amount) }}</template></el-table-column>
+          <el-table-column label="原对账状态" width="120"><template #default="{ row }: { row: Reconciliation }">{{ legacyStatus[row.status] }}</template></el-table-column>
+          <el-table-column label="原审批状态" width="120"><template #default="{ row }: { row: Reconciliation }">{{ legacyApproval[row.approval_status] }}</template></el-table-column>
+          <el-table-column label="对账时间" min-width="165"><template #default="{ row }">{{ dateText(row.reconciled_at, true) }}</template></el-table-column>
+          <el-table-column label="操作" width="80"><template #default="{ row }"><el-button link type="primary" @click="router.push(`/reconciliations/${row.id}`)">查看</el-button></template></el-table-column>
+        </el-table>
+        <el-table v-else :key="selecting ? 'select' : 'all'" :data="result?.items || []" row-key="id" empty-text="暂无符合条件的已到账收款"
+          @selection-change="setSelection">
+          <el-table-column v-if="selecting" type="selection" :selectable="canSubmit" width="48" />
+          <el-table-column label="收款 / 日期" min-width="115">
+            <template #default="{ row }"><router-link :to="`/payments/${row.id}`">PAY-{{ row.id }}</router-link><small>{{ dateText(row.payment_date) }}</small></template>
+          </el-table-column>
+          <el-table-column label="付款方 / 流水号" min-width="170">
+            <template #default="{ row }">{{ row.payer_name || '—' }}<small>{{ row.reference_number || '—' }}</small></template>
+          </el-table-column>
+          <el-table-column label="到账金额（元）" min-width="134" align="right"><template #default="{ row }"><b>{{ money(row.amount) }}</b></template></el-table-column>
+          <el-table-column label="关联业务" min-width="130">
             <template #default="{ row }">
-              {{ row.invoice?.contract?.customer?.name || '-' }}
+              {{ contracts(row) }}<small>{{ invoices(row) }}</small>
             </template>
           </el-table-column>
-          <el-table-column prop="invoice_amount" label="发票金额" width="120">
+          <el-table-column v-if="selecting" label="发票收款情况" min-width="145">
             <template #default="{ row }">
-              ¥{{ formatCurrency(row.invoice_amount) }}
+              <el-tag v-if="!row.links.length" type="info">未关联</el-tag>
+              <el-tag v-else-if="row.links.length > 1">多笔分配</el-tag>
+              <el-tag v-else-if="!row.links[0].invoice_id" type="info">未开票</el-tag>
+              <el-tag v-else-if="outstanding(row.links[0])" type="warning">部分收款</el-tag>
+              <el-tag v-else type="success">{{ isTail(row) ? '已收齐 · 尾款' : '已结清' }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="paid_amount" label="已支付" width="120">
+          <template v-else>
+            <el-table-column label="核对状态" width="100"><template #default="{ row }"><CheckStatus :status="row.check_status" /></template></el-table-column>
+            <el-table-column label="审批情况" min-width="110"><template #default="{ row }">{{ approvalText(row) }}</template></el-table-column>
+          </template>
+          <el-table-column label="操作" fixed="right" width="125">
             <template #default="{ row }">
-              ¥{{ formatCurrency(row.paid_amount) }}
-            </template>
-          </el-table-column>
-          <el-table-column prop="difference_amount" label="差异金额" width="120">
-            <template #default="{ row }">
-              <span :class="{ 'text-danger': row.difference_amount > 0 }">
-                ¥{{ formatCurrency(row.difference_amount) }}
-              </span>
-            </template>
-          </el-table-column>
-          <el-table-column prop="status" label="对账状态" width="100">
-            <template #default="{ row }">
-              <el-tag :type="getStatusType(row.status)">
-                {{ getStatusLabel(row.status) }}
-              </el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column prop="approval_status" label="审批状态" width="100">
-            <template #default="{ row }">
-              <el-tag :type="getApprovalType(row.approval_status)">
-                {{ getApprovalLabel(row.approval_status) }}
-              </el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column prop="reconciled_at" label="对账时间" width="160">
-            <template #default="{ row }">
-              {{ formatDate(row.reconciled_at) }}
-            </template>
-          </el-table-column>
-          <el-table-column label="操作" width="260" fixed="right">
-            <template #default="{ row }">
-              <el-button size="small" @click="viewDetail(row.id)">
-                查看
-              </el-button>
-              <el-button
-                v-if="row.status !== 'matched' && row.approval_status === 'pending'"
-                size="small"
-                type="warning"
-                @click="handleDifference(row)"
-              >
-                处理差异
-              </el-button>
-              <el-button
-                v-if="row.approval_status === 'pending'"
-                size="small"
-                type="success"
-                @click="approveReconciliation(row)"
-              >
-                审批
-              </el-button>
-              <el-button
-                size="small"
-                type="danger"
-                @click="deleteReconciliation(row.id)"
-              >
-                删除
-              </el-button>
+              <el-button link type="primary" @click="router.push(`/reconciliations/${row.id}?payment=1`)">查看</el-button>
+              <el-button v-if="canSubmit(row)" link type="primary" @click="dialog = [row]">{{ row.check_status === 'rejected' ? '重提' : '核对' }}</el-button>
+              <el-button v-else-if="row.check_status === 'pending' && result?.canApprove" link type="primary" @click="dialog = [row]">审批</el-button>
+              <el-button v-else-if="canCorrect(row)" link type="primary" @click="router.push(`/payments/${row.id}/edit`)">更正</el-button>
             </template>
           </el-table-column>
         </el-table>
-      </div>
-
-      <div class="load-more-status" v-if="reconciliations.length > 0">
-        <p v-if="loading">加载中...</p>
-        <p v-if="noMore">没有更多数据了</p>
-      </div>
-    </div>
-
-    <!-- 待对账发票对话框 -->
-    <el-dialog
-      v-model="pendingDialogVisible"
-      title="待对账发票"
-      width="80%"
-    >
-      <el-table
-        v-loading="pendingLoading"
-        :data="pendingInvoices"
-        @selection-change="handleSelectionChange"
-      >
-        <el-table-column type="selection" width="55" />
-        <el-table-column prop="invoiceNumber" label="发票编号" width="150" />
-        <el-table-column prop="customerName" label="客户名称" />
-        <el-table-column prop="totalAmount" label="发票金额" width="120">
-          <template #default="{ row }">
-            ¥{{ formatCurrency(row.totalAmount) }}
-          </template>
-        </el-table-column>
-        <el-table-column prop="paidAmount" label="已支付" width="120">
-          <template #default="{ row }">
-            ¥{{ formatCurrency(row.paidAmount) }}
-          </template>
-        </el-table-column>
-        <el-table-column prop="remainingAmount" label="剩余金额" width="120">
-          <template #default="{ row }">
-            ¥{{ formatCurrency(row.remainingAmount) }}
-          </template>
-        </el-table-column>
-        <el-table-column prop="status" label="状态" width="100">
-          <template #default="{ row }">
-            <el-tag :type="row.status === 'overdue' ? 'danger' : 'warning'">
-              {{ row.status === 'overdue' ? '逾期' : '已开票' }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="150">
-          <template #default="{ row }">
-            <el-button
-              size="small"
-              type="primary"
-              @click="autoReconcileSingle(row.id)"
-            >
-              自动对账
-            </el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-      <template #footer>
-        <el-button @click="pendingDialogVisible = false">取消</el-button>
-        <el-button
-          type="primary"
-          :disabled="selectedInvoices.length === 0"
-          @click="batchAutoReconcile"
-        >
-          批量对账 ({{ selectedInvoices.length }})
-        </el-button>
-      </template>
-    </el-dialog>
-
-    <!-- 手动对账对话框 -->
-    <el-dialog
-      v-model="manualDialogVisible"
-      title="手动对账"
-      width="60%"
-    >
-      <el-form :model="manualForm" label-width="100px" :disabled="manualSubmitting">
-        <el-form-item label="选择发票">
-          <InvoiceSelect
-            v-model="manualForm.invoiceId"
-            placeholder="请选择发票"
-            @change="handleInvoiceChange"
-          />
-        </el-form-item>
-        <el-form-item label="选择支付">
-          <el-alert
-            v-if="!manualForm.invoiceId"
-            title="请先选择发票，再选择已完成的支付记录"
-            type="info"
-            :closable="false"
-            show-icon
-          />
-          <el-alert
-            v-else-if="paymentsLoading"
-            title="正在加载该发票的支付记录..."
-            type="info"
-            :closable="false"
-            show-icon
-          />
-          <el-alert
-            v-else-if="paymentsError"
-            :title="paymentsError"
-            type="error"
-            :closable="false"
-            show-icon
-          />
-          <el-alert
-            v-else-if="availablePayments.length === 0"
-            title="该发票暂无已完成的支付记录"
-            type="info"
-            :closable="false"
-            show-icon
-          />
-          <el-checkbox-group v-else v-model="manualForm.paymentIds">
-            <div
-              v-for="payment in availablePayments"
-              :key="payment.id"
-              class="payment-item"
-            >
-              <el-checkbox :label="payment.id">
-                {{ payment.payment_date }} - ¥{{ formatCurrency(payment.amount) }}
-                ({{ payment.payment_method }})
-                <span v-if="payment.reference_number">
-                  - {{ payment.reference_number }}
-                </span>
-              </el-checkbox>
-            </div>
-          </el-checkbox-group>
-        </el-form-item>
-        <el-form-item label="差异原因">
-          <el-input
-            v-model="manualForm.differenceReason"
-            type="textarea"
-            :rows="3"
-            placeholder="如有差异，请说明原因"
-          />
-        </el-form-item>
-        <el-form-item label="备注">
-          <el-input
-            v-model="manualForm.notes"
-            type="textarea"
-            :rows="3"
-            placeholder="其他备注信息"
-          />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button :disabled="manualSubmitting" @click="manualDialogVisible = false">取消</el-button>
-        <el-button
-          type="primary"
-          :disabled="!canSubmitManual"
-          :loading="manualSubmitting"
-          @click="submitManualReconcile"
-        >
-          确认对账
-        </el-button>
-      </template>
-    </el-dialog>
-
-    <!-- 处理差异对话框 -->
-    <el-dialog
-      v-model="differenceDialogVisible"
-      title="处理对账差异"
-      width="50%"
-    >
-      <el-form :model="differenceForm" label-width="100px">
-        <el-form-item label="对账单号">
-          <el-input :model-value="currentReconciliation?.reconciliation_number" disabled />
-        </el-form-item>
-        <el-form-item label="差异金额">
-          <el-input
-            :model-value="'¥' + formatCurrency(currentReconciliation?.difference_amount || 0)"
-            disabled
-          />
-        </el-form-item>
-        <el-form-item label="处理方式">
-          <el-radio-group v-model="differenceForm.action">
-            <el-radio label="adjust_invoice">调整发票金额</el-radio>
-            <el-radio label="refund">创建退款</el-radio>
-            <el-radio label="write_off">核销差异</el-radio>
-            <el-radio label="wait_payment">等待补款</el-radio>
-          </el-radio-group>
-        </el-form-item>
-        <el-form-item label="处理原因">
-          <el-input
-            v-model="differenceForm.reason"
-            type="textarea"
-            :rows="3"
-            placeholder="请说明处理原因"
-          />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="differenceDialogVisible = false">取消</el-button>
-        <el-button
-          type="primary"
-          :disabled="!differenceForm.reason"
-          @click="submitHandleDifference"
-        >
-          确认处理
-        </el-button>
-      </template>
-    </el-dialog>
-
-    <!-- 审批对话框 -->
-    <el-dialog
-      v-model="approvalDialogVisible"
-      title="审批对账记录"
-      width="50%"
-    >
-      <el-form :model="approvalForm" label-width="100px">
-        <el-form-item label="对账单号">
-          <el-input :model-value="currentReconciliation?.reconciliation_number" disabled />
-        </el-form-item>
-        <el-form-item label="审批结果">
-          <el-radio-group v-model="approvalForm.approved">
-            <el-radio :label="true">通过</el-radio>
-            <el-radio :label="false">拒绝</el-radio>
-          </el-radio-group>
-        </el-form-item>
-        <el-form-item label="审批意见">
-          <el-input
-            v-model="approvalForm.notes"
-            type="textarea"
-            :rows="3"
-            placeholder="请填写审批意见"
-          />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="approvalDialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="submitApproval">
-          确认审批
-        </el-button>
-      </template>
-    </el-dialog>
+        <div v-if="selecting" class="selection">
+          <span aria-live="polite">已选 {{ selected.length }} 笔，合计 {{ money(selectedTotal(selected)) }}</span>
+          <el-button type="primary" plain :disabled="!selected.length || loading" @click="dialog = selected">核对所选</el-button>
+        </div>
+        <el-pagination v-if="!failed && (!selecting || total > pageSize)" :current-page="page" :page-size="pageSize" :total="total"
+          :page-sizes="[7, 20, 50, 100]" :pager-count="5" layout="total, sizes, prev, pager, next"
+          @current-change="changePage" @size-change="changeSize" />
+      </section>
+      <section v-for="link in selectedInvoices" :key="link.invoice_id!" class="panel progress">
+        <div class="selection"><b>所选发票收款进度</b><router-link :to="`/invoices/${link.invoice_id}`">{{ link.invoice_number }} ›</router-link></div>
+        <div class="totals">
+          <div>票面金额<strong>{{ money(link.total_amount) }}</strong></div>
+          <div>累计到账 · {{ link.receipts?.length || 0 }} 笔<strong>{{ money(link.received || 0) }}</strong></div>
+          <div>已核对<strong>{{ money(link.checked || 0) }}</strong></div>
+          <div>本次待核对分配金额<strong>{{ money(link.selected / 100) }}</strong></div>
+        </div>
+        <small>只核对所选收款，其他流水的审批结果不变。</small>
+      </section>
+      <CheckDialog v-if="dialog?.length && result" :rows="dialog" :settings="result" @close="dialog = null" @refresh="load" />
+    </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
-import { type TagProps, ElMessage, ElMessageBox } from 'element-plus'
-import { reconciliationApi } from '@/api/reconciliation'
-import { invoiceApi } from '@/api'
+import { computed, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { Back, Checked, List, Plus, Search } from '@element-plus/icons-vue'
+import { reconciliationApi, type CheckLink, type CheckPage, type CheckRow, type CheckStats } from '@/api/reconciliation'
+import type { Reconciliation } from '@/api/types'
 import { useKitStore } from '@/stores/kit'
-import type {
-  Reconciliation,
-  ReconciliationStats,
-  PendingInvoice,
-  Payment,
-} from '@/api/types'
-import InvoiceSelect from '@/components/InvoiceSelect.vue'
+import { cents, methods, money } from '../payments/receipt'
+import { approvalText, canCorrect, canSubmit, dateText, legacyApproval, legacyStatus, outstanding, selectedTotal } from './checks'
+import CheckDialog from './CheckDialog.vue'
+import CheckStatus from './CheckStatus.vue'
 
+const route = useRoute()
 const router = useRouter()
-const kitStore = useKitStore()
-
-// 状态
-const loading = ref(false)
-const reconciliations = ref<Reconciliation[]>([])
-const stats = ref<ReconciliationStats | null>(null)
-const statusFilter = ref('')
-const approvalFilter = ref('')
-const currentPage = ref(1)
-const pageSize = ref(20)
+const kit = useKitStore()
+const selecting = computed(() => route.query.view === 'select')
+const legacy = computed(() => route.query.view === 'legacy')
+const initial = () => ({ keyword: '', method: '', status: '', approval: '' })
+const filters = reactive(initial())
+let applied = initial()
+const page = ref(1)
+const pageSize = ref(7)
 const total = ref(0)
-const noMore = ref(false)
-
-// 待对账发票
-const pendingDialogVisible = ref(false)
-const pendingLoading = ref(false)
-const pendingInvoices = ref<PendingInvoice[]>([])
-const selectedInvoices = ref<PendingInvoice[]>([])
-
-// 手动对账
-const manualDialogVisible = ref(false)
-const manualForm = ref({
-  invoiceId: null as number | null,
-  paymentIds: [] as number[],
-  differenceReason: '',
-  notes: '',
+const failed = ref(false)
+const loading = ref(false)
+const result = ref<CheckPage>()
+const stats = ref<CheckStats>()
+const records = ref<Reconciliation[]>([])
+const selected = ref<CheckRow[]>([])
+const dialog = ref<CheckRow[] | null>(null)
+const selectedInvoices = computed(() => {
+  const grouped = new Map<number, CheckLink & { selected: number }>()
+  for (const row of selected.value) {
+    for (const link of row.links) {
+      if (!link.invoice_id) continue
+      const entry = grouped.get(link.invoice_id) || { ...link, selected: 0 }
+      entry.selected += cents(link.amount)
+      grouped.set(link.invoice_id, entry)
+    }
+  }
+  return [...grouped.values()]
 })
-const availablePayments = ref<Payment[]>([])
-const paymentsLoading = ref(false)
-const paymentsError = ref('')
-const manualSubmitting = ref(false)
-let paymentsRequestId = 0
-const canSubmitManual = computed(() =>
-  !!manualForm.value.invoiceId &&
-  !paymentsLoading.value &&
-  !paymentsError.value &&
-  manualForm.value.paymentIds.length > 0 &&
-  !manualSubmitting.value
-)
-
-// 处理差异
-const differenceDialogVisible = ref(false)
-const differenceForm = ref({
-  action: 'wait_payment' as 'adjust_invoice' | 'refund' | 'write_off' | 'wait_payment',
-  reason: '',
-})
-const currentReconciliation = ref<Reconciliation | null>(null)
-
-// 审批
-const approvalDialogVisible = ref(false)
-const approvalForm = ref({
-  approved: true,
-  notes: '',
-})
-
-const disabled = computed(() => loading.value || noMore.value)
-
-// 格式化货币
-const formatCurrency = (amount: number) => {
-  return new Intl.NumberFormat('zh-CN').format(amount)
+function contracts(row: CheckRow) {
+  const ids = new Set(row.links.map(link => link.contract_id))
+  return ids.size > 1 ? `${ids.size} 份合同` : row.links[0]?.contract_number || '未关联'
 }
-
-// 格式化日期
-const formatDate = (date: string) => {
-  return new Date(date).toLocaleString('zh-CN')
+function invoices(row: CheckRow) {
+  const links = row.links.filter(link => link.invoice_id)
+  return links.length > 1 ? `${links.length} 张发票` : links[0]?.invoice_number || '未关联发票'
 }
-
-// 获取对账状态标签
-const getStatusLabel = (status: string) => {
-  const map: Record<string, string> = {
-    matched: '完全匹配',
-    unmatched: '未支付',
-    underpaid: '少付',
-    overpaid: '多付',
-    partial: '部分支付',
+function isTail(row: CheckRow) {
+  const link = row.links[0]
+  return (link.receipts?.length || 0) > 1 && link.receipts?.[link.receipts.length - 1].id === row.id
+    && cents(link.received || 0) >= cents(link.total_amount)
+    && cents(link.received || 0) - cents(link.amount) < cents(link.total_amount)
+}
+function setSelection(rows: CheckRow[]) { selected.value = rows }
+function switchView(view?: string) { router.push({ path: '/reconciliations', query: { view } }) }
+function changePage(value: number) { page.value = value; load() }
+function changeSize(value: number) { pageSize.value = value; changePage(1) }
+function search() {
+  applied = { ...filters }
+  if (route.query.paymentId) {
+    router.replace({ query: { view: route.query.view } })
+    return
   }
-  return map[status] || status
+  changePage(1)
 }
-
-// 获取对账状态类型
-const getStatusType = (status: string) => {
-  const map: Record<string, TagProps['type']> = {
-    matched: 'success',
-    unmatched: 'info',
-    underpaid: 'warning',
-    overpaid: 'danger',
-    partial: 'warning',
-  }
-  return map[status] || 'info'
-}
-
-// 获取审批状态标签
-const getApprovalLabel = (status: string) => {
-  const map: Record<string, string> = {
-    pending: '待审批',
-    approved: '已通过',
-    rejected: '已拒绝',
-  }
-  return map[status] || status
-}
-
-// 获取审批状态类型
-const getApprovalType = (status: string) => {
-  const map: Record<string, TagProps['type']> = {
-    pending: 'warning',
-    approved: 'success',
-    rejected: 'danger',
-  }
-  return map[status] || 'info'
-}
-
-// 获取对账列表
-const fetchReconciliations = async (append = false) => {
+function reset() { Object.assign(filters, initial()); search() }
+let sequence = 0
+async function load() {
+  const current = ++sequence
+  dialog.value = null
+  selected.value = []
+  result.value = undefined
+  records.value = []
+  failed.value = false
+  loading.value = false
+  if (!kit.currentKitId) return
+  const pagination = { page: page.value, pageSize: pageSize.value }
+  loading.value = true
   try {
-    if (!append) {
-      currentPage.value = 1
-      reconciliations.value = []
-      noMore.value = false
+    if (legacy.value) {
+      const { data } = await reconciliationApi.getReconciliations(pagination)
+      if (current !== sequence || !data) return
+      records.value = data.items
+      total.value = data.total
+    } else {
+      const [list, summary] = await Promise.all([
+        reconciliationApi.listChecks({ ...pagination, ...applied,
+          paymentId: route.query.paymentId ? Number(route.query.paymentId) : undefined,
+          status: selecting.value ? 'unchecked' : applied.status }),
+        selecting.value ? undefined : reconciliationApi.getStats(),
+      ])
+      if (current !== sequence || !list.data) return
+      result.value = list.data
+      total.value = list.data.total
+      stats.value = summary?.data
     }
-
-    loading.value = true
-    const response = await reconciliationApi.getReconciliations({
-      page: currentPage.value,
-      pageSize: pageSize.value,
-      status: statusFilter.value || undefined,
-      approvalStatus: approvalFilter.value || undefined,
-    })
-
-    if (response.success && response.data) {
-      const newItems = response.data.items || []
-      const totalCount = response.data.total
-
-      if (append) {
-        reconciliations.value = [...reconciliations.value, ...newItems]
-      } else {
-        reconciliations.value = newItems
-      }
-
-      total.value = totalCount
-      // 修复无限滚动：当已加载数量达到总数，或当前页返回空数据时停止
-      noMore.value = reconciliations.value.length >= totalCount || newItems.length < pageSize.value
-    }
-  } catch (error: any) {
-    ElMessage.error(error.message || '获取对账列表失败')
+    if (page.value > 1 && (page.value - 1) * pageSize.value >= total.value) changePage(1)
+  } catch {
+    if (current === sequence) failed.value = true
   } finally {
-    loading.value = false
+    if (current === sequence) loading.value = false
   }
 }
-
-// 加载更多
-const loadMore = () => {
-  if (!loading.value && !noMore.value) {
-    currentPage.value++
-    fetchReconciliations(true)
+watch([() => kit.currentKitId, () => route.query.view, () => route.query.paymentId], ([kitId, view, id], old) => {
+  if (kitId !== old?.[0] || view !== old?.[1] || id) {
+    applied = initial()
+    Object.assign(filters, applied, { keyword: id ? `PAY-${id}` : '' })
   }
-}
-
-// 筛选处理
-const handleFilter = () => {
-  fetchReconciliations()
-}
-
-// 获取统计数据
-const fetchStats = async () => {
-  try {
-    const response = await reconciliationApi.getStats()
-    if (response.success && response.data) {
-      stats.value = response.data
-    }
-  } catch (error: any) {
-    console.error('获取统计数据失败:', error)
-  }
-}
-
-// 显示待对账发票
-const showPendingInvoices = async () => {
-  pendingDialogVisible.value = true
-  pendingLoading.value = true
-  try {
-    const response = await reconciliationApi.getPendingInvoices()
-    if (response.success && response.data) {
-      pendingInvoices.value = response.data
-    }
-  } catch (error: any) {
-    ElMessage.error(error.message || '获取待对账发票失败')
-  } finally {
-    pendingLoading.value = false
-  }
-}
-
-// 选择发票
-const handleSelectionChange = (selection: PendingInvoice[]) => {
-  selectedInvoices.value = selection
-}
-
-// 单个自动对账
-const autoReconcileSingle = async (invoiceId: number) => {
-  try {
-    const response = await reconciliationApi.autoReconcile(invoiceId)
-    if (response.success) {
-      ElMessage.success('自动对账成功')
-      pendingDialogVisible.value = false
-      fetchReconciliations()
-      fetchStats()
-    }
-  } catch (error: any) {
-    ElMessage.error(error.message || '自动对账失败')
-  }
-}
-
-// 批量自动对账
-const batchAutoReconcile = async () => {
-  try {
-    const invoiceIds = selectedInvoices.value.map(inv => inv.id)
-    const response = await reconciliationApi.batchAutoReconcile(invoiceIds)
-    if (response.success) {
-      ElMessage.success(`批量对账完成`)
-      pendingDialogVisible.value = false
-      fetchReconciliations()
-      fetchStats()
-    }
-  } catch (error: any) {
-    ElMessage.error(error.message || '批量对账失败')
-  }
-}
-
-// 显示手动对账
-const showManualReconcile = () => {
-  paymentsRequestId++
-  paymentsLoading.value = false
-  paymentsError.value = ''
-  manualDialogVisible.value = true
-  manualForm.value = {
-    invoiceId: null,
-    paymentIds: [],
-    differenceReason: '',
-    notes: '',
-  }
-  availablePayments.value = []
-}
-
-// 发票变更
-const handleInvoiceChange = async (invoiceId: number | null) => {
-  const requestId = ++paymentsRequestId
-  manualForm.value.invoiceId = invoiceId
-  manualForm.value.paymentIds = []
-  availablePayments.value = []
-  paymentsError.value = ''
-  paymentsLoading.value = !!invoiceId
-  if (!invoiceId) return
-
-  try {
-    const response = await invoiceApi.getInvoiceById(invoiceId, {
-      viewAll: kitStore.viewAllKits,
-    })
-    if (requestId !== paymentsRequestId || !manualDialogVisible.value) return
-    if (!response.success || !response.data) {
-      throw new Error(response.message || '获取支付记录失败，请重新选择发票后重试')
-    }
-    availablePayments.value = response.data.payments?.filter(
-      p => p.status === 'completed'
-    ) || []
-  } catch (error: any) {
-    if (requestId !== paymentsRequestId || !manualDialogVisible.value) return
-    paymentsError.value = error.message || '获取支付记录失败，请重新选择发票后重试'
-    ElMessage.error(paymentsError.value)
-  } finally {
-    if (requestId === paymentsRequestId) paymentsLoading.value = false
-  }
-}
-
-// 提交手动对账
-const submitManualReconcile = async () => {
-  if (!canSubmitManual.value) return
-  manualSubmitting.value = true
-  try {
-    const response = await reconciliationApi.manualReconcile({
-      invoiceId: manualForm.value.invoiceId!,
-      paymentIds: manualForm.value.paymentIds,
-      differenceReason: manualForm.value.differenceReason,
-      notes: manualForm.value.notes,
-    })
-    if (response.success) {
-      ElMessage.success('手动对账成功')
-      manualDialogVisible.value = false
-      fetchReconciliations()
-      fetchStats()
-    }
-  } catch (error: any) {
-    ElMessage.error(error.message || '手动对账失败')
-  } finally {
-    manualSubmitting.value = false
-  }
-}
-
-// 处理差异
-const handleDifference = (reconciliation: Reconciliation) => {
-  currentReconciliation.value = reconciliation
-  differenceDialogVisible.value = true
-  differenceForm.value = {
-    action: 'wait_payment',
-    reason: '',
-  }
-}
-
-// 提交差异处理
-const submitHandleDifference = async () => {
-  try {
-    const response = await reconciliationApi.handleDifference(
-      currentReconciliation.value!.id,
-      differenceForm.value
-    )
-    if (response.success) {
-      ElMessage.success('差异处理成功')
-      differenceDialogVisible.value = false
-      fetchReconciliations()
-      fetchStats()
-    }
-  } catch (error: any) {
-    ElMessage.error(error.message || '差异处理失败')
-  }
-}
-
-// 审批对账
-const approveReconciliation = (reconciliation: Reconciliation) => {
-  currentReconciliation.value = reconciliation
-  approvalDialogVisible.value = true
-  approvalForm.value = {
-    approved: true,
-    notes: '',
-  }
-}
-
-// 提交审批
-const submitApproval = async () => {
-  try {
-    const response = await reconciliationApi.approveReconciliation(
-      currentReconciliation.value!.id,
-      approvalForm.value
-    )
-    if (response.success) {
-      ElMessage.success(approvalForm.value.approved ? '审批通过' : '审批拒绝')
-      approvalDialogVisible.value = false
-      fetchReconciliations()
-      fetchStats()
-    }
-  } catch (error: any) {
-    ElMessage.error(error.message || '审批失败')
-  }
-}
-
-// 删除对账记录
-const deleteReconciliation = async (id: number) => {
-  try {
-    await ElMessageBox.confirm('确定要删除这条对账记录吗？', '提示', {
-      type: 'warning',
-    })
-
-    const response = await reconciliationApi.deleteReconciliation(id)
-    if (!response.success) {
-      ElMessage.error(response.message || '删除失败')
-      return
-    }
-
-    ElMessage.success('删除成功')
-    fetchReconciliations()
-    fetchStats()
-  } catch (error: any) {
-    if (error !== 'cancel') {
-      ElMessage.error(error.message || '删除失败')
-    }
-  }
-}
-
-// 查看详情
-const viewDetail = (id: number) => {
-  router.push(`/reconciliations/${id}`)
-}
-
-onMounted(() => {
-  fetchReconciliations()
-  fetchStats()
-})
+  total.value = 0
+  stats.value = undefined
+  changePage(1)
+}, { immediate: true })
 </script>
 
 <style scoped>
-.page-container {
-  padding: 20px;
-}
-
-.page-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 20px;
-}
-
-.page-title {
-  font-size: 24px;
-  font-weight: 600;
-  margin: 0;
-}
-
-.header-actions {
-  display: flex;
-  gap: 10px;
-}
-
-.stats-row {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 16px;
-  margin-bottom: 20px;
-}
-
-.stat-card {
-  text-align: center;
-}
-
-.stat-label {
-  font-size: 14px;
-  color: #666;
-  margin-bottom: 8px;
-}
-
-.stat-value {
-  font-size: 28px;
-  font-weight: 600;
-  color: #333;
-}
-
-.stat-extra {
-  font-size: 12px;
-  color: #999;
-  margin-top: 4px;
-}
-
-.table-container {
-  background: white;
-  border-radius: 8px;
-  padding: 20px;
-}
-
-.table-toolbar {
-  margin-bottom: 16px;
-}
-
-.table-search {
-  display: flex;
-  gap: 12px;
-}
-
-.table-infinite-container {
-  max-height: 600px;
-  overflow-y: auto;
-}
-
-.load-more-status {
-  text-align: center;
-  padding: 20px;
-  color: #999;
-}
-
-.text-danger {
-  color: #f56c6c;
-}
-
-.payment-item {
-  margin-bottom: 8px;
+.checks { font-variant-numeric: tabular-nums; color: var(--color-text-primary); }
+.page-header, .selection, .buttons, .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.page-header, .selection { justify-content: space-between; }
+.page-header .el-button, .filters .el-button { margin: 0; }
+.panel { border: 1px solid var(--color-border-base); border-radius: 14px; background: white; margin-bottom: 16px; overflow: hidden; }
+.totals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); font-size: 13px; color: var(--color-text-regular); }
+.totals > div { padding: 20px; position: relative; overflow-wrap: anywhere; }
+.totals > div + div::before { content: ''; position: absolute; inset: 20px auto 20px 0; border-left: 1px solid var(--color-border-base); }
+.totals > div:first-child { background: radial-gradient(ellipse at 70% -30%, #f6f5ff 68%, #eeeaff 69%, white 96%); color: #543bf5; }
+.totals strong { display: block; font-size: 23px; margin: 8px 0; color: var(--color-text-primary); }
+.totals > div:nth-child(2) strong { color: #9f6100; }
+.totals > div:nth-child(3) strong, .progress .totals > div:last-child strong { color: #543bf5; }
+small { display: block; font-size: 12px; color: var(--color-text-secondary); margin-top: 4px; }
+.filters { margin-bottom: 16px; }
+.filters .el-input { width: 265px; max-width: 100%; }
+.filters .el-select { width: 142px; }
+.filters small { margin-left: auto; }
+.body, .progress { padding: 18px 20px; }
+.body .el-table { border: 1px solid var(--color-border-light); border-radius: 9px; font-size: 13px; }
+.body :deep(.el-table td.el-table__cell) { padding: 11px 0; }
+.body :deep(.el-table th.el-table__cell) { background: var(--color-bg-page); }
+.el-pagination { display: flex; justify-content: flex-end; flex-wrap: wrap; margin-top: 18px; gap: 5px; }
+.el-pagination :deep(.el-pagination__total) { margin-right: auto; }
+.body .selection { margin-top: 14px; color: var(--color-text-secondary); font-size: 13px; }
+.progress .totals { margin: 14px 0; background: #f7f7ff; border-radius: 8px; }
+.progress strong { font-size: 18px; }
+.progress .totals > div:nth-child(2) strong { color: #087e68; }
+a { color: #543bf5; text-decoration: none; }
+a:hover { text-decoration: underline; }
+@media (max-width: 820px) {
+  .totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .totals > div, .body, .progress { padding: 12px; }
+  .filters small { display: none; }
+  .filters .el-input { width: 100%; }
+  .filters .el-select { width: calc(50% - 5px); }
 }
 </style>

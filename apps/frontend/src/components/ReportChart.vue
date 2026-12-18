@@ -34,7 +34,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, watch, computed, nextTick } from 'vue'
+import { shallowRef, ref, onMounted, onUnmounted, watch, computed, nextTick } from 'vue'
+import { formatAmount } from '@/utils/export'
 import * as echarts from 'echarts'
 import type { EChartsOption } from 'echarts'
 
@@ -49,6 +50,7 @@ interface Props {
   xAxisKey?: string
   yAxisKey?: string
   seriesName?: string
+  checks?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -64,7 +66,7 @@ const props = withDefaults(defineProps<Props>(), {
 
 // State
 const chartRef = ref<HTMLElement>()
-const chartInstance = ref<echarts.ECharts>()
+const chartInstance = shallowRef<echarts.ECharts>()
 const currentChartType = ref(props.chartType)
 let resizeObserver: ResizeObserver | null = null
 
@@ -96,6 +98,11 @@ const updateChart = () => {
   }
 
   const option = getChartOption()
+  if (props.checks && Array.isArray(option.series)) {
+    option.legend = { show: true }
+    const checked = { name: '已核对', data: props.data.map(row => row.checkedCount), itemStyle: { color: '#008b70' } }
+    option.series.push(currentChartType.value === 'line' ? { ...checked, type: 'line' } : { ...checked, type: 'bar' })
+  }
   chartInstance.value.resize()
   chartInstance.value.setOption(option, true)
 }
@@ -116,6 +123,7 @@ const getChartOption = (): EChartsOption => {
 const getBarOption = (): EChartsOption => {
   return {
     tooltip: {
+      valueFormatter: (value: unknown) => props.yAxisKey === 'amount' ? formatAmount(Number(value)) : String(value),
       trigger: 'axis',
       axisPointer: {
         type: 'shadow'
@@ -135,7 +143,8 @@ const getBarOption = (): EChartsOption => {
       }
     },
     yAxis: {
-      type: 'value'
+      type: 'value',
+      axisLabel: { formatter: (value: number) => props.yAxisKey === 'amount' ? formatAmount(Number(value)) : String(value) }
     },
     series: [
       {
@@ -143,7 +152,7 @@ const getBarOption = (): EChartsOption => {
         type: 'bar',
         data: props.data.map(item => item[props.yAxisKey]),
         itemStyle: {
-          color: '#409EFF'
+          color: '#543bf5'
         }
       }
     ]
@@ -153,6 +162,7 @@ const getBarOption = (): EChartsOption => {
 const getLineOption = (): EChartsOption => {
   return {
     tooltip: {
+      valueFormatter: (value: unknown) => props.yAxisKey === 'amount' ? formatAmount(Number(value)) : String(value),
       trigger: 'axis'
     },
     grid: {
@@ -167,7 +177,8 @@ const getLineOption = (): EChartsOption => {
       boundaryGap: false
     },
     yAxis: {
-      type: 'value'
+      type: 'value',
+      axisLabel: { formatter: (value: number) => props.yAxisKey === 'amount' ? formatAmount(Number(value)) : String(value) }
     },
     series: [
       {
@@ -176,12 +187,12 @@ const getLineOption = (): EChartsOption => {
         data: props.data.map(item => item[props.yAxisKey]),
         smooth: true,
         itemStyle: {
-          color: '#409EFF'
+          color: '#543bf5'
         },
         areaStyle: {
           color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-            { offset: 0, color: 'rgba(64, 158, 255, 0.3)' },
-            { offset: 1, color: 'rgba(64, 158, 255, 0.05)' }
+            { offset: 0, color: 'rgba(84, 59, 245, 0.3)' },
+            { offset: 1, color: 'rgba(84, 59, 245, 0.05)' }
           ])
         }
       }
@@ -193,9 +204,14 @@ const getPieOption = (): EChartsOption => {
   return {
     tooltip: {
       trigger: 'item',
-      formatter: '{a} <br/>{b}: {c} ({d}%)'
+      valueFormatter: (value: unknown) => String(value)
     },
+    color: ['#543bf5', '#008b70', '#468ad4', '#e0a244', '#bd3c53'],
     legend: {
+      formatter: (name: string) => {
+        const item = props.data.find(row => row[props.xAxisKey] === name)
+        return `${name}   ${item.count}   ${Number(item.percentage).toFixed(2)}%`
+      },
       orient: 'vertical',
       right: 10,
       top: 'center'
@@ -204,7 +220,8 @@ const getPieOption = (): EChartsOption => {
       {
         name: props.seriesName,
         type: 'pie',
-        radius: ['40%', '70%'],
+        center: ['27%', '50%'],
+        radius: ['40%', '62%'],
         avoidLabelOverlap: false,
         itemStyle: {
           borderRadius: 10,

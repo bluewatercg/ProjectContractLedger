@@ -1,6 +1,6 @@
 import { Controller, Get, Post, Query, Body, Inject } from '@midwayjs/decorator';
 import { Context } from '@midwayjs/koa';
-import { ReportService } from '../service/report.service';
+import { ReportInputError, ReportService, validateReport } from '../service/report.service';
 import { ExportService } from '../service/export.service';
 import { ApiResponse, ReportQueryParams, ExportReportDto } from '../interface';
 
@@ -28,6 +28,7 @@ export class ReportController {
   ): Promise<ApiResponse> {
     try {
       const kitId = this.ctx.state?.kitId;
+      validateReport({ kitId });
       const params: ReportQueryParams = {
         startDate,
         endDate,
@@ -47,7 +48,7 @@ export class ReportController {
       return {
         success: false,
         message: error.message || '获取合同报表失败',
-        code: 500,
+        code: error instanceof ReportInputError ? 400 : 500,
       };
     }
   }
@@ -64,6 +65,7 @@ export class ReportController {
   ): Promise<ApiResponse> {
     try {
       const kitId = this.ctx.state?.kitId;
+      validateReport({ kitId });
       const params: ReportQueryParams = {
         startDate,
         endDate,
@@ -82,13 +84,13 @@ export class ReportController {
       return {
         success: false,
         message: error.message || '获取发票报表失败',
-        code: 500,
+        code: error instanceof ReportInputError ? 400 : 500,
       };
     }
   }
 
   /**
-   * 获取支付报表
+   * 获取收款报表
    */
   @Get('/payments')
   async getPaymentReport(
@@ -98,6 +100,7 @@ export class ReportController {
   ): Promise<ApiResponse> {
     try {
       const kitId = this.ctx.state?.kitId;
+      validateReport({ kitId });
       const params: ReportQueryParams = {
         startDate,
         endDate,
@@ -109,13 +112,13 @@ export class ReportController {
       return {
         success: true,
         data: report,
-        message: '获取支付报表成功',
+        message: '获取收款报表成功',
       };
     } catch (error) {
       return {
         success: false,
-        message: error.message || '获取支付报表失败',
-        code: 500,
+        message: error.message || '获取收款报表失败',
+        code: error instanceof ReportInputError ? 400 : 500,
       };
     }
   }
@@ -131,6 +134,7 @@ export class ReportController {
   ): Promise<ApiResponse> {
     try {
       const kitId = this.ctx.state?.kitId;
+      validateReport({ kitId });
       const params: ReportQueryParams = {
         startDate,
         endDate,
@@ -148,7 +152,7 @@ export class ReportController {
       return {
         success: false,
         message: error.message || '获取对账报表失败',
-        code: 500,
+        code: error instanceof ReportInputError ? 400 : 500,
       };
     }
   }
@@ -164,6 +168,7 @@ export class ReportController {
   ): Promise<ApiResponse> {
     try {
       const kitId = this.ctx.state?.kitId;
+      validateReport({ kitId });
       const params: ReportQueryParams = {
         startDate,
         endDate,
@@ -181,7 +186,7 @@ export class ReportController {
       return {
         success: false,
         message: error.message || '获取财务汇总报表失败',
-        code: 500,
+        code: error instanceof ReportInputError ? 400 : 500,
       };
     }
   }
@@ -193,6 +198,7 @@ export class ReportController {
   async exportReport(@Body() dto: ExportReportDto): Promise<any> {
     try {
       const kitId = this.ctx.state?.kitId;
+      validateReport({ kitId });
       const params: ReportQueryParams = {
         startDate: dto.startDate,
         endDate: dto.endDate,
@@ -235,7 +241,8 @@ export class ReportController {
         case 'excel':
           buffer = await this.exportService.exportToExcel(
             reportData,
-            dto.reportType
+            dto.reportType,
+            params
           );
           contentType =
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -244,7 +251,8 @@ export class ReportController {
         case 'pdf':
           buffer = await this.exportService.exportToPdf(
             reportData,
-            dto.reportType
+            dto.reportType,
+            params
           );
           contentType = 'application/pdf';
           filename = `${dto.reportType}_report_${Date.now()}.pdf`;
@@ -252,7 +260,8 @@ export class ReportController {
         case 'csv':
           buffer = await this.exportService.exportToCsv(
             reportData,
-            dto.reportType
+            dto.reportType,
+            params
           );
           contentType = 'text/csv';
           filename = `${dto.reportType}_report_${Date.now()}.csv`;
@@ -265,6 +274,7 @@ export class ReportController {
           };
       }
 
+      if (!buffer?.length) throw new Error('未生成报表文件');
       // 设置响应头
       this.ctx.set('Content-Type', contentType);
       this.ctx.set(
@@ -273,10 +283,11 @@ export class ReportController {
       );
       this.ctx.body = buffer;
     } catch (error) {
+      this.ctx.status = error instanceof ReportInputError ? 400 : 500;
       return {
         success: false,
         message: error.message || '导出报表失败',
-        code: 500,
+        code: error instanceof ReportInputError ? 400 : 500,
       };
     }
   }
@@ -287,6 +298,7 @@ export class ReportController {
   @Post('/cache/clear')
   async clearCache(): Promise<ApiResponse> {
     try {
+      validateReport({ kitId: this.ctx.state?.kitId });
       this.reportService.clearCache();
       return {
         success: true,
@@ -296,7 +308,7 @@ export class ReportController {
       return {
         success: false,
         message: error.message || '缓存清除失败',
-        code: 500,
+        code: error instanceof ReportInputError ? 400 : 500,
       };
     }
   }

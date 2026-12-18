@@ -34,7 +34,7 @@ export const reportApi = {
   },
 
   /**
-   * 获取支付报表
+   * 获取收款报表
    */
   getPaymentReport(
     params: ReportQueryParams,
@@ -73,7 +73,22 @@ export const reportApi = {
     const response = await apiClient.post("/reports/export", dto, {
       responseType: "blob",
     });
-    return response.data;
+    const blob: Blob = response.data;
+    const mime = { excel: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pdf: 'application/pdf', csv: 'text/csv' }[dto.format];
+    if (!(blob instanceof Blob) || !blob.size) throw new Error('未生成报表文件');
+    const prefix = await blob.slice(0, 512).text();
+    if (blob.type.split(';')[0] !== mime || !({
+      pdf: prefix.startsWith('%PDF-'),
+      excel: prefix.startsWith('PK\x03\x04'),
+      csv: /^(合同报表|发票报表|收款报表|对账报表|财务汇总)\r?\n/.test(prefix)
+    })[dto.format]) {
+      if (prefix.trimStart().startsWith('{')) {
+        const body = JSON.parse(await blob.text());
+        if (body.message) throw new Error(body.message);
+      }
+      throw new Error('未生成有效的报表文件');
+    }
+    return blob;
   },
 
   /**

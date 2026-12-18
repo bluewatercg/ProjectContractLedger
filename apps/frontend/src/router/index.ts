@@ -134,31 +134,31 @@ const routes: RouteRecordRaw[] = [
         path: 'payments',
         name: 'Payments',
         component: () => import('@/views/payments/PaymentList.vue'),
-        meta: { requiresAuth: true, title: '支付管理' }
+        meta: { requiresAuth: true, title: '收款管理' }
       },
       {
         path: 'payments/create',
         name: 'PaymentCreate',
         component: () => import('@/views/payments/PaymentForm.vue'),
-        meta: { requiresAuth: true, title: '新建支付' }
+        meta: { requiresAuth: true, title: '登记收款' }
       },
       {
         path: 'payments/:id',
         name: 'PaymentDetail',
         component: () => import('@/views/payments/PaymentDetail.vue'),
-        meta: { requiresAuth: true, title: '支付详情' }
+        meta: { requiresAuth: true, title: '收款详情' }
       },
       {
         path: 'payments/:id/edit',
         name: 'PaymentEdit',
         component: () => import('@/views/payments/PaymentForm.vue'),
-        meta: { requiresAuth: true, title: '编辑支付' }
+        meta: { requiresAuth: true, title: '编辑收款' }
       },
       {
         path: 'reconciliations',
         name: 'Reconciliations',
         component: () => import('@/views/reconciliations/ReconciliationList.vue'),
-        meta: { requiresAuth: true, title: '发票对账' }
+        meta: { requiresAuth: true, title: '逐笔对账' }
       },
       {
         path: 'reconciliations/:id',

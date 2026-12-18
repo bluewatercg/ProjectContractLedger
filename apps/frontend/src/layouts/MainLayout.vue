@@ -7,28 +7,7 @@
           <h1>客户合同管理系统</h1>
         </div>
         <div class="header-right">
-          <!-- 套装切换器 -->
-          <div class="kit-selector" v-if="kitStore.kits.length > 0">
-            <el-select
-              :model-value="kitStore.currentKitId"
-              placeholder="选择套装"
-              size="default"
-              style="width: 160px"
-              @change="handleKitChange"
-            >
-              <el-option
-                v-if="kitStore.kits.length > 1"
-                label="全部套账"
-                :value="0"
-              />
-              <el-option
-                v-for="kit in kitStore.kits"
-                :key="kit.id"
-                :label="kit.name"
-                :value="kit.id"
-              />
-            </el-select>
-          </div>
+          <KitSelector @change="handleKitChange" />
 
           <el-dropdown @command="handleCommand">
             <div class="user-info">
@@ -81,21 +60,21 @@
           </el-menu-item>
           <el-menu-item index="/payments">
             <el-icon><Money /></el-icon>
-            <span>支付管理</span>
+            <span>收款管理</span>
           </el-menu-item>
           <el-menu-item index="/reconciliations">
             <el-icon><DocumentChecked /></el-icon>
-            <span>发票对账</span>
+            <span>逐笔对账</span>
           </el-menu-item>
           <el-menu-item index="/reports">
             <el-icon><DataAnalysis /></el-icon>
             <span>报表中心</span>
           </el-menu-item>
-          <el-menu-item index="/user-list">
+          <el-menu-item v-if="authStore.isAdmin" index="/user-list">
             <el-icon><Avatar /></el-icon>
             <span>用户管理</span>
           </el-menu-item>
-          <el-menu-item index="/kits">
+          <el-menu-item v-if="authStore.isAdmin" index="/kits">
             <el-icon><Files /></el-icon>
             <span>套账管理</span>
           </el-menu-item>
@@ -108,9 +87,15 @@
 
       <!-- 主内容区域 -->
       <div class="layout-main">
-        <router-view v-slot="{ Component, route }">
+        <el-empty v-if="management && !authStore.isAdmin" description="仅管理员可访问此页面" />
+        <el-empty v-else-if="!management && !kitStore.currentKitId && route.name !== 'Settings' && route.name !== 'Reports'"
+          :description="kitStore.isLoading ? '正在加载套账' : '暂无可访问的启用套账，请联系管理员授权'">
+          <el-button v-if="authStore.isAdmin" type="primary" @click="router.push('/kits')">管理套账</el-button>
+          <el-button :loading="kitStore.isLoading" @click="retryKits">重新加载</el-button>
+        </el-empty>
+        <router-view v-else v-slot="{ Component, route }">
           <transition :name="typeof route.meta.transition === 'string' ? route.meta.transition : 'fade'" mode="out-in">
-            <component :is="Component" :key="route.path" />
+            <component :is="Component" :key="`${kitStore.currentKitId}:${route.path}`" />
           </transition>
         </router-view>
       </div>
@@ -128,11 +113,16 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { useAuthStore } from "@/stores/auth";
 import { useKitStore } from "@/stores/kit";
 import MobileBottomNav from "@/components/MobileBottomNav.vue";
+import KitSelector from "@/components/KitSelector.vue";
 
 const router = useRouter();
 const route = useRoute();
 const authStore = useAuthStore();
 const kitStore = useKitStore();
+const management = computed(() => /^\/(kits|user-list)(\/|$)/.test(route.path));
+const retryKits = async () => {
+  if (authStore.user) await kitStore.refreshKits(authStore.user.id);
+};
 
 // 计算属性
 const activeMenu = computed(() => route.path.split("/").slice(0, 2).join("/") || route.path);
@@ -154,14 +144,9 @@ const kitRouteFallbackMap: Record<string, string> = {
   SubscriptionDetail: "/subscriptions",
 };
 
-// 处理套装切换
 const handleKitChange = async (kitId: number) => {
   if (kitStore.switchKit(kitId)) {
-    if (kitId === 0) {
-      ElMessage.success("已切换到查看全部套账");
-    } else {
-      ElMessage.success(`已切换到套装: ${kitStore.currentKit?.name}`);
-    }
+    ElMessage.success(`已切换到套账：${kitStore.currentKit?.name}`);
 
     const routeName = route.name ? String(route.name) : "";
     const fallbackPath = kitRouteFallbackMap[routeName];
@@ -259,13 +244,6 @@ const handleCommand = async (command: string) => {
   flex-shrink: 0;
 }
 
-.kit-selector {
-  margin-right: 4px;
-}
-
-.current-kit {
-  margin-right: 8px;
-}
 
 .user-info {
   display: flex;

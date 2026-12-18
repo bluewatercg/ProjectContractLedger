@@ -9,7 +9,7 @@ import {
   JoinColumn,
 } from 'typeorm';
 import { Contract } from './contract.entity';
-import { Payment } from './payment.entity';
+import { InvoiceReceipt } from './invoice-receipt.entity';
 import { InvoiceAttachment } from './invoice-attachment.entity';
 import { Kit } from './kit.entity';
 import { InvoicePlanAllocation } from './invoice-plan-allocation.entity';
@@ -103,8 +103,8 @@ export class Invoice {
   @OneToMany(() => InvoicePlanAllocation, allocation => allocation.invoice)
   plan_allocations: InvoicePlanAllocation[];
 
-  @OneToMany(() => Payment, payment => payment.invoice)
-  payments: Payment[];
+  @OneToMany(() => InvoiceReceipt, payment => payment.invoice, { persistence: false })
+  payments: InvoiceReceipt[];
 
   @OneToMany(() => InvoiceAttachment, attachment => attachment.invoice)
   attachments: InvoiceAttachment[];

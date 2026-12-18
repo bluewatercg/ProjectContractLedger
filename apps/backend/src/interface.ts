@@ -791,19 +791,37 @@ export class UpdateInvoiceDto {
   total_amount?: number;
 }
 
+export class PaymentAllocationDto {
+  contract_id: number;
+  invoice_id?: number | null;
+  plan_id?: number | null;
+  amount: number;
+}
+
+export class ReceiptFields {
+  @ApiPropertyOptional({ description: '实际付款方名称（无需建档）' })
+  payer_name?: string | null;
+
+  @ApiPropertyOptional({ description: '待分配提醒日期', format: 'date' })
+  reminder_date?: string | null;
+
+  @ApiPropertyOptional({ type: [PaymentAllocationDto] })
+  allocations?: PaymentAllocationDto[];
+}
+
 /**
  * 支付相关接口
  */
-export class CreatePaymentDto {
+export class CreatePaymentDto extends ReceiptFields {
   @ApiPropertyOptional({ description: '确认超收', type: 'boolean' })
   confirm_overpayment?: boolean;
 
-  @ApiProperty({
-    description: '发票ID',
+  @ApiPropertyOptional({
+    description: '单票收款的发票ID，与分配明细二选一',
     example: 1,
     type: 'integer',
   })
-  invoice_id: number;
+  invoice_id?: number | null;
 
   @ApiProperty({
     description: '支付金额',
@@ -849,7 +867,13 @@ export class CreatePaymentDto {
   payer_customer_id?: number | null;
 }
 
-export class UpdatePaymentDto {
+export class UpdatePaymentDto extends ReceiptFields {
+  @ApiPropertyOptional({ description: '当前收款版本' })
+  revision?: number;
+
+  @ApiPropertyOptional({ description: '更正已核对收款的原因' })
+  correction_reason?: string;
+
   @ApiPropertyOptional({ description: '确认超收', type: 'boolean' })
   confirm_overpayment?: boolean;
 

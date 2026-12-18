@@ -1,14 +1,8 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { subscriptionApi } from '@/api/subscription'
-import { 
-  Subscription,
-  CreateSubscriptionDto,
-  UpdateSubscriptionDto,
-  SubscriptionType, 
-  PaginationQuery, 
-  SubscriptionRenewalRecord
-} from '@/api/types'
+import type { Subscription, CreateSubscriptionDto, UpdateSubscriptionDto, SubscriptionRenewalRecord } from '@/api/subscription'
+import type { SubscriptionType, PaginationQuery } from '@/api/types'
 
 export const useSubscriptionStore = defineStore('subscription', () => {
   const subscriptions = ref<Subscription[]>([])
@@ -46,6 +40,8 @@ export const useSubscriptionStore = defineStore('subscription', () => {
       const response = await subscriptionApi.getSubscription(id)
       if (response.success && response.data) {
         currentSubscription.value = response.data
+        const index = subscriptions.value.findIndex(row => row.id === id)
+        if (index !== -1) subscriptions.value[index] = response.data
       }
     } finally {
       loading.value = false

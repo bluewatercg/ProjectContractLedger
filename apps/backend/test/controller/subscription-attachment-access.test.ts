@@ -17,7 +17,7 @@ describe('SubscriptionController renewal attachment access', () => {
     };
     const stream = {} as fs.ReadStream;
     controller.ctx = {
-      state: { user: { id: 12 }, kitId: 1 },
+      state: { user: { id: 12 }, kitId: 2 },
       set: jest.fn(),
       status: 200,
     };
@@ -36,10 +36,24 @@ describe('SubscriptionController renewal attachment access', () => {
     expect(controller.ctx.body).toBe(stream);
   });
 
+  it('denies a preview in a different kit even when the user belongs to both', async () => {
+    const controller = new SubscriptionController();
+    const ctx = { state: { user: { id: 12 }, kitId: 1 }, status: 200 };
+    Object.assign(controller, {
+      ctx,
+      kitService: { checkUserKitAccess: jest.fn().mockResolvedValue(true) },
+      subscriptionRenewalAttachmentService: {
+        getAttachmentWithKit: jest.fn().mockResolvedValue({ attachment: { kit_id: 2 }, kitId: 2 }),
+      },
+    });
+    await controller.previewRenewalAttachment(9);
+    expect(ctx.status).toBe(404);
+  });
+
   it('rejects preview when user lacks access to attachment owner kit', async () => {
     const controller = new SubscriptionController() as any;
     controller.ctx = {
-      state: { user: { id: 12 }, kitId: 1 },
+      state: { user: { id: 12 }, kitId: 2 },
       status: 200,
     };
     controller.kitService = {

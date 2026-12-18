@@ -1,0 +1,73 @@
+import type { SubscriptionRecord } from '../entity/subscription-record.entity';
+import type { CreateSubscriptionDto, UpdateSubscriptionDto, CreateSubscriptionRenewalRecordDto } from '../interface';
+
+type Mode = SubscriptionRecord['reminder_mode'];
+type Unit = SubscriptionRecord['renewal_period_unit'];
+type WithReminder<T> = Omit<T, 'reminder_mode'> & {
+  reminder_mode?: Mode;
+  remind_days_after?: number;
+};
+export type SubscriptionInput = WithReminder<CreateSubscriptionDto>;
+export type SubscriptionUpdate = WithReminder<UpdateSubscriptionDto> & { previous_expiry_date?: string | null };
+export type RenewalInput = WithReminder<CreateSubscriptionRenewalRecordDto> & {
+  previous_expiry_date?: string;
+  new_expiry_date?: string;
+  renewal_period_value?: number;
+  renewal_period_unit?: Unit;
+};
+
+const calendar = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' });
+export const businessDay = (date = new Date()) => calendar.format(date);
+
+export function dateOnly(value: string | Date): string {
+  if (value instanceof Date) return businessDay(value);
+  if (typeof value !== 'string' || !/^[1-9]\d{3}-\d{2}-\d{2}$/.test(value) ||
+      !Number.isFinite(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value) {
+    throw new Error('请输入有效日期（YYYY-MM-DD）');
+  }
+  return value;
+}
+
+function dayText(date: Date) {
+  if (!(date.getUTCFullYear() >= 1000 && date.getUTCFullYear() <= 9999)) {
+    throw new Error('日期超出有效范围');
+  }
+  return date.toISOString().slice(0, 10);
+}
+
+export function period(input: SubscriptionUpdate, current?: SubscriptionRecord) {
+  const value = input.renewal_period_value ?? current?.renewal_period_value ?? 1;
+  const unit = input.renewal_period_unit ?? current?.renewal_period_unit ?? 'month';
+  if (!Number.isSafeInteger(value) || value < 1 || value > 2147483647 || !['day', 'month', 'year'].includes(unit)) {
+    throw new Error('请输入有效的续费周期');
+  }
+  return { renewal_period_value: value, renewal_period_unit: unit };
+}
+
+export function extendExpiry(previous: string, value: number, unit: Unit) {
+  const date = new Date(dateOnly(previous));
+  const day = date.getUTCDate();
+  if (unit === 'day') {
+    date.setUTCDate(day + value);
+  } else {
+    date.setUTCMonth(date.getUTCMonth() + value * (unit === 'year' ? 12 : 1) + 1, 0);
+    date.setUTCDate(Math.min(day, date.getUTCDate()));
+  }
+  return dayText(date);
+}
+
+export function reminder(expiry: string, input: SubscriptionUpdate, current?: SubscriptionRecord) {
+  const mode = input.reminder_mode ?? current?.reminder_mode ?? 'daily';
+  const before = input.remind_days_before ?? current?.remind_days_before ?? 30;
+  const after = input.remind_days_after ?? current?.remind_days_after ?? 0;
+  if (!['none', 'once', 'daily'].includes(mode)) throw new Error('提醒方式无效');
+  if (![before, after].every(n => Number.isSafeInteger(n) && n >= 0 && n <= 2147483647)) {
+    throw new Error('提醒天数必须为非负整数');
+  }
+  let start: string | null = null;
+  if (mode !== 'none' && expiry) {
+    start = input.next_reminder_start_date ? dateOnly(input.next_reminder_start_date) : extendExpiry(expiry, -before, 'day');
+    if (start > expiry) throw new Error('提醒开始日不能晚于到期日');
+  }
+  return { reminder_mode: mode, remind_days_before: before, remind_days_after: after, next_reminder_start_date: start };
+}

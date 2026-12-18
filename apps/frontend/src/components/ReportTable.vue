@@ -1,133 +1,59 @@
 <template>
   <div class="report-table">
-    <el-card shadow="never">
-      <template #header>
-        <span class="table-title">{{ title }}</span>
+    <section v-if="!printing" class="charts">
+      <ReportChart :title="title" :data="trend" :chart-type="line ? 'line' : 'bar'" :supported-types="['bar', 'line']" :series-name="checks ? '到账' : amountLabel" :y-axis-key="checks ? 'count' : 'amount'" :checks="checks" height="245px" />
+      <ReportChart :title="distributionTitle" :data="distribution" chart-type="pie" :supported-types="['pie','bar']" :x-axis-key="method ? 'methodLabel' : 'statusLabel'" y-axis-key="count" series-name="数量" height="245px" />
+    </section>
+    <section class="details">
+      <h3>{{ checks ? '分期对账进度' : `${title}明细` }}</h3>
+      <table>
+        <thead><tr><th>统计周期</th><th>日期范围</th><th>{{ countLabel }}</th>
+          <template v-if="checks"><th>已核对</th><th>待审批</th><th>待核对</th><th>已核对占比</th></template>
+          <template v-else><th>{{ amountLabel }}（元）</th><th>金额占比</th></template>
+        </tr></thead>
+        <tbody>
+          <tr v-for="item in trend" :key="item.period"><td>{{ item.periodLabel }}</td><td>{{ item.dateRange }}</td><td>{{ item.count }}</td>
+            <template v-if="checks"><td>{{ item.checkedCount }}</td><td>{{ item.pendingCount }}</td><td>{{ item.uncheckedCount }}</td></template>
+            <td v-else>{{ formatAmount(item.amount ?? 0) }}</td>
+            <td>{{ formatPercentage(item.percentage ?? 0) }}</td>
+          </tr>
+        </tbody>
+        <tfoot v-if="trend.length"><tr><td>合计</td><td></td><td>{{ summary.totalCount }}</td>
+          <template v-if="checks"><td>{{ summary.checkedCount }}</td><td>{{ summary.pendingCount }}</td><td>{{ summary.uncheckedCount }}</td></template>
+          <td v-else>{{ formatAmount(summary.totalAmount ?? 0) }}</td>
+          <td>{{ formatPercentage(checks ? (summary.checkedCount || 0) * 100 / (summary.totalCount || 1) : summary.totalAmount ? 100 : 0) }}</td>
+        </tr></tfoot>
+      </table>
+      <el-empty v-if="!trend.length" description="暂无数据" />
+      <template v-if="printing">
+        <h3>{{ distributionTitle }}</h3>
+        <table><thead><tr><th>类别</th><th>数量</th><th>数量占比</th></tr></thead><tbody>
+          <tr v-for="item in distribution" :key="item.methodLabel || item.statusLabel"><td>{{ item.methodLabel || item.statusLabel }}</td><td>{{ item.count }}</td><td>{{ formatPercentage(item.percentage) }}</td></tr>
+        </tbody></table>
       </template>
-
-      <el-table
-        :data="data"
-        v-loading="loading"
-        stripe
-        border
-        :show-summary="showSummary"
-        :summary-method="getSummaries"
-        style="width: 100%"
-      >
-        <template #empty>
-          <el-empty v-if="!loading" description="暂无数据" />
-        </template>
-        <el-table-column
-          v-for="column in columns"
-          :key="column.prop"
-          :prop="column.prop"
-          :label="column.label"
-          :width="column.width"
-          :min-width="column.minWidth"
-          :align="column.align || 'left'"
-          :sortable="column.sortable"
-          :formatter="column.formatter"
-        >
-          <template v-if="column.slot" #default="scope">
-            <slot :name="column.slot" :row="scope.row" :column="column" />
-          </template>
-        </el-table-column>
-
-        <el-table-column
-          v-if="showActions"
-          label="操作"
-          width="120"
-          align="center"
-          fixed="right"
-        >
-          <template #default="scope">
-            <slot name="actions" :row="scope.row" />
-          </template>
-        </el-table-column>
-      </el-table>
-    </el-card>
+    </section>
   </div>
 </template>
-
 <script setup lang="ts">
-import type { TableColumnCtx } from 'element-plus'
-
-// Props
-interface Column {
-  prop: string
-  label: string
-  width?: string | number
-  minWidth?: string | number
-  align?: 'left' | 'center' | 'right'
-  sortable?: boolean
-  formatter?: (row: any, column: TableColumnCtx<any>, cellValue: any, index: number) => string
-  slot?: string
-}
-
-interface Props {
-  title?: string
-  data: any[]
-  columns: Column[]
-  loading?: boolean
-  showSummary?: boolean
-  summaryMethod?: (param: { columns: TableColumnCtx<any>[]; data: any[] }) => string[]
-  showActions?: boolean
-}
-
-const props = withDefaults(defineProps<Props>(), {
-  title: '数据表格',
-  loading: false,
-  showSummary: false,
-  showActions: false
-})
-
-// Methods
-const getSummaries = (param: { columns: TableColumnCtx<any>[]; data: any[] }) => {
-  if (props.summaryMethod) {
-    return props.summaryMethod(param)
-  }
-
-  const { columns, data } = param
-  const sums: string[] = []
-
-  columns.forEach((column, index) => {
-    if (index === 0) {
-      sums[index] = '合计'
-      return
-    }
-
-    const values = data.map(item => Number(item[column.property]))
-    if (!values.every(value => Number.isNaN(value))) {
-      const sum = values.reduce((prev, curr) => {
-        const value = Number(curr)
-        if (!Number.isNaN(value)) {
-          return prev + curr
-        } else {
-          return prev
-        }
-      }, 0)
-      sums[index] = sum.toFixed(2)
-    } else {
-      sums[index] = '-'
-    }
-  })
-
-  return sums
-}
+import type { ReportDataItem } from '@/api/types'
+import { formatAmount, formatPercentage } from '@/utils/export'
+import ReportChart from './ReportChart.vue'
+defineProps<{
+  title: string; countLabel: string; amountLabel: string; distributionTitle: string
+  summary: { totalCount: number; totalAmount?: number; checkedCount?: number; pendingCount?: number; uncheckedCount?: number }
+  trend: ReportDataItem[]
+  distribution: { methodLabel?: string; statusLabel?: string; percentage: number; count: number }[]
+  method?: boolean; checks?: boolean; line?: boolean; printing?: boolean
+}>()
 </script>
-
 <style scoped>
-.report-table {
-  margin-bottom: 20px;
-}
-
-.table-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: #303133;
-}
-
-:deep(.el-table__footer-wrapper) {
-  font-weight: 600;
-}
+.charts { display: grid; grid-template-columns: minmax(0,1.1fr) minmax(0,1fr); gap: 16px; }
+.details { overflow: auto; padding: 18px; border-radius: 12px; background: var(--el-bg-color); }
+h3 { margin: 0 0 18px; font-size: 16px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; white-space: nowrap; }
+th,td { text-align: right; padding: 15px; border-bottom: 1px solid var(--el-border-color-lighter); }
+th:first-child, td:first-child { text-align: left; }
+th,tfoot { background: var(--el-fill-color-light); font-weight: 600; }
+@media(max-width: 1040px) { .charts { grid-template-columns: minmax(0,1fr); gap: 0; } }
+@media print { .details { padding: 0; overflow: visible; } table { white-space: normal; font-size: 11px; } th,td { padding: 6px; } }
 </style>

@@ -10,7 +10,7 @@ const makeInvoice = (overrides: Record<string, unknown>) => ({
   ...overrides,
 });
 
-const makeContract = (amount: number, invoices: unknown[]) => ({
+const makeContract = (amount: number, invoices: ReturnType<typeof makeInvoice>[]) => ({
   total_amount: amount,
   invoices,
 });

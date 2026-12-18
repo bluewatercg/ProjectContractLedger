@@ -44,7 +44,6 @@
       <!-- 打印页脚 -->
       <div class="print-page-footer">
         <div class="footer-left">客户合同管理系统</div>
-        <div class="footer-right">第 <span class="page-number"></span> 页</div>
       </div>
     </div>
   </el-dialog>
@@ -95,9 +94,6 @@ const currentDateTime = computed(() => {
 })
 
 const kitName = computed(() => {
-  if (kitStore.currentKitId === 0) {
-    return '全部套账'
-  }
   return kitStore.currentKit?.name || ''
 })
 

@@ -30,9 +30,7 @@ export const useAuthStore = defineStore('auth', () => {
 
         // 初始化套装状态
         const kitStore = useKitStore()
-        if (response.data.kits) {
-          kitStore.initializeKit(response.data.kits, response.data.defaultKit)
-        }
+        kitStore.initializeKit(response.data.kits || [], response.data.defaultKit)
 
         return response.data
       } else {
@@ -119,17 +117,6 @@ export const useAuthStore = defineStore('auth', () => {
           await kitStore.refreshKits(user.value!.id)
         } catch (e) {
           console.error('Failed to refresh kits during init:', e)
-          // 如果刷新失败，尝试从本地存储恢复当前套装
-          const savedKit = localStorage.getItem('currentKit')
-          if (savedKit) {
-            try {
-              const kit = JSON.parse(savedKit)
-              kitStore.setKits([kit])
-              kitStore.setCurrentKit(kit)
-            } catch (parseErr) {
-              console.error('Parse saved kit error:', parseErr)
-            }
-          }
         }
       } catch (error) {
         console.error('Parse saved user error:', error)

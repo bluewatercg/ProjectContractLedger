@@ -13,6 +13,9 @@
         <el-form-item label="用户名">
           <el-input v-model="searchForm.username" placeholder="请输入用户名" clearable @keyup.enter="handleSearch" />
         </el-form-item>
+        <el-form-item label="邮箱">
+          <el-input v-model.trim="searchForm.email" placeholder="请输入邮箱" clearable @keyup.enter="handleSearch" />
+        </el-form-item>
 
         <el-form-item label="角色">
           <el-select v-model="searchForm.role" placeholder="请选择角色" clearable style="width: 150px">
@@ -38,9 +41,9 @@
       <el-table :data="tableData" v-loading="loading" border style="width: 100%">
         <el-table-column prop="id" label="ID" width="80" align="center" />
         <el-table-column prop="username" label="用户名" min-width="120" />
-       
+        <el-table-column prop="email" label="邮箱" min-width="200" show-overflow-tooltip />
         <el-table-column prop="full_name" label="姓名" min-width="120" />
-       
+        <el-table-column prop="phone" label="电话" min-width="140" />
         <el-table-column prop="role" label="角色" width="100" align="center">
           <template #default="{ row }">
             <el-tag :type="row.role === 'admin' ? 'danger' : 'info'">

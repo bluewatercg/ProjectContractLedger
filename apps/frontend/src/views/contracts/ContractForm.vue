@@ -816,9 +816,7 @@ const fetchContract = async () => {
   if (!isEdit.value) return;
   try {
     loading.value = true;
-    const response = await contractApi.getContractById(contractId.value, {
-      viewAll: kitStore.viewAllKits,
-    });
+    const response = await contractApi.getContractById(contractId.value);
     if (response.success && response.data) {
       const contract = response.data;
       contractData.value = contract;
@@ -853,7 +851,6 @@ const fetchOldContracts = async (sourceId?: number) => {
     const response = await contractApi.getPreviousContractOptions({
       customerId,
       currentContractId: isEdit.value ? contractId.value : undefined,
-      viewAll: kitStore.viewAllKits,
     });
     if (request !== oldContractsRequest) return;
     const kitId = kitStore.currentKitId || selectedCustomer.value?.kit_id;
@@ -945,7 +942,6 @@ const handleSubmit = async () => {
       response = await contractApi.updateContract(
         contractId.value,
         submitData as UpdateContractDto,
-        { viewAll: kitStore.viewAllKits }
       );
     } else {
       response = await contractApi.createContract(submitData);
@@ -1032,9 +1028,7 @@ onMounted(async () => {
   const sourceId = queryId(route.query.previousContractId);
   try {
     loading.value = true;
-    const { data: customer } = await customerApi.getCustomerById(customerId, {
-      viewAll: kitStore.viewAllKits,
-    });
+    const { data: customer } = await customerApi.getCustomerById(customerId);
     if (customer?.id !== customerId || (kitStore.currentKitId && customer.kit_id !== kitStore.currentKitId)) {
       ElMessage.warning('当前套账下无法使用该客户，请重新选择');
       return;

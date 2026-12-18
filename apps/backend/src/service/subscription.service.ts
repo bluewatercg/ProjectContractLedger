@@ -7,15 +7,17 @@ import { SubscriptionRenewalLog } from '../entity/subscription-renewal-log.entit
 import { SubscriptionRenewalAttachmentService } from './subscription-renewal-attachment.service';
 import { SubscriptionPushLog } from '../entity/subscription-push-log.entity';
 import { SubscriptionRenewalRecordService } from './subscription-renewal-record.service';
+import { businessDay, dateOnly, period, reminder, RenewalInput, SubscriptionInput, SubscriptionUpdate } from './subscription-schedule';
 import {
-  CreateSubscriptionDto,
-  UpdateSubscriptionDto,
   SubscriptionQuery,
   PaginationResult,
 } from '../interface';
 
 export interface DueSubscription {
   id: number;
+  kit_id?: number;
+  fee?: number | null;
+  push_date?: string;
   name: string;
   subject: string;
   owner_name?: string;
@@ -124,8 +126,10 @@ export class SubscriptionService {
     return subscription;
   }
 
-  async createSubscription(dto: CreateSubscriptionDto, kitId: number, userId: number): Promise<SubscriptionRecord> {
-    this.validateSubscriptionDateRange(dto.start_date, dto.current_expiry_date);
+  async createSubscription(dto: SubscriptionInput, kitId: number, userId: number): Promise<SubscriptionRecord> {
+    const expiry = dateOnly(dto.current_expiry_date);
+    this.validateSubscriptionDateRange(dto.start_date, expiry);
+    await this.requireType(dto.type_id, kitId);
     const subscription = new SubscriptionRecord();
     subscription.kit_id = kitId;
     subscription.type_id = dto.type_id;
@@ -133,18 +137,14 @@ export class SubscriptionService {
     subscription.subject = dto.subject;
     subscription.provider = dto.provider || null;
     subscription.renewal_url = dto.renewal_url || null;
-    subscription.start_date = dto.start_date ? new Date(dto.start_date) : null;
-    subscription.current_expiry_date = dto.current_expiry_date ? new Date(dto.current_expiry_date) : null;
-    subscription.next_reminder_start_date = dto.next_reminder_start_date ? new Date(dto.next_reminder_start_date) : null;
-    subscription.renewal_period_value = dto.renewal_period_value ?? null;
-    subscription.renewal_period_unit = dto.renewal_period_unit ?? null;
-    subscription.remind_days_before = dto.remind_days_before ?? 30;
-    subscription.reminder_mode = dto.reminder_mode ?? 'daily';
+    subscription.start_date = dto.start_date ? dateOnly(dto.start_date) : null;
+    subscription.current_expiry_date = expiry;
+    Object.assign(subscription, period(dto), reminder(expiry, dto));
     subscription.owner_name = dto.owner_name || null;
     subscription.owner_user_id = dto.owner_user_id || null;
     subscription.cc_user_ids = dto.cc_user_ids ? (Array.isArray(dto.cc_user_ids) ? dto.cc_user_ids.join(',') : dto.cc_user_ids) : null;
     subscription.cc_names = dto.cc_names || null;
-    subscription.fee = dto.fee || null;
+    subscription.fee = dto.fee ?? null;
     subscription.notes = dto.notes || null;
     subscription.status = dto.status || 'active';
     subscription.created_by = userId;
@@ -154,17 +154,28 @@ export class SubscriptionService {
     return await this.getSubscriptionById(saved.id, kitId);
   }
 
-  async updateSubscription(id: number, dto: UpdateSubscriptionDto, kitId: number, userId: number): Promise<SubscriptionRecord> {
-    const subscription = await this.subscriptionRepository.findOne({
-      where: { id, kit_id: kitId } as any,
+  async updateSubscription(id: number, dto: SubscriptionUpdate, kitId: number, userId: number): Promise<SubscriptionRecord> {
+    await this.subscriptionRepository.manager.transaction(async manager => {
+      const repository = manager.getRepository(SubscriptionRecord);
+      const subscription = await repository.findOne({
+        where: { id, kit_id: kitId }, lock: { mode: 'pessimistic_write' },
+      });
+      if (!subscription) throw new Error('订阅不存在');
+      if (dto.previous_expiry_date !== undefined && dto.previous_expiry_date !== subscription.current_expiry_date) {
+        throw new Error('当前到期日已变更，请刷新后重新编辑');
+      }
+      if (dto.type_id !== undefined && dto.type_id !== subscription.type_id) {
+        await this.requireType(dto.type_id, kitId, manager.getRepository(SubscriptionType));
+      }
+      this.applyUpdate(subscription, dto, userId);
+      await repository.save(subscription);
     });
+    return this.getSubscriptionById(id, kitId);
+  }
 
-    if (!subscription) {
-      throw new Error('订阅不存在');
-    }
-
+  private applyUpdate(subscription: SubscriptionRecord, dto: SubscriptionUpdate, userId: number) {
     const startDate = dto.start_date !== undefined ? dto.start_date : subscription.start_date;
-    const expiryDate = dto.current_expiry_date !== undefined ? dto.current_expiry_date : subscription.current_expiry_date;
+    const expiryDate = dto.current_expiry_date !== undefined ? dateOnly(dto.current_expiry_date) : subscription.current_expiry_date;
     this.validateSubscriptionDateRange(startDate, expiryDate);
 
     if (dto.type_id !== undefined) subscription.type_id = dto.type_id;
@@ -172,93 +183,55 @@ export class SubscriptionService {
     if (dto.subject !== undefined) subscription.subject = dto.subject;
     if (dto.provider !== undefined) subscription.provider = dto.provider || null;
     if (dto.renewal_url !== undefined) subscription.renewal_url = dto.renewal_url || null;
-    if (dto.start_date !== undefined) subscription.start_date = dto.start_date ? new Date(dto.start_date) : null;
-    if (dto.current_expiry_date !== undefined) subscription.current_expiry_date = dto.current_expiry_date ? new Date(dto.current_expiry_date) : null;
-    if (dto.next_reminder_start_date !== undefined) subscription.next_reminder_start_date = dto.next_reminder_start_date ? new Date(dto.next_reminder_start_date) : null;
-    if (dto.renewal_period_value !== undefined) subscription.renewal_period_value = dto.renewal_period_value;
-    if (dto.renewal_period_unit !== undefined) subscription.renewal_period_unit = dto.renewal_period_unit;
-    if (dto.remind_days_before !== undefined) subscription.remind_days_before = dto.remind_days_before;
-    if (dto.reminder_mode !== undefined) subscription.reminder_mode = dto.reminder_mode;
+    if (dto.start_date !== undefined) subscription.start_date = dto.start_date ? dateOnly(dto.start_date) : null;
+    if (dto.renewal_period_unit !== undefined || dto.renewal_period_value !== undefined) {
+      Object.assign(subscription, period(dto, subscription));
+    }
+    const recalculate = expiryDate !== subscription.current_expiry_date ||
+      (dto.remind_days_before !== undefined && dto.remind_days_before !== subscription.remind_days_before);
+    if (recalculate || dto.next_reminder_start_date !== undefined || dto.reminder_mode !== undefined || dto.remind_days_after !== undefined) {
+      const manual = dto.next_reminder_start_date;
+      const start = recalculate ? (manual === subscription.next_reminder_start_date ? null : manual)
+        : manual === undefined ? subscription.next_reminder_start_date : manual;
+      Object.assign(subscription, reminder(expiryDate, { ...dto, next_reminder_start_date: start }, subscription));
+    }
+    subscription.current_expiry_date = expiryDate;
     if (dto.owner_name !== undefined) subscription.owner_name = dto.owner_name || null;
     if (dto.owner_user_id !== undefined) subscription.owner_user_id = dto.owner_user_id || null;
     if (dto.cc_user_ids !== undefined) subscription.cc_user_ids = dto.cc_user_ids ? (Array.isArray(dto.cc_user_ids) ? dto.cc_user_ids.join(',') : dto.cc_user_ids) : null;
     if (dto.cc_names !== undefined) subscription.cc_names = dto.cc_names || null;
-    if (dto.fee !== undefined) subscription.fee = dto.fee || null;
+    if (dto.fee !== undefined) subscription.fee = dto.fee ?? null;
     if (dto.notes !== undefined) subscription.notes = dto.notes || null;
     if (dto.status !== undefined) subscription.status = dto.status;
     subscription.updated_by = userId;
-
-    const updated = await this.subscriptionRepository.save(subscription);
-    return await this.getSubscriptionById(updated.id, kitId);
   }
 
   private validateSubscriptionDateRange(startDate: string | Date | null | undefined, expiryDate: string | Date | null | undefined): void {
     if (!startDate || !expiryDate) return;
-    const start = this.dateOnlyValue(startDate);
-    const expiry = this.dateOnlyValue(expiryDate);
-    if (start > expiry) {
+    if (dateOnly(startDate) > dateOnly(expiryDate)) {
       throw new Error('订阅起始日期不能晚于当前到期日');
     }
   }
 
-  private dateOnlyValue(value: string | Date): number {
-    const text = value instanceof Date ? value.toISOString().slice(0, 10) : value.split('T')[0];
-    return Date.parse(`${text}T00:00:00Z`);
+  private async requireType(id: number, kitId: number, repository = this.typeRepository) {
+    if (!Number.isSafeInteger(id) || id <= 0 || !(await repository.findOne({ where: { id, kit_id: kitId } }))) {
+      throw new Error('事项类型不存在');
+    }
   }
 
 
   async disableSubscription(id: number, kitId: number, userId: number): Promise<boolean> {
-    const subscription = await this.subscriptionRepository.findOne({
-      where: { id, kit_id: kitId } as any,
-    });
-
-    if (!subscription) {
-      return false;
-    }
-
-    subscription.status = 'inactive';
-    subscription.updated_by = userId;
-    await this.subscriptionRepository.save(subscription);
-    return true;
+    const result = await this.subscriptionRepository.update({ id, kit_id: kitId }, { status: 'inactive', updated_by: userId });
+    return result.affected > 0;
   }
 
   async enableSubscription(id: number, kitId: number, userId: number): Promise<boolean> {
-    const subscription = await this.subscriptionRepository.findOne({
-      where: { id, kit_id: kitId } as any,
-    });
-
-    if (!subscription) {
-      return false;
-    }
-
-    subscription.status = 'active';
-    subscription.updated_by = userId;
-    await this.subscriptionRepository.save(subscription);
-    return true;
+    const result = await this.subscriptionRepository.update({ id, kit_id: kitId }, { status: 'active', updated_by: userId });
+    return result.affected > 0;
   }
 
-  async renewSubscription(id: number, data: any, kitId: number, userId: number): Promise<SubscriptionRecord> {
-    const subscription = await this.subscriptionRepository.findOne({
-      where: { id, kit_id: kitId } as any,
-    });
-
-    if (!subscription) {
-      throw new Error('订阅不存在');
-    }
-
-    // 创建续费记录
-    const renewalRecordData = {
-      renewal_date: data.renewal_date || new Date().toISOString().split('T')[0],
-      next_reminder_date: data.next_reminder_date,
-      remind_days_before: data.remind_days_before || 0,
-      reminder_mode: data.reminder_mode || 'daily',
-      fee: data.fee || null,
-      renewal_method: data.renewal_method || null,
-      remarks: data.remarks || null,
-      status: 'active' as 'active' | 'completed' | 'voided',
-    };
-
-    await this.subscriptionRenewalRecordService.createRenewalRecord(id, renewalRecordData, kitId, userId);
+  async renewSubscription(id: number, data: RenewalInput, kitId: number, userId: number): Promise<SubscriptionRecord> {
+    await this.subscriptionRenewalRecordService.createRenewalRecord(id, { ...data, status: 'active' }, kitId, userId);
 
     return await this.getSubscriptionById(id, kitId);
   }
@@ -287,84 +260,53 @@ export class SubscriptionService {
     return true;
   }
 
-  async getDueSubscriptionsForPush(kitId: number, today: Date = new Date()): Promise<DueSubscription[]> {
-    // 查询启用状态的订阅事项和它们的生效中续费记录
+  async getDueSubscriptionsForPush(kitId: number, today: Date = new Date(), excludePushed = true): Promise<DueSubscription[]> {
+    if (!Number.isSafeInteger(kitId) || kitId <= 0) throw new Error('请选择套账');
+    const pushDate = businessDay(today);
     const queryBuilder = this.subscriptionRepository.createQueryBuilder('subscription')
-      .innerJoinAndSelect('subscription.renewalRecords', 'renewal_record', 'renewal_record.status = :activeStatus', { activeStatus: 'active' })
       .leftJoinAndSelect('subscription.type', 'type')
       .leftJoinAndSelect('subscription.owner', 'owner')
       .where('subscription.status = :status', { status: 'active' })
       .andWhere('subscription.kit_id = :kitId', { kitId });
 
-    const subscriptions = await queryBuilder.getMany();
-
+    const [subscriptions, pushed] = await Promise.all([
+      queryBuilder.orderBy('subscription.current_expiry_date', 'ASC').addOrderBy('subscription.id', 'ASC').getMany(),
+      excludePushed ? this.pushLogRepository.find({ where: { kit_id: kitId, push_date: pushDate }, select: ['subscription_id'] }) : [],
+    ]);
+    const sent = new Set(pushed.map(log => log.subscription_id));
     const result: DueSubscription[] = [];
-    for (const subscription of subscriptions) {
-      const renewalRecord = subscription.renewalRecords.find(rr => rr.status === 'active');
-      if (!renewalRecord) continue;
-
-      // 计算距离到期日的天数
-      const expiryDate = renewalRecord.next_reminder_date ? new Date(renewalRecord.next_reminder_date) : today;
-      const daysUntilExpiry = Math.ceil((expiryDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-
-      // 检查今天是否已经推送过
-      const pushDateKey = today.toISOString().split('T')[0];
-      const hasPushedToday = await this.hasPushedToday(subscription.id, pushDateKey);
-
-      // 根据提醒模式判断是否推送
-      let shouldPush = false;
-      if (renewalRecord.reminder_mode === 'daily') {
-        // 每日提醒：从提醒日期开始到到期日期结束
-        const reminderDate = new Date(renewalRecord.next_reminder_date);
-        const daysUntilReminder = Math.ceil((reminderDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-        shouldPush = daysUntilReminder <= 0 && daysUntilExpiry >= 0;
-        // 或者已逾期
-        shouldPush = shouldPush || daysUntilExpiry < 0;
-      } else if (renewalRecord.reminder_mode === 'once') {
-        // 一次性提醒：仅在提醒日期当天
-        const reminderDate = new Date(renewalRecord.next_reminder_date);
-        const daysUntilReminder = Math.ceil((reminderDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-        shouldPush = daysUntilReminder === 0;
+    for (const sub of subscriptions) {
+      if (sub.kit_id !== kitId || sub.status !== 'active' || !sub.current_expiry_date || sub.reminder_mode === 'none' || sent.has(sub.id)) continue;
+      const expiry = dateOnly(sub.current_expiry_date);
+      const days = (Date.parse(expiry) - Date.parse(pushDate)) / 86400000;
+      if (days < 0) {
+        if (-days > (sub.remind_days_after ?? 0)) continue;
+      } else {
+        const start = sub.next_reminder_start_date ? dateOnly(sub.next_reminder_start_date)
+          : reminder(expiry, {}, sub).next_reminder_start_date;
+        if (sub.reminder_mode === 'once' ? start !== pushDate : start > pushDate) continue;
       }
-
-      if (shouldPush && !hasPushedToday) {
-        result.push({
-          id: subscription.id,
-          name: subscription.name,
-          subject: subscription.subject,
-          owner_name: subscription.owner_name,
-          type: subscription.type,
-          owner: subscription.owner,
-          daysUntilExpiry,
-          renewalRecord: {
-            next_reminder_date: renewalRecord.next_reminder_date,
-            reminder_mode: renewalRecord.reminder_mode,
-            renewal_method: renewalRecord.renewal_method
-          }
-        });
-      }
+      sent.add(sub.id);
+      result.push({
+        id: sub.id, kit_id: kitId, name: sub.name, subject: sub.subject, owner_name: sub.owner_name,
+        renewal_url: sub.renewal_url, type: sub.type, owner: sub.owner, current_expiry_date: expiry,
+        fee: sub.fee == null ? null : Number(sub.fee), daysUntilExpiry: days, push_date: pushDate,
+      });
     }
-
     return result;
   }
 
-  private async hasPushedToday(subscriptionId: number, pushDate: string): Promise<boolean> {
-    const existingLog = await this.pushLogRepository.findOne({
-      where: {
-        subscription_id: subscriptionId,
-        push_date: pushDate,
-      } as any,
-    });
-    return !!existingLog;
-  }
-
   async markSubscriptionsPushed(items: DueSubscription[], kitId: number): Promise<void> {
-    for (const item of items) {
-      const pushLog = new SubscriptionPushLog();
-      pushLog.subscription_id = item.id;
-      pushLog.push_date = new Date();
-      pushLog.kit_id = kitId;
-      await this.pushLogRepository.save(pushLog);
+    if (!items.length) return;
+    if (!Number.isSafeInteger(kitId) || kitId <= 0 || items.some(item => item.kit_id !== undefined && item.kit_id !== kitId)) {
+      throw new Error('推送套账不匹配');
     }
+    const logs = items.map(item => ({
+      subscription_id: item.id, kit_id: kitId, push_date: item.push_date ?? businessDay(),
+      push_type: item.daysUntilExpiry < 0 ? 'overdue' as const : 'reminder' as const,
+      days_until_expiry: item.daysUntilExpiry ?? null,
+    }));
+    await this.pushLogRepository.createQueryBuilder().insert().into(SubscriptionPushLog)
+      .values(logs).orIgnore().execute();
   }
 }

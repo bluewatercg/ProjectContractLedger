@@ -1,8 +1,9 @@
 import { Provide, Init, Config, App, Scope, ScopeEnum } from '@midwayjs/core';
 import { IMidwayApplication } from '@midwayjs/core';
 import { StatisticsService } from './statistics.service';
-import { ReminderItem, ReminderService, RenewalCollectionProgress } from './reminder.service';
+import { ReminderItem, ReminderService } from './reminder.service';
 import { SubscriptionService, DueSubscription } from './subscription.service';
+import { businessDay } from '../utils/contract-lifecycle';
 import * as https from 'https';
 import * as http from 'http';
 
@@ -29,8 +30,6 @@ export class WecomService {
   };
 
   private cronJob: any = null;
-  private lastSubscriptionItems: DueSubscription[] = [];
-  private lastSubscriptionKitId: number = 1;
   private isPushing = false;
 
   /**
@@ -79,9 +78,7 @@ export class WecomService {
         }
         this.isPushing = true;
         try {
-          const markdown = await this.generateMarkdown();
-          await this.pushToWeCom(markdown);
-          await this.markSubscriptionPushLogs();
+          await this.sendReport(this.wecomConfig.kitId);
         } catch (error) {
           console.error('[WecomService] Scheduled push failed:', error);
         } finally {
@@ -102,7 +99,7 @@ export class WecomService {
       return { success: false, message: '企业微信推送未配置，请设置 WECOM_WEBHOOK_KEY 或 WECOM_WEBHOOK_URL' };
     }
 
-    const targetKitId = kitId || this.wecomConfig?.kitId || 1;
+    const targetKitId = kitId ?? this.wecomConfig?.kitId;
     console.log(`[WecomService] Manual push triggered for kit ${targetKitId}`);
 
     if (this.isPushing) {
@@ -111,9 +108,7 @@ export class WecomService {
 
     this.isPushing = true;
     try {
-      const markdown = await this.generateMarkdown(targetKitId);
-      await this.pushToWeCom(markdown);
-      await this.markSubscriptionPushLogs();
+      await this.sendReport(targetKitId);
       return { success: true, message: '推送成功' };
     } catch (error: any) {
       console.error('[WecomService] Manual push failed:', error);
@@ -125,9 +120,15 @@ export class WecomService {
 
   // ======================== Markdown 生成 ========================
 
-  private async generateMarkdown(kitId?: number): Promise<string> {
-    const targetKitId = kitId || this.wecomConfig.kitId;
-    const today = new Date().toISOString().split('T')[0];
+  async previewRenewals(kitId: number) {
+    const service = await this.app.getApplicationContext().getAsync<ReminderService>('reminderService');
+    const { items } = await service.getAllReminders(kitId, 'contract_renewal');
+    return { date: businessDay(), items };
+  }
+
+  private async sendReport(targetKitId: number) {
+    if (!Number.isSafeInteger(targetKitId) || targetKitId < 1) throw new Error('请选择套账');
+    const today = businessDay();
     const sections = this.getEnabledSections();
 
     // 通过 applicationContext 获取 request-scoped 服务
@@ -136,15 +137,17 @@ export class WecomService {
     const subscriptionService = await this.app.getApplicationContext().getAsync<SubscriptionService>('subscriptionService');
 
     const [dashboard, aging, reminders, subscriptionReminders] = await Promise.all([
-      sections.includes('overview') ? statisticsService.getDashboardStats(undefined, targetKitId) : null,
-      sections.includes('aging') ? statisticsService.getAgingAnalysis(undefined, targetKitId) : null,
-      sections.includes('renewals') || sections.includes('tasks') ? reminderService.getAllReminders(targetKitId) : null,
+      sections.includes('overview') ? statisticsService.getDashboardStats(Number(today.slice(0, 4)), targetKitId, true) : null,
+      sections.includes('aging') ? statisticsService.getAgingAnalysis(Number(today.slice(0, 4)), targetKitId) : null,
+      sections.some(key => ['renewals', 'tasks', 'subscriptions'].includes(key))
+        ? reminderService.getAllReminders(targetKitId, 'all', 1, undefined, true) : null,
       sections.includes('subscriptions') ? subscriptionService.getDueSubscriptionsForPush(targetKitId) : null,
     ]);
 
-    this.lastSubscriptionItems = subscriptionReminders || [];
-    this.lastSubscriptionKitId = targetKitId;
-
+    const dueIds = new Set(reminders?.items.filter(i => i.type === 'subscription').map(i => i.id));
+    const due = subscriptionReminders?.filter(sub => dueIds.has(sub.id)) || [];
+    const tasks = sections.includes('tasks') ? reminders?.items.filter(i =>
+      i.type !== 'subscription' && i.type !== 'contract_renewal') || [] : [];
     const lines: string[] = [];
 
     lines.push(`# 📊 合同管理日报`);
@@ -169,40 +172,34 @@ export class WecomService {
     if (sections.includes('renewals') && reminders) {
       const renewals = reminders.items.filter(i => i.type === 'contract_renewal');
       if (renewals.length > 0) {
-        const collectionByContract = await reminderService.getRenewalCollectionProgress(
-          targetKitId,
-          renewals.map(item => item.targetId)
-        );
         lines.push('');
         lines.push('---');
         lines.push('');
-        this.buildRenewalSection(lines, renewals, collectionByContract);
+        this.buildRenewalSection(lines, renewals);
       }
     }
 
-    if (sections.includes('tasks') && reminders) {
-      const nonRenewal = reminders.items.filter(i => i.type !== 'contract_renewal');
-      if (nonRenewal.length > 0) {
-        lines.push('');
-        lines.push('---');
-        lines.push('');
-        this.buildTasksSection(lines, nonRenewal);
+    if (tasks.length) {
+      lines.push('', '---', '');
+      this.buildTasksSection(lines, tasks);
+    }
+    if (due.length) {
+      lines.push('', '---', '');
+      this.buildSubscriptionSection(lines, due);
+    }
+    lines.push('', '---', '', '_此消息由合同管理系统自动推送_');
+    let chunk = '';
+    for (const line of lines) {
+      if (chunk && Buffer.byteLength(chunk) + Buffer.byteLength(line) + 1 > 4000) {
+        await this.pushToWeCom(chunk);
+        chunk = '';
       }
+      chunk = chunk ? `${chunk}\n${line}` : line;
     }
-
-    if (sections.includes('subscriptions') && subscriptionReminders && subscriptionReminders.length > 0) {
-      lines.push('');
-      lines.push('---');
-      lines.push('');
-      this.buildSubscriptionSection(lines, subscriptionReminders);
-    }
-
-    lines.push('');
-    lines.push('---');
-    lines.push('');
-    lines.push('_此消息由合同管理系统自动推送_');
-
-    return lines.join('\n');
+    if (chunk) await this.pushToWeCom(chunk);
+    const once = tasks.filter(item => item.type === 'payment_unallocated');
+    if (once.length) await reminderService.recordEvents(targetKitId, 'pushed', once);
+    if (due.length) await subscriptionService.markSubscriptionsPushed(due, targetKitId);
   }
 
   private getEnabledSections(): string[] {
@@ -219,11 +216,11 @@ export class WecomService {
     lines.push('');
     lines.push(`**已开发票**  ${this.fmt(s.invoicedAmount)}  开票率 ${this.pct(s.invoicedAmount, s.totalRevenue)}`);
     lines.push('');
-    lines.push(`**实际收款**  ${this.fmt(s.paidAmount)}  回款率 ${this.pct(s.paidAmount - (s.overpaidAmount || 0), s.invoicedAmount)}`);
+    lines.push(`**本年到账（含预付款）**  ${this.fmt(s.paidAmount)}`);
     lines.push('');
     lines.push('');
     lines.push(`- 待开票余额：${this.fmt(s.uninvoicedAmount)}`);
-    lines.push(`- 待收款/应收账款：${this.fmt(s.unpaidAmount)}`);
+    lines.push(`- 发票待收：${this.fmt(s.unpaidAmount)}`);
     if (s.overpaidAmount > 0) lines.push(`- 超收（不抵扣欠款）：${this.fmt(s.overpaidAmount)}`);
     lines.push(`- 活跃客户数：${s.activeCustomers || 0} 家`);
     lines.push(`- 执行中合同：${s.activeContracts || 0} 份`);
@@ -249,22 +246,19 @@ export class WecomService {
 
   private buildRenewalSection(
     lines: string[],
-    items: ReminderItem[],
-    collectionByContract: ReadonlyMap<number, RenewalCollectionProgress>
+    items: ReminderItem[]
   ) {
     lines.push(`**📌 合同续签提醒（${items.length}项）**`);
     lines.push('');
     for (const item of items) {
       const days = item.daysUntilDue || 0;
-      const status = days <= 0 ? `已过期${Math.abs(days)}天 ⚠️` : `剩余${days}天`;
+      const status = days === 0 ? '今日到期' : days < 0 ? `已过期${Math.abs(days)}天 ⚠️` : `剩余${days}天`;
       const contractAmount = Number(item.amount ?? 0);
       let financialSummary = `合同总额 ${this.fmt(contractAmount)}`;
-      const collection = collectionByContract.get(item.targetId);
+      const collection = item.progress;
       if (collection) {
-        financialSummary += ` | 已收${collection.receivedCount}笔`;
-        if (collection.outstandingInvoiceCount > 0) {
-          financialSummary += `，待收${collection.outstandingInvoiceCount}张发票（${this.fmt(collection.outstandingCents / 100)}）`;
-        }
+        financialSummary += ` | 实际到账${collection.receivedCount}笔（${this.fmt(collection.receivedCents / 100)}）`;
+        financialSummary += `，发票待收${collection.outstandingInvoiceCount}张（${this.fmt(collection.outstandingCents / 100)}）`;
         if (collection.uninvoicedPlanCount > 0) {
           financialSummary += `，待开票${collection.uninvoicedPlanCount}期（${this.fmt(collection.uninvoicedPlanCents / 100)}）`;
         }
@@ -274,44 +268,25 @@ export class WecomService {
           financialSummary += `，${label} ${this.fmt(uninvoicedCents / 100)}`;
         }
       }
-      lines.push(`- ${item.contractNumber || '-'} | ${item.customerName || '-'} | ${financialSummary} | ${status}`);
+      lines.push(`- ${item.contractNumber || '-'}${item.contractTitle ? ' · ' + item.contractTitle : ''} | ${item.customerName || '-'} | ${financialSummary} | ${status}`);
     }
     lines.push('');
   }
 
-  private buildTasksSection(lines: string[], items: any[]) {
-    lines.push(`**待处理事项（${items.length}项）**`);
-    lines.push('');
-
-    const catLabels: Record<string, string> = { fulfillment: '合同履约类', invoice: '财务开票类', payment: '财务收款类' };
-    const byCat: Record<string, any[]> = {};
+  private buildTasksSection(lines: string[], items: ReminderItem[]) {
+    lines.push(`**待处理事项（${items.length}项）**`, '');
     for (const item of items) {
-      const cat = item.category || 'other';
-      (byCat[cat] ||= []).push(item);
-    }
-
-    for (const catKey of ['fulfillment', 'invoice', 'payment']) {
-      const catItems = byCat[catKey] || [];
-      if (catItems.length === 0) continue;
-      const label = catLabels[catKey] || catKey;
-      lines.push(`**${label}（${catItems.length}项）**`);
-      lines.push('');
-      for (let i = 0; i < Math.min(catItems.length, 5); i++) {
-        const item = catItems[i];
-        const extra = item.contractNumber || item.invoiceNumber || '';
-        const days = item.daysUntilDue || 0;
-        const dayStr = days <= 0 ? `已过期${Math.abs(days)}天` : `${days}天`;
-        lines.push(`${i + 1}. **${item.title}** | ${item.customerName || '-'} | ${extra} | ${this.fmt(item.amount)} | ${dayStr}`);
-      }
-      lines.push('');
+      const progress = item.progress;
+      const details = progress
+        ? ` | 实际到账${progress.receivedCount}笔（${this.fmt(progress.receivedCents / 100)}），发票待收${this.fmt(progress.outstandingCents / 100)}` : '';
+      lines.push(`- **${item.title}** | ${item.description} | ${item.customerName || '-'} | ${this.fmt(item.amount)}${details}${item.dueDate ? ' | ' + item.dueDate : ''}`);
     }
   }
-
 
   private buildSubscriptionSection(lines: string[], items: DueSubscription[]) {
     lines.push(`**🔔 订阅到期提醒（${items.length}项）**`);
     lines.push('');
-    for (const item of items.slice(0, 10)) {
+    for (const item of items) {
       const days = item.daysUntilExpiry ?? 0;
       const status = days < 0 ? `<font color="warning">⚠️ 已逾期 ${Math.abs(days)} 天</font>` : `剩余 ${days} 天`;
       const ownerName = item.owner_name || item.owner?.full_name || item.owner?.username || '未填写';
@@ -320,18 +295,8 @@ export class WecomService {
       lines.push(`- **${item.name}** | ${typeName} | ${item.subject} | 到期日：${this.formatDateText(item.current_expiry_date)} | ${status} | 责任人：<@${ownerName}>${renewUrl}`);
     }
     lines.push('');
-    lines.push('> 请责任人在台账中点击“已续费”完成闭环，系统将自动滚动下一到期日。');
+    lines.push('> 请在订阅台账登记续费。');
     lines.push('');
-  }
-
-  private async markSubscriptionPushLogs(): Promise<void> {
-    if (this.lastSubscriptionItems.length === 0) {
-      return;
-    }
-    const subscriptionService = await this.app.getApplicationContext().getAsync<SubscriptionService>('subscriptionService');
-    await subscriptionService.markSubscriptionsPushed(this.lastSubscriptionItems, this.lastSubscriptionKitId);
-    this.lastSubscriptionItems = [];
-    this.lastSubscriptionKitId = 1; // 重置为默认值
   }
 
   private formatDateText(value: Date | string): string {
@@ -407,7 +372,7 @@ export class WecomService {
     return {
       enabled: this.wecomConfig?.enabled || false,
       cron: this.wecomConfig?.cron || '0 9 * * 1-5',
-      kitId: this.wecomConfig?.kitId || 1,
+      kitId: this.wecomConfig?.kitId,
       sections: this.wecomConfig?.sections || [],
     };
   }

@@ -2,12 +2,12 @@ import { DataSource, EntityManager, EntityTarget } from 'typeorm';
 import { Context } from '@midwayjs/koa';
 import { InvoiceService } from '../../src/service/invoice.service';
 import { Invoice } from '../../src/entity/invoice.entity';
-import { Payment } from '../../src/entity/payment.entity';
+import { InvoiceReceipt } from '../../src/entity/invoice-receipt.entity';
 import { InvoiceController } from '../../src/controller/invoice.controller';
 
 function setup(
   overrides: Partial<Invoice> = {},
-  payments: Partial<Payment>[] = []
+  payments: Partial<InvoiceReceipt>[] = []
 ) {
   const invoice = Object.assign(
     new Invoice(),
@@ -40,8 +40,8 @@ function setup(
       }
       return null;
     },
-    count: async (entity: EntityTarget<Payment>) =>
-      entity === Payment ? payments.length : 0,
+    count: async (entity: EntityTarget<InvoiceReceipt>) =>
+      entity === InvoiceReceipt ? payments.length : 0,
     save: async (...args: unknown[]) => args[args.length - 1],
   };
   const service = new InvoiceService();

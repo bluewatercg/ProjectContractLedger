@@ -43,14 +43,13 @@
     </section>
     <div class="line caption">
       <b
-        ><el-icon><Wallet /></el-icon> 发票回款</b
+        ><el-icon><Wallet /></el-icon> 合同回款</b
       >
       <span
-        >{{ bills.length }} 张票 · {{ receiptCount }}
-        {{ identified ? '笔到账' : '条收款记录' }}</span
+        >{{ bills.length }} 张票 · {{ contract.receiptCount ?? receiptCount }} 笔到账</span
       >
       <span class="rate"
-        >回款率 <b>{{ contract.invoicedAmount ? rate + '%' : '—' }}</b></span
+        >开票回款率 <b>{{ contract.invoicedAmount ? rate + '%' : '—' }}</b></span
       >
     </div>
     <div
@@ -145,10 +144,10 @@
     <div v-else class="empty">暂无正式发票</div>
     <div class="line amounts sum">
       <span
-        >已收 <b>{{ money(contract.paidAmount) }}</b></span
+        >合同已收 <b>{{ money(contract.paidAmount) }}</b></span
       >
       <span
-        >待收
+        >发票待收
         <b :class="canCollect ? 'red' : 'green'">{{
           money(contract.unpaidAmount)
         }}</b></span
@@ -212,8 +211,8 @@
   >
     <h3>{{ contract.title }}</h3>
     <div class="line sum amounts">
-      <span>已收 {{ money(contract.paidAmount) }}</span
-      ><span>待收 {{ money(contract.unpaidAmount) }}</span>
+      <span>合同已收 {{ money(contract.paidAmount) }}</span
+      ><span>发票待收 {{ money(contract.unpaidAmount) }}</span>
     </div>
     <p v-if="!identified" class="hint">
       部分流水信息不全，按实际收款记录计数。
@@ -327,7 +326,7 @@ const billingRate = computed(() =>
 )
 const rate = computed(() =>
   pct(
-    (props.contract.paidAmount || 0) - (props.contract.overpaidAmount || 0),
+    (props.contract.invoicePaidAmount ?? props.contract.paidAmount ?? 0) - (props.contract.overpaidAmount || 0),
     props.contract.invoicedAmount
   )
 )
@@ -342,22 +341,13 @@ const groupedBills = computed(() => {
           a.id - b.id
       )
     const single = receipts.length === 1 ? receipts[0] : undefined
-    const refNo = single?.reference_number?.trim()
     const key =
-      refNo &&
-      single?.payment_method === 'bank_transfer' &&
-      single?.payment_date &&
-      single.payer_customer_id &&
+      single?.id &&
       cents(single.amount) === cents(inv.paidAmount) &&
       !inv.unpaidAmount &&
       !inv.overpaidAmount &&
       cents(inv.paidAmount) === cents(inv.total_amount)
-        ? JSON.stringify([
-            refNo,
-            single.payment_date.slice(0, 10),
-            single.payment_method,
-            single.payer_customer_id,
-          ])
+        ? 'PAY-' + single.id
         : ''
     const tone = inv.overpaidAmount
       ? 'purple'
@@ -442,17 +432,12 @@ const identified = computed(() =>
       (!b.paidAmount || b.receipts.length > 0) &&
       b.receipts.every(
         (r) =>
-          r.reference_number?.trim() &&
-          r.payer_customer_id &&
-          r.payment_date &&
-          r.payment_method
+          r.id && r.payment_date && r.payment_method
       )
   )
 )
 const receiptCount = computed(() =>
-  identified.value
-    ? receiptGroups.value.reduce((n, g) => n + g.entries.length, 0)
-    : bills.value.reduce((n, b) => n + b.receipts.length, 0)
+  new Set(bills.value.flatMap(bill => bill.receipts.map(row => row.id))).size
 )
 const visible = computed(() => {
   const longest = Math.max(

@@ -1,6 +1,7 @@
 import { Controller, Get, Post, Query, Inject } from '@midwayjs/decorator';
 import { Context } from '@midwayjs/koa';
 import { StatisticsService } from '../service/statistics.service';
+import { businessDay } from '../utils/contract-lifecycle';
 import { ApiResponse } from '../interface';
 
 @Controller('/api/v1/statistics')
@@ -11,14 +12,18 @@ export class StatisticsController {
   @Inject()
   statisticsService: StatisticsService;
 
-  /**
-   * 获取仪表板统计数据
-   */
+  private invalidYear(year?: number) {
+    return year !== undefined && !/^[1-9]\d{3}$/.test(String(year));
+  }
+
   @Get('/dashboard')
-  async getDashboardStats(@Query('year') year?: number): Promise<ApiResponse> {
+  async getDashboardStats(@Query('year') year?: number, @Query('refresh') refresh?: string): Promise<ApiResponse> {
     try {
       const kitId = this.ctx.state?.kitId;
-      const stats = await this.statisticsService.getDashboardStats(year, kitId);
+      if (!Number.isSafeInteger(kitId) || kitId <= 0) return { success: false, code: 400, message: '请选择套账' };
+      if (this.invalidYear(year)) return { success: false, code: 400, message: '年份无效' };
+      year = year === undefined ? undefined : Number(year);
+      const stats = await this.statisticsService.getDashboardStats(year, kitId, String(refresh) === 'true');
       return {
         success: true,
         data: stats,
@@ -41,10 +46,12 @@ export class StatisticsController {
     @Query('year') year?: number
   ): Promise<ApiResponse> {
     try {
-      const targetYear = year || new Date().getFullYear();
       const kitId = this.ctx.state?.kitId;
+      if (!Number.isSafeInteger(kitId) || kitId <= 0) return { success: false, code: 400, message: '请选择套账' };
+      if (this.invalidYear(year)) return { success: false, code: 400, message: '年份无效' };
+      year = year === undefined ? Number(businessDay().slice(0, 4)) : Number(year);
       const trend =
-        await this.statisticsService.getMonthlyRevenueTrend(targetYear, kitId);
+        await this.statisticsService.getMonthlyRevenueTrend(year, kitId);
       return {
         success: true,
         data: trend,
@@ -68,12 +75,14 @@ export class StatisticsController {
     @Query('limit') limit?: number
   ): Promise<ApiResponse> {
     try {
-      const targetYear = year || new Date().getFullYear();
       const kitId = this.ctx.state?.kitId;
+      if (!Number.isSafeInteger(kitId) || kitId <= 0) return { success: false, code: 400, message: '请选择套账' };
+      if (this.invalidYear(year)) return { success: false, code: 400, message: '年份无效' };
+      year = year === undefined ? Number(businessDay().slice(0, 4)) : Number(year);
       const contribution = await this.statisticsService.getCustomerContribution(
-        targetYear,
+        year,
         kitId,
-        limit || 5
+        Math.min(100, Math.max(1, Number(limit) || 5))
       );
       return {
         success: true,
@@ -97,10 +106,12 @@ export class StatisticsController {
     @Query('year') year?: number
   ): Promise<ApiResponse> {
     try {
-      const targetYear = year || new Date().getFullYear();
       const kitId = this.ctx.state?.kitId;
+      if (!Number.isSafeInteger(kitId) || kitId <= 0) return { success: false, code: 400, message: '请选择套账' };
+      if (this.invalidYear(year)) return { success: false, code: 400, message: '年份无效' };
+      year = year === undefined ? Number(businessDay().slice(0, 4)) : Number(year);
       const distribution =
-        await this.statisticsService.getContractStatusDistribution(targetYear, kitId);
+        await this.statisticsService.getContractStatusDistribution(year, kitId);
       return {
         success: true,
         data: distribution,
@@ -123,10 +134,12 @@ export class StatisticsController {
     @Query('year') year?: number
   ): Promise<ApiResponse> {
     try {
-      const targetYear = year || new Date().getFullYear();
       const kitId = this.ctx.state?.kitId;
+      if (!Number.isSafeInteger(kitId) || kitId <= 0) return { success: false, code: 400, message: '请选择套账' };
+      if (this.invalidYear(year)) return { success: false, code: 400, message: '年份无效' };
+      year = year === undefined ? Number(businessDay().slice(0, 4)) : Number(year);
       const distribution =
-        await this.statisticsService.getInvoiceStatusDistribution(targetYear, kitId);
+        await this.statisticsService.getInvoiceStatusDistribution(year, kitId);
       return {
         success: true,
         data: distribution,
@@ -145,10 +158,13 @@ export class StatisticsController {
    * 获取支付方式统计
    */
   @Get('/payments/methods')
-  async getPaymentMethodStats(): Promise<ApiResponse> {
+  async getPaymentMethodStats(@Query('year') year?: number): Promise<ApiResponse> {
     try {
       const kitId = this.ctx.state?.kitId;
-      const stats = await this.statisticsService.getPaymentMethodStats(kitId);
+      if (!Number.isSafeInteger(kitId) || kitId <= 0) return { success: false, code: 400, message: '请选择套账' };
+      if (this.invalidYear(year)) return { success: false, code: 400, message: '年份无效' };
+      year = year === undefined ? undefined : Number(year);
+      const stats = await this.statisticsService.getPaymentMethodStats(kitId, year);
       return {
         success: true,
         data: stats,
@@ -170,6 +186,7 @@ export class StatisticsController {
   async getOverdueInvoicesAlert(): Promise<ApiResponse> {
     try {
       const kitId = this.ctx.state?.kitId;
+      if (!Number.isSafeInteger(kitId) || kitId <= 0) return { success: false, code: 400, message: '请选择套账' };
       const alert = await this.statisticsService.getOverdueInvoicesAlert(kitId);
       return {
         success: true,
@@ -191,6 +208,8 @@ export class StatisticsController {
   @Post('/cache/clear')
   async clearCache(): Promise<ApiResponse> {
     try {
+      const kitId = this.ctx.state?.kitId;
+      if (!Number.isSafeInteger(kitId) || kitId <= 0) return { success: false, code: 400, message: '请选择套账' };
       this.statisticsService.clearCache();
       return {
         success: true,
@@ -212,6 +231,7 @@ export class StatisticsController {
   async getAvailableYears(): Promise<ApiResponse> {
     try {
       const kitId = this.ctx.state?.kitId;
+      if (!Number.isSafeInteger(kitId) || kitId <= 0) return { success: false, code: 400, message: '请选择套账' };
       const years = await this.statisticsService.getAvailableYears(kitId);
       return {
         success: true,
@@ -234,6 +254,9 @@ export class StatisticsController {
   async getAgingAnalysis(@Query('year') year?: number): Promise<ApiResponse> {
     try {
       const kitId = this.ctx.state?.kitId;
+      if (!Number.isSafeInteger(kitId) || kitId <= 0) return { success: false, code: 400, message: '请选择套账' };
+      if (this.invalidYear(year)) return { success: false, code: 400, message: '年份无效' };
+      year = year === undefined ? undefined : Number(year);
       const result = await this.statisticsService.getAgingAnalysis(year, kitId);
       return {
         success: true,

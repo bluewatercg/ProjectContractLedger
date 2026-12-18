@@ -22,11 +22,14 @@ export class Kit {
     description: string;
 
     @Column({
-        type: 'enum',
+        type: 'simple-enum',
         enum: ['active', 'inactive'],
         default: 'active',
     })
     status: string;
+
+    @Column({ type: 'boolean', default: false })
+    reconciliation_requires_approval: boolean;
 
     @CreateDateColumn()
     created_at: Date;

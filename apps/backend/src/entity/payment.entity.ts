@@ -5,11 +5,13 @@ import {
   CreateDateColumn,
   UpdateDateColumn,
   ManyToOne,
+  OneToMany,
   JoinColumn,
 } from 'typeorm';
 import { Invoice } from './invoice.entity';
 import { Kit } from './kit.entity';
 import { Customer } from './customer.entity';
+import { PaymentAllocation } from './payment-allocation.entity';
 
 @Entity('payments')
 export class Payment {
@@ -19,8 +21,23 @@ export class Payment {
   @Column()
   kit_id: number;
 
-  @Column()
-  invoice_id: number;
+  @Column({ type: 'int', nullable: true })
+  invoice_id: number | null;
+
+  @Column({ type: 'varchar', length: 200, nullable: true })
+  payer_name: string | null;
+
+  @Column({ type: 'date', nullable: true })
+  reminder_date: string | null;
+
+  @Column({ default: 1 })
+  revision: number;
+
+  @Column({ length: 16, default: 'unchecked' })
+  check_status: string;
+
+  @OneToMany(() => PaymentAllocation, row => row.payment)
+  allocations: PaymentAllocation[];
 
   @Column({ type: 'decimal', precision: 15, scale: 2 })
   amount: number;
@@ -64,7 +81,7 @@ export class Payment {
   @JoinColumn({ name: 'kit_id' })
   kit: Kit;
 
-  @ManyToOne(() => Invoice, invoice => invoice.payments)
+  @ManyToOne(() => Invoice, { nullable: true })
   @JoinColumn({ name: 'invoice_id' })
   invoice: Invoice;
 

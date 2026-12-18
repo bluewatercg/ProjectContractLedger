@@ -3,6 +3,7 @@ import { Contract } from '../../src/entity/contract.entity';
 import { Customer } from '../../src/entity/customer.entity';
 import { Invoice } from '../../src/entity/invoice.entity';
 import { Payment } from '../../src/entity/payment.entity';
+import { PaymentAllocation } from '../../src/entity/payment-allocation.entity';
 import { ContractService } from '../../src/service/contract.service';
 import { CustomerService } from '../../src/service/customer.service';
 
@@ -74,6 +75,12 @@ const paymentSchema = new EntitySchema<Payment>({
   },
 });
 
+const allocationSchema = new EntitySchema<PaymentAllocation>({
+  name:'PaymentAllocation', target:PaymentAllocation,
+  columns:{id:{type:Number,primary:true},kit_id:{type:Number},payment_id:{type:Number},contract_id:{type:Number},amount:{type:Number}},
+  relations:{payment:{type:'many-to-one',target:'Payment',joinColumn:{name:'payment_id'}}},
+});
+
 describe('customer cooperation status', () => {
   let db: DataSource;
   let service: CustomerService;
@@ -90,11 +97,12 @@ describe('customer cooperation status', () => {
       type: 'sqlite',
       database: ':memory:',
       synchronize: true,
-      entities: [customerSchema, contractSchema, invoiceSchema, paymentSchema],
+      entities: [customerSchema, contractSchema, invoiceSchema, paymentSchema, allocationSchema],
     }).initialize();
     service = new CustomerService();
     service.customerRepository = db.getRepository(Customer);
     service.contractService = new ContractService();
+    service.contractService.contractRepository = db.getRepository(Contract);
     await service.customerRepository.insert([
       { id: 1, kit_id: 1, name: '履约中客户', status: 'inactive', last_contract_end_date: oldEnd },
       { id: 2, kit_id: 1, name: '历史客户', status: 'active', last_contract_end_date: futureEnd },
@@ -280,10 +288,15 @@ describe('customer cooperation status', () => {
       { id: 3, kit_id: 2, invoice_id: 2, status: 'completed', amount: 100 },
       { id: 4, kit_id: 1, invoice_id: 5, status: 'completed', amount: 200 },
     ]);
+    await db.getRepository(PaymentAllocation).insert([
+      { id: 1, kit_id: 1, payment_id: 4, contract_id: 2, amount: 200 },
+      { id: 2, kit_id: 1, payment_id: 3, contract_id: 2, amount: 100 },
+    ]);
     const page = await service.getCustomers({ hasUnpaidInvoices: true }, 1);
     expect(page.total).toBe(1);
     expect(page.items).toMatchObject([{ id: 2 }]);
     const detail = await service.getCustomerById(2, 1);
+    expect(detail.contracts[0]).toMatchObject({paidAmount: 200, receiptCount: 1});
     expect(detail.contracts[0].invoices.find((invoice: Invoice) => invoice.id === 2).payments).toEqual([]);
   });
 });

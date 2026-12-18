@@ -4,11 +4,13 @@ import {
   Column,
   ManyToOne,
   JoinColumn,
+  Unique,
 } from 'typeorm';
 import { Kit } from './kit.entity';
 import { SubscriptionRecord } from './subscription-record.entity';
 
 @Entity('subscription_push_logs')
+@Unique('uk_subscription_push_logs_subscription_date', ['subscription_id', 'push_date'])
 export class SubscriptionPushLog {
   @PrimaryGeneratedColumn({ comment: '主键ID' })
   id: number;
@@ -20,7 +22,7 @@ export class SubscriptionPushLog {
   kit_id: number;
 
   @Column({ name: 'push_date', type: 'date', comment: '推送日期' })
-  push_date: Date;
+  push_date: string;
 
   @Column({
     name: 'push_type',

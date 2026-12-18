@@ -1,520 +1,299 @@
 <template>
-  <div class="page-container">
-    <div class="payment-form-container">
-      <!-- 表单头部 -->
-      <div class="form-header">
-        <h2 class="form-title">{{ isEdit ? '编辑支付' : '新建支付' }}</h2>
-        <p class="form-description">
-          {{ isEdit ? '修改支付信息，确保所有必填项准确无误' : '创建新的支付记录，填写完整的支付信息' }}
-        </p>
+  <div v-loading="loading" class="page-container">
+    <header class="page-header">
+      <div>
+        <h2 class="page-title">{{ allocating ? '分配收款' : id ? '编辑收款' : '登记收款' }}</h2>
+        <p v-if="original" class="page-description">PAY-{{ id }} · {{ payerName(original) }} · {{ checks[original.check_status] }}</p>
+        <p v-else class="page-description">先登记实际到账，合同和发票可以后补。已有流水请直接调整分配。</p>
       </div>
-
-      <el-form
-        ref="formRef"
-        :model="form"
-        :rules="rules"
-        label-width="120px"
-        v-loading="loading"
-      >
-        <!-- 基本信息 -->
-        <div class="form-section">
-          <h3 class="section-title">
-            <el-icon><Document /></el-icon>
-            基本信息
-          </h3>
-          <div class="form-grid">
-            <el-form-item label="客户" prop="customer_id" class="form-item-full">
-              <CustomerSelect
-                v-model="selectedCustomerId"
-                placeholder="请选择客户（支持搜索）"
-                :only-with-unpaid-invoices="true"
-                @change="handleCustomerChange"
-              />
-            </el-form-item>
-
-            <el-form-item label="发票" prop="invoice_id" class="form-item-full">
-              <InvoiceSelect
-                v-model="form.invoice_id"
-                :customer-id="selectedCustomerId ?? undefined"
-                placeholder="请选择发票（支持搜索）"
-                @change="handleInvoiceChange"
-              />
-            </el-form-item>
-          </div>
+      <el-button @click="router.back()">返回</el-button>
+    </header>
+    <el-alert v-if="error" type="error" :closable="false" :title="error" />
+    <el-form v-else-if="ready" :key="kitId" :disabled="saving" label-position="top" @submit.prevent>
+      <ReceiptSummary :amount="form.amount" :totals="totals" />
+      <div v-if="!allocating" class="table-container panel">
+        <h3>到账信息</h3>
+        <div class="grid">
+          <el-form-item label="实际付款方" required>
+            <el-radio-group v-model="payerMode">
+              <el-radio label="manual">手工输入</el-radio>
+              <el-radio label="customer">客户</el-radio>
+              <el-radio label="agent">其他公司代付</el-radio>
+            </el-radio-group>
+            <el-input v-if="payerMode === 'manual'" v-model="manualName" placeholder="直接输入付款方名称，无需建档" maxlength="200" />
+            <CustomerSelect v-else-if="payerMode === 'agent'" key="agent" v-model="agentId" placeholder="请选择代付公司" />
+            <CustomerSelect v-else key="customer" v-model="customerId" placeholder="请选择付款客户" />
+          </el-form-item>
+          <el-form-item label="到账金额（元）" required>
+            <el-input-number :model-value="form.amount || undefined" :controls="false" :precision="2" :min="0" placeholder="请输入实际到账金额" @update:model-value="form.amount = $event || 0" />
+          </el-form-item>
+          <el-form-item label="到账日期" required>
+            <el-date-picker v-model="form.payment_date" value-format="YYYY-MM-DD" placeholder="请选择到账日期" />
+          </el-form-item>
+          <el-form-item label="收款方式" required>
+            <el-select v-model="form.payment_method">
+              <el-option v-for="(text, value) in methods" :key="value" :value="value" :label="text" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="银行流水号"><el-input v-model="form.reference_number" maxlength="100" /></el-form-item>
+          <el-form-item label="备注"><el-input v-model="form.notes" maxlength="500" /></el-form-item>
         </div>
-
-        <!-- 支付信息 -->
-        <div class="form-section">
-          <h3 class="section-title">
-            <el-icon><Money /></el-icon>
-            支付信息
-          </h3>
-          <div class="form-grid">
-            <el-form-item label="本次是谁付款？" class="form-item-full">
-              <el-radio-group v-model="payerType">
-                <el-radio label="contract_customer">合同客户（{{ contractCustomerName || '未选择' }}）</el-radio>
-                <el-radio label="other_company">其他公司代付</el-radio>
-              </el-radio-group>
-            </el-form-item>
-
-
-
-            <el-form-item 
-              v-if="payerType === 'other_company'" 
-              label="代付公司" 
-              prop="payer_customer_id" 
-              class="form-item-full"
-            >
-              <CustomerSelect
-                v-model="payerCustomerId"
-                placeholder="请选择代付公司（支持搜索）"
-                @change="handlePayerCustomerChange"
-              />
-            </el-form-item>
-
-            <el-form-item label="支付金额" prop="amount">
-              <el-input-number
-                v-model="form.amount"
-                :min="0"
-                :precision="2"
-                style="width: 100%"
-                placeholder="请输入支付金额"
-              />
-            </el-form-item>
-
-            <el-form-item label="支付日期" prop="payment_date">
-              <el-date-picker
-                v-model="form.payment_date"
-                type="date"
-                placeholder="请选择支付日期"
-                style="width: 100%"
-              />
-            </el-form-item>
-
-            <el-form-item label="支付方式" prop="payment_method">
-              <el-select v-model="form.payment_method" placeholder="请选择支付方式" style="width: 100%">
-                <el-option label="现金" value="cash" />
-                <el-option label="银行转账" value="bank_transfer" />
-                <el-option label="支票" value="check" />
-                <el-option label="信用卡" value="credit_card" />
-                <el-option label="其他" value="other" />
+        <template v-if="correction">
+          <el-alert title="更正到账信息将撤销原核对或审批，需重新核对。仅调整分配和提醒日期不影响核对。" type="warning" :closable="false" />
+          <el-form-item label="更正说明" required>
+            <el-input v-model="reason" type="textarea" maxlength="500" placeholder="请说明本次更正的原因" />
+          </el-form-item>
+        </template>
+      </div>
+      <section class="table-container panel">
+        <div class="spread">
+          <h3>分配明细（选填）</h3>
+          <el-button type="primary" plain @click="add()">{{ rows.length ? '添加一行' : '添加分配' }}</el-button>
+        </div>
+        <p v-if="!rows.length" class="empty">尚未分配。签约后可关联多份合同，开票后可在原分配行补选发票。</p>
+        <el-table v-else :data="rows" row-key="key" class="allocations">
+          <el-table-column label="合同" min-width="210">
+            <template #default="{ row }">
+              <ContractSelect :model-value="row.contract_id || null" @change="(id: number | null) => selectContract(row, id)" />
+              <small>{{ choices[row.contract_id]?.contract.contract_number }}</small>
+            </template>
+          </el-table-column>
+          <el-table-column label="发票（选填）" min-width="170">
+            <template #default="{ row }">
+              <el-select v-model="row.invoice_id" clearable filterable :disabled="!choices[row.contract_id]" placeholder="暂不关联发票">
+                <el-option v-for="bill in choices[row.contract_id]?.invoices" :key="bill.id" :label="bill.invoice_number" :value="bill.id" />
               </el-select>
-            </el-form-item>
-
-            <el-form-item label="参考号" prop="reference_number">
-              <el-input v-model="form.reference_number" placeholder="请输入参考号或交易号" />
-            </el-form-item>
-          </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="收款计划（选填）" min-width="170">
+            <template #default="{ row }">
+              <el-select v-model="row.plan_id" clearable filterable :disabled="!choices[row.contract_id]" placeholder="不选期次">
+                <el-option v-for="plan in choices[row.contract_id]?.plans" :key="plan.id" :value="plan.id" :label="`${plan.phase_name} · ${plan.due_date}`" />
+              </el-select>
+            </template>
+          </el-table-column>
+          <el-table-column label="本次分配（元）" width="156">
+            <template #default="{ row }">
+              <el-input-number :model-value="row.amount || undefined" :controls="false" :precision="2" :min="0" placeholder="分配金额" @update:model-value="row.amount = $event || 0" />
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="118">
+            <template #default="{ row, $index }">
+              <el-button link type="primary" @click="add(row.contract_id)">拆分</el-button>
+              <el-button link type="danger" @click="rows.splice($index, 1)">移除</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div v-if="rows.length" class="spread">
+          <p>分配合计 {{ money(totals.allocated) }} · 补选发票或期次不会增加到账金额。</p>
+          <el-button link type="danger" @click="rows = []">清空分配</el-button>
         </div>
-
-        <!-- 备注信息 -->
-        <div class="form-section">
-          <h3 class="section-title">
-            <el-icon><Memo /></el-icon>
-            备注信息
-          </h3>
-          <div class="form-grid">
-            <el-form-item label="备注" prop="notes" class="form-item-full">
-              <el-input
-                v-model="form.notes"
-                type="textarea"
-                :rows="4"
-                placeholder="请输入备注信息"
-              />
-            </el-form-item>
+      </section>
+      <section class="table-container panel">
+        <div class="grid">
+          <div>
+            <h3>分配进度</h3>
+            <el-progress :percentage="progress" :status="totals.remaining < 0 ? 'exception' : undefined" />
+            <p v-if="totals.remaining < 0" role="alert">分配合计超过到账金额 {{ money(-totals.remaining) }}</p>
+            <p v-else>剩余 {{ money(totals.remaining) }} 可稍后分配</p>
           </div>
+          <el-form-item v-if="totals.remaining > 0" label="待分配提醒日期（选填）">
+            <el-date-picker v-model="reminder" value-format="YYYY-MM-DD" placeholder="不设置提醒" clearable />
+            <small>到期仍有待分配余额时提醒。</small>
+          </el-form-item>
         </div>
-
-        <div class="form-actions">
-          <el-button @click="goBack">取消</el-button>
-          <el-button type="primary" :loading="submitting" @click="handleSubmit">
-            {{ submitting ? '保存中...' : '保存' }}
+        <footer>
+          <span>{{ kitStore.currentKit?.name }}</span>
+          <el-button @click="router.back()">取消</el-button>
+          <el-button type="primary" :loading="saving" :disabled="totals.remaining < 0" @click="save">
+            {{ correction ? '保存更正' : allocating ? '保存分配' : '保存收款' }}
           </el-button>
-        </div>
-      </el-form>
-    </div>
+        </footer>
+      </section>
+    </el-form>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted, computed } from 'vue'
-import { useRouter, useRoute } from 'vue-router'
-import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
-import { Document, Money, Memo } from '@element-plus/icons-vue'
-import { paymentApi } from '@/api'
-import { useKitStore } from '@/stores/kit'
-import type { CreatePaymentDto, Invoice, Customer } from '@/api/types'
-import InvoiceSelect from '@/components/InvoiceSelect.vue'
+import { computed, ref, onMounted, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { contractApi, invoiceApi, paymentApi } from '@/api'
+import { paymentPlanApi } from '@/api/paymentPlan'
+import type { Contract, Payment, PaymentAllocation } from '@/api/types'
+import ContractSelect from '@/components/ContractSelect.vue'
 import CustomerSelect from '@/components/CustomerSelect.vue'
+import { useKitStore } from '@/stores/kit'
+import ReceiptSummary from './ReceiptSummary.vue'
+import { allocationOptions, allocationTotals, changedFields, checks, linkTarget, methods, money, payerName, preparePayment, protectedReceipt, receiptFields } from './receipt'
 
-const router = useRouter()
 const route = useRoute()
+const router = useRouter()
 const kitStore = useKitStore()
-
-// 表单引用
-const formRef = ref<FormInstance>()
-
-// 状态
-const loading = ref(false)
-const submitting = ref(false)
-const selectedCustomerId = ref<number | null>(null)
-const payerType = ref<'contract_customer' | 'other_company'>('contract_customer')
-const payerCustomerId = ref<number | null>(null)
-const contractCustomerName = ref<string>('')
-
-
-
-// 计算属性
-const isEdit = computed(() => !!route.params.id)
-const paymentId = computed(() => Number(route.params.id))
-
-// 表单数据
-const form = reactive<CreatePaymentDto>({
-  invoice_id: 0,
-  amount: 0,
-  payment_date: '',
-  payment_method: 'bank_transfer',
-  reference_number: '',
-  notes: ''
-})
-
-// 验证规则
-const rules = computed<FormRules>(() => ({
-  invoice_id: [
-    { required: true, message: '请选择发票', trigger: 'change' }
-  ],
-  amount: [
-    { required: true, type: 'number', min: 0.01, message: '支付金额必须大于零', trigger: 'blur' }
-  ],
-  payment_date: [
-    { required: true, message: '请选择支付日期', trigger: 'change' }
-  ],
-  payment_method: [
-    { required: true, message: '请选择支付方式', trigger: 'change' }
-  ],
-  ...(payerType.value === 'other_company' ? {
-    payer_customer_id: [
-      { required: true, message: '请选择代付公司', trigger: 'change' }
-    ]
-  } : {})
+const kitId = kitStore.currentKitId
+const id = Number(route.params.id || 0)
+const allocating = !!id && route.query.allocate === '1'
+const original = ref<Payment>()
+const form = ref(receiptFields())
+const loading = ref(true)
+const ready = ref(false)
+const saving = ref(false)
+const error = ref('')
+const reason = ref('')
+const reminder = ref<string | null>(null)
+const payerMode = ref<'manual' | 'customer' | 'agent'>('manual')
+const manualName = ref('')
+const customerId = ref<number | null>(null)
+const agentId = ref<number | null>(null)
+const fields = computed(() => ({
+  ...form.value,
+  payer_name: payerMode.value === 'manual' ? manualName.value.trim() || null : null,
+  payer_customer_id: payerMode.value === 'manual' ? null : payerMode.value === 'agent' ? agentId.value : customerId.value
 }))
+const correction = computed(() => original.value && protectedReceipt(original.value) && Object.keys(changedFields(fields.value, original.value)).length > 0)
 
+type Row = PaymentAllocation & { key: number }
+let nextKey = 0
+const rows = ref<Row[]>([])
+const choices = ref<Record<number, { contract: Contract } & ReturnType<typeof allocationOptions>>>({})
+const totals = computed(() => allocationTotals(form.value.amount, rows.value))
+const progress = computed(() => form.value.amount ? Math.min(100, Math.round(totals.value.allocated / form.value.amount * 100)) : 0)
 
-// 处理客户选择变化
-const handleCustomerChange = (customerId: number | null, customer: Customer | null) => {
-  selectedCustomerId.value = customerId
-  contractCustomerName.value = customer?.name || (customerId ? `客户#${customerId}` : '')
-  form.invoice_id = 0
+function add(contractId = 0) {
+  rows.value.push({ key: ++nextKey, contract_id: contractId, amount: 0 })
 }
 
+async function loadChoices(contractId: number) {
+  if (choices.value[contractId]) return
+  const [detail, plans] = await Promise.all([contractApi.getContractById(contractId), paymentPlanApi.list(contractId)])
+  const contract = detail.data
+  if (!kitId || !contract || contract.id !== contractId || (contract.kit_id != null && contract.kit_id !== kitId) || !plans.data) {
+    throw new Error('无法加载当前套账的合同和收款计划')
+  }
+  choices.value[contractId] = { contract, ...allocationOptions(kitId, contractId, contract.invoices || [], plans.data) }
+}
 
-
-// 处理发票选择变化
-const handleInvoiceChange = (invoiceId: number | null, invoice: Invoice | null) => {
-  form.invoice_id = invoiceId || 0
-  if (invoice && invoice.contract && invoice.contract.customer) {
-    selectedCustomerId.value = invoice.contract.customer.id
-    contractCustomerName.value = invoice.contract.customer.name
+async function selectContract(row: Row, contractId: number | null) {
+  row.contract_id = contractId || 0
+  row.invoice_id = null
+  row.plan_id = null
+  if (!contractId) return
+  try {
+    await loadChoices(contractId)
+  } catch {
+    if (row.contract_id === contractId) row.contract_id = 0
+    ElMessage.error('加载分配选项失败，请重新选择合同')
   }
 }
 
+watch(() => kitStore.currentKitId, () => {
+  error.value = '套账已切换，请返回收款列表后重新操作。'
+})
 
-
-// 处理代付公司选择变化
-const handlePayerCustomerChange = (customerId: number | null) => {
-  payerCustomerId.value = customerId
-}
-
-
-
-
-
-// 格式化日期为 yyyy-MM-dd 格式
-const formatDate = (date: Date | string | null): string => {
-  if (!date) return ''
-  const d = new Date(date)
-  if (isNaN(d.getTime())) return ''
-
-  // 获取本地时间的年月日，格式化为 yyyy-MM-dd
-  const year = d.getFullYear()
-  const month = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-
-  return `${year}-${month}-${day}`
-}
-
-// 解析日期字符串为 Date 对象，处理时区问题
-const parseDate = (dateStr: string): Date | null => {
-  if (!dateStr) return null
-
-  // 如果是 YYYY-MM-DD HH:mm:ss 格式，直接创建 Date 对象
-  // 如果是 ISO 格式，需要转换为本地时间
-  const date = new Date(dateStr)
-  if (isNaN(date.getTime())) return null
-
-  return date
-}
-
-// 获取支付记录详情（编辑模式）
-const fetchPayment = async () => {
-  if (!isEdit.value) return
-
+onMounted(async () => {
   try {
-    loading.value = true
-    const response = await paymentApi.getPaymentById(paymentId.value, {
-      viewAll: kitStore.viewAllKits,
-    })
-
-    if (response.success && response.data) {
-      const paymentData = response.data
-
-      // 处理日期字段，确保正确显示
-      Object.assign(form, {
-        ...paymentData,
-        amount: Number(paymentData.amount),
-        payment_date: parseDate(paymentData.payment_date)
-      })
-
-      // 设置客户信息
-      if (paymentData.invoice && paymentData.invoice.contract && paymentData.invoice.contract.customer) {
-        const contractCustomer = paymentData.invoice.contract.customer
-        selectedCustomerId.value = contractCustomer.id
-        contractCustomerName.value = contractCustomer.name
-        
-        // 判断付款方类型
-        if (paymentData.payer_customer_id && paymentData.payer_customer_id !== contractCustomer.id) {
-          // 代付公司
-          payerType.value = 'other_company'
-          payerCustomerId.value = paymentData.payer_customer_id
+    if (!kitId) throw new Error('请先选择套账')
+    if (!Number.isSafeInteger(id) || id < 0 || (route.params.id && !id)) throw new Error('无效的收款编号')
+    let allocations: PaymentAllocation[] = []
+    if (id) {
+      const { data } = await paymentApi.getPaymentById(id)
+      if (!data || data.id !== id || !Array.isArray(data.allocations)) throw new Error('无法加载完整收款明细')
+      original.value = data
+      form.value = receiptFields(data)
+      manualName.value = form.value.payer_name || ''
+      reminder.value = data.reminder_date?.slice(0, 10) || null
+      allocations = data.allocations
+      if (data.payer_customer_id) {
+        const customer = allocations[0]?.contract?.customer_id || data.invoice?.contract?.customer_id
+        if (customer && customer !== data.payer_customer_id) {
+          payerMode.value = 'agent'
+          agentId.value = data.payer_customer_id
         } else {
-          // 合同客户
-          payerType.value = 'contract_customer'
+          payerMode.value = 'customer'
+          customerId.value = data.payer_customer_id
         }
       }
     }
-  } catch (error) {
-    ElMessage.error('获取支付记录失败')
+    let contractId = Number(route.query.contractId)
+    const invoiceId = Number(route.query.invoiceId)
+    if (invoiceId && !contractId) contractId = (await invoiceApi.getInvoiceById(invoiceId)).data?.contract_id || 0
+    if (route.query.contractId || route.query.invoiceId) {
+      if (!contractId || (route.query.invoiceId && !invoiceId)) throw new Error('无法关联当前合同或发票')
+      allocations = linkTarget(allocations, contractId, invoiceId || undefined)
+    }
+    await Promise.all([...new Set(allocations.map(row => row.contract_id))].map(loadChoices))
+    if (invoiceId && !choices.value[contractId]?.invoices.some(i => i.id === invoiceId)) {
+      throw new Error('发票不属于当前合同或不可收款')
+    }
+    rows.value = allocations.map(row => ({ ...row, key: ++nextKey, amount: Number(row.amount) }))
+    if (!id && contractId) {
+      payerMode.value = 'customer'
+      customerId.value = choices.value[contractId].contract.customer_id
+    }
+    ready.value = true
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '加载收款失败'
   } finally {
     loading.value = false
   }
-}
-
-
-// 提交表单
-const handleSubmit = async () => {
-  if (!formRef.value || submitting.value) return
-  if (payerType.value === 'other_company' && !payerCustomerId.value) {
-    ElMessage.warning('请选择代付公司')
-    return
-  }
-
-  try {
-    submitting.value = true
-    if (!await formRef.value.validate().catch(() => false)) return
-
-    const submitData: CreatePaymentDto = {
-      ...form,
-      payment_date: formatDate(form.payment_date),
-      payer_customer_id: payerType.value === 'other_company'
-        ? payerCustomerId.value!
-        : selectedCustomerId.value || undefined,
-    }
-
-    const id = paymentId.value
-    const save = (data: CreatePaymentDto) => id
-      ? paymentApi.updatePayment(id, data, { viewAll: kitStore.viewAllKits })
-      : paymentApi.createPayment(data)
-
-    let response = await save(submitData)
-    if (!response.success && response.code === 409) {
-      const confirmed = await ElMessageBox.confirm(
-        response.message || '本次支付将导致超收，是否继续？',
-        '确认超收',
-        { type: 'warning', confirmButtonText: '确认超收', cancelButtonText: '返回修改' }
-      ).then(() => true, () => false)
-      if (!confirmed) return
-      response = await save({ ...submitData, confirm_overpayment: true })
-    }
-
-    if (response.success) {
-      ElMessage.success(isEdit.value ? '更新成功' : '创建成功')
-      router.push('/payments')
-    }
-  } catch (error) {
-    ElMessage.error(isEdit.value ? '更新失败' : '创建失败')
-  } finally {
-    submitting.value = false
-  }
-}
-
-// 返回上一页
-const goBack = () => {
-  router.go(-1)
-}
-
-// 组件挂载时获取数据
-onMounted(() => {
-  if (isEdit.value) {
-    fetchPayment()
-  } else {
-    // 检查URL参数，预填充发票信息
-    const invoiceId = route.query.invoiceId
-    if (invoiceId) {
-      form.invoice_id = Number(invoiceId)
-    }
-  }
 })
+
+async function save() {
+  if (saving.value || !ready.value || error.value || !kitId || kitStore.currentKitId !== kitId) return
+  if (payerMode.value === 'agent' && !agentId.value) return ElMessage.warning('请选择代付公司')
+  for (const row of rows.value) {
+    const options = choices.value[row.contract_id]
+    if (!options) return ElMessage.warning('请为每一行选择当前套账的合同')
+    if (row.invoice_id && !options.invoices.some(i => i.id === row.invoice_id)) return ElMessage.warning('请重新选择该合同的有效发票')
+    if (row.plan_id && !options.plans.some(p => p.id === row.plan_id)) return ElMessage.warning('请重新选择该合同的收款计划')
+  }
+  try {
+    saving.value = true
+    const current = original.value
+    const prepareSave = () => {
+      if (current) {
+        const dto = preparePayment(fields.value, rows.value, reminder.value, current, reason.value)
+        return (confirm_overpayment = false) => paymentApi.updatePayment(current.id, { ...dto, confirm_overpayment })
+      }
+      const dto = preparePayment(fields.value, rows.value, reminder.value)
+      return (confirm_overpayment = false) => paymentApi.createPayment({ ...dto, confirm_overpayment })
+    }
+    const persist = prepareSave()
+    let response = await persist()
+    if (!response.success && response.code === 409 && (!response.message || response.message.includes('超收'))) {
+      const confirmed = await ElMessageBox.confirm(response.message || '本次收款将导致超收，是否继续？', '确认超收', {
+        type: 'warning', confirmButtonText: '确认超收', cancelButtonText: '返回修改'
+      }).then(() => true, () => false)
+      if (!confirmed || error.value || kitStore.currentKitId !== kitId) return
+      response = await persist(true)
+    }
+    if (!response.success) throw new Error(response.message || '收款保存失败')
+    ElMessage.success(current ? '收款已更新' : '收款已登记')
+    if (kitStore.currentKitId === kitId) router.replace(response.data ? `/payments/${response.data.id}` : '/payments')
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '收款保存失败')
+  } finally {
+    saving.value = false
+  }
+}
 </script>
 
 <style scoped>
-/* 表单容器 */
-.payment-form-container {
-  max-width: 1200px;
-  margin: 0 auto;
-  background: white;
-  border-radius: 16px;
-  padding: 32px;
-  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.08);
-  animation: fadeIn 0.3s ease-out;
-}
-
-@keyframes fadeIn {
-  from { opacity: 0; transform: translateY(10px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-/* 表单头部 */
-.form-header {
-  margin-bottom: 32px;
-  padding-bottom: 24px;
-  border-bottom: 2px solid #f5f7fa;
-}
-
-.form-title {
-  font-size: 1.75rem;
-  font-weight: 700;
-  color: #303133;
-  margin-bottom: 8px;
-}
-
-.form-description {
-  font-size: 0.875rem;
-  color: #909399;
-  line-height: 1.5;
-}
-
-/* 表单分组 */
-.form-section {
-  background: #f5f7fa;
-  border-radius: 12px;
-  padding: 24px;
-  margin-bottom: 24px;
-  border: 1px solid rgba(15, 23, 42, 0.06);
-  transition: all 0.3s ease;
-}
-
-.form-section:hover {
-  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
-}
-
-.section-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 1.125rem;
-  font-weight: 600;
-  color: #303133;
-  margin-bottom: 20px;
-}
-
-.section-title .el-icon {
-  font-size: 20px;
-  color: #409eff;
-}
-
-/* 表单网格 */
-.form-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: 20px;
-}
-
-.form-item-full {
-  grid-column: 1 / -1;
-}
-
-/* Element Plus 增强 */
-:deep(.el-form-item__label) {
-  font-size: 0.875rem;
-  font-weight: 600;
-  color: #303133;
-  margin-bottom: 8px;
-}
-
-:deep(.el-input__wrapper) {
-  border-radius: 8px;
-  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.1) inset;
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-:deep(.el-input__wrapper:hover) {
-  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.2) inset;
-}
-
-:deep(.el-input__wrapper.is-focus) {
-  box-shadow: 0 0 0 2px #409eff inset;
-}
-
-:deep(.el-textarea__inner) {
-  border-radius: 8px;
-  border: 1px solid rgba(15, 23, 42, 0.1);
-  transition: all 0.2s ease;
-}
-
-:deep(.el-textarea__inner:focus) {
-  border-color: #409eff;
-  box-shadow: 0 0 0 3px rgba(64, 158, 255, 0.1);
-}
-
-/* 表单操作按钮 */
-.form-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 12px;
-  padding-top: 24px;
-  margin-top: 24px;
-  border-top: 2px solid #f5f7fa;
-}
-
-.form-actions .el-button {
-  min-width: 120px;
-  height: 44px;
-  font-weight: 600;
-  border-radius: 8px;
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.form-actions .el-button--primary:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(64, 158, 255, 0.3);
-}
-
-/* 响应式 */
-@media (max-width: 768px) {
-  .payment-form-container {
-    padding: 20px;
-  }
-
-  .form-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .form-actions {
-    flex-direction: column-reverse;
-  }
-
-  .form-actions .el-button {
-    width: 100%;
-  }
+.panel { padding: 20px; margin-bottom: 18px; }
+h3 { margin: 0 0 18px; font-size: 16px; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; align-items: end; }
+.spread, footer { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: space-between; }
+.spread h3 { margin: 0; }
+.allocations, .empty { margin-top: 18px; }
+.empty { padding: 20px; background: #faf9ff; border: 1px dashed #ccc5fc; border-radius: 8px; }
+p, small, footer span { color: var(--color-text-secondary); font-size: 13px; }
+[role="alert"] { color: #bc3030; }
+footer { border-top: 1px solid var(--color-border-base); padding-top: 18px; margin-top: 16px; }
+footer span { margin-right: auto; }
+:deep(.el-input-number), :deep(.el-date-editor.el-input) { width: 100%; }
+:deep(.el-radio-group) { margin-bottom: 6px; }
+@media (max-width: 740px) {
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  .panel { padding: 14px; }
 }
 </style>

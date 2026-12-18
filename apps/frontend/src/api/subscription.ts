@@ -1,15 +1,27 @@
 import { apiClient } from './config'
-import { 
-  ApiResponse, 
-  Subscription,
-  CreateSubscriptionDto,
-  UpdateSubscriptionDto,
-  SubscriptionType, 
-  PaginationQuery, 
-  PaginationResult,
-  SubscriptionRenewalAttachment,
-  SubscriptionRenewalRecord
+import type {
+  ApiResponse, Subscription as BaseSubscription, CreateSubscriptionDto as BaseCreate,
+  SubscriptionType, PaginationQuery, PaginationResult, SubscriptionRenewalAttachment,
+  SubscriptionRenewalRecord as BaseRenewal
 } from './types'
+
+type WithReminder<T> = Omit<T, 'reminder_mode'> & {
+  reminder_mode: 'none' | 'once' | 'daily'
+  remind_days_after: number
+}
+export type Subscription = WithReminder<BaseSubscription>
+export type CreateSubscriptionDto = WithReminder<BaseCreate>
+export type UpdateSubscriptionDto = Partial<CreateSubscriptionDto> & { previous_expiry_date?: string | null }
+export type SubscriptionRenewalRecord = WithReminder<BaseRenewal> & {
+  previous_expiry_date: string | null
+  new_expiry_date: string | null
+  renewal_period_value: number | null
+  renewal_period_unit: Subscription['renewal_period_unit'] | null
+}
+export type RenewalInput = Partial<Pick<SubscriptionRenewalRecord,
+  'previous_expiry_date' | 'new_expiry_date' | 'renewal_period_value' | 'renewal_period_unit' |
+  'renewal_date' | 'next_reminder_date' | 'remind_days_before' | 'remind_days_after' |
+  'reminder_mode' | 'fee' | 'renewal_method' | 'remarks' | 'status'>>
 
 export const subscriptionApi = {
   getSubscriptionTypes(): Promise<ApiResponse<SubscriptionType[]>> {
@@ -52,11 +64,11 @@ export const subscriptionApi = {
     return apiClient.get(`/subscriptions/renewal-records/${recordId}`).then(res => res.data)
   },
 
-  createRenewalRecord(id: number, data: any): Promise<ApiResponse<SubscriptionRenewalRecord>> {
+  createRenewalRecord(id: number, data: RenewalInput): Promise<ApiResponse<SubscriptionRenewalRecord>> {
     return apiClient.post(`/subscriptions/${id}/renewal-records`, data).then(res => res.data)
   },
 
-  updateRenewalRecord(recordId: number, data: any): Promise<ApiResponse<SubscriptionRenewalRecord>> {
+  updateRenewalRecord(recordId: number, data: RenewalInput): Promise<ApiResponse<SubscriptionRenewalRecord>> {
     return apiClient.put(`/subscriptions/renewal-records/${recordId}`, data).then(res => res.data)
   },
 
@@ -72,7 +84,7 @@ export const subscriptionApi = {
     return apiClient.delete(`/subscriptions/${id}/renewal-logs/${renewalLogId}`).then(res => res.data)
   },
 
-  renewSubscription(id: number, data: any): Promise<ApiResponse<Subscription>> {
+  renewSubscription(id: number, data: RenewalInput): Promise<ApiResponse<Subscription>> {
     return apiClient.post(`/subscriptions/${id}/renew`, data).then(res => res.data)
   },
 

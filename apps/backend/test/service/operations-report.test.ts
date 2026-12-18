@@ -11,13 +11,17 @@ invoices(id,kit_id,contract_id,invoice_number,total_amount,bad_debt_amount,statu
 (2,1,1,'I02',100.02,10.01,'sent','2023-02-02','2023-02-12'),
 (3,1,1,'I03',999,0,'draft','2023-02-02','2023-02-12'),
 (4,2,1,'I04',999,0,'sent','2023-02-02','2023-02-12')),
-payments(id,kit_id,invoice_id,amount,status,payment_date,payer_customer_id,payment_method,reference_number) AS (VALUES
+source(id,kit_id,invoice_id,amount,status,payment_date,payer_customer_id,payment_method,reference_number) AS (VALUES
 (1,1,1,120.01,'completed','2023-03-01',2,'bank_transfer','ABC'),
 (2,1,2,20.02,'completed','2023-03-01',2,'bank_transfer','ABC'),
 (3,1,2,0.01,'completed','2023-03-01',NULL,'bank_transfer','ABC'),
 (4,1,2,999,'failed','2023-03-01',2,'bank_transfer','ABC'),
 (5,2,2,999,'completed','2023-03-01',2,'bank_transfer','ABC'),
-(6,1,3,999,'completed','2023-03-01',2,'bank_transfer','ABC')),
+(6,1,NULL,999,'completed','2023-03-01',2,'bank_transfer','ABC')),
+payments AS (SELECT *, 'unchecked' check_status, NULL payer_name FROM source),
+payment_allocations(kit_id,payment_id,contract_id,invoice_id,amount) AS (VALUES
+ (1,1,1,1,120.01),(1,2,1,2,20.02),(1,3,1,2,0.01),(1,4,1,2,999),(2,5,1,2,999),
+ (1,6,1,NULL,10.10),(1,6,1,NULL,20.20),(2,6,1,NULL,999)),
 contract_invoice_plan(id,kit_id,contract_id,phase_name,planned_invoice_date,planned_amount,actual_invoiced_amount,status) AS (VALUES(1,1,1,'首期','2023-03-01',100.01,50.02,'partial_invoiced')) `;
 
 describe('operations reports', () => {
@@ -52,7 +56,7 @@ describe('operations reports', () => {
     ).toEqual([
       expect.objectContaining({
         billed: 20003,
-        received: 14004,
+        received: 17034,
         outstanding: 6998,
         overdue: 6998,
         badDebt: 1001,
@@ -64,21 +68,38 @@ describe('operations reports', () => {
   });
   it('reports current open balances for the selected issue period', async () => {
     expect(await rows('aging', { endDate: '2023-02-02' })).toEqual([
-      expect.objectContaining({ invoiceId: 2, outstanding: 6998 }),
+      expect.objectContaining({ customer: '客户', outstanding: 6998, over90: 6998, count: 1 }),
     ]);
     expect(await rows('followup')).toEqual([
       expect.objectContaining({ count: 1, outstanding: 6998, owner: '王' }),
     ]);
   });
-  it('only identifies a bank group with a known payer', async () => {
+  it('keeps same-reference transfers separate and sums all allocations once', async () => {
     const receipts = await rows('receipts', {
       startDate: '2023-03-01',
       endDate: '2023-03-01',
     });
-    expect(receipts).toHaveLength(3);
-    const groups = receipts.map(row => row.bankGroup).filter(Boolean);
-    expect(groups).toHaveLength(2);
-    expect(new Set(groups).size).toBe(1);
+    expect(receipts.map(row => row.paymentId)).toEqual([6, 3, 2, 1]);
+    expect(receipts[0]).toMatchObject({ received: 99900, unallocated: 96870, contractNumber: 'C01', status: '待核对' });
+    expect(receipts[1].received).toBe(1);
+  });
+  it('keeps the five aging boundaries distinct and totals by customer', async () => {
+    const service = new OperationsReportService();
+    const today = new Date(Date.now() + 8 * 3600000);
+    Object.assign(service, {
+      contractRepository: {
+        query: async () => [0, 1, 30, 31, 60, 61, 90, 91].map((late, index) => ({
+          customerId: 1,
+          customer: '客户',
+          gross: index + 1,
+          dueDate: new Date(today.getTime() - late * 86400000).toISOString().slice(0, 10),
+        })),
+      },
+    });
+    expect((await service.report(1, { kind: 'aging' })).rows).toMatchObject([{
+      count: 8, outstanding: 3600, notDue: 100, days1To30: 500,
+      days31To60: 900, days61To90: 1300, over90: 800,
+    }]);
   });
   it('shows plan execution and renewal candidates', async () => {
     expect(await rows('plans')).toEqual([

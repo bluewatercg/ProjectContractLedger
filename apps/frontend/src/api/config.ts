@@ -35,10 +35,12 @@ apiClient.interceptors.request.use(
       config.headers.Authorization = `Bearer ${authStore.token}`
     }
 
-    // 添加当前套装ID（0 表示全部账套模式，不发送头部，后端使用默认套装）
-    const kitStore = useKitStore()
-    if (kitStore.currentKitId !== undefined && kitStore.currentKitId !== null && kitStore.currentKitId !== 0) {
-      config.headers['X-Kit-Id'] = String(kitStore.currentKitId)
+    const path = (config.url || '').split('?')[0]
+    const unscoped = /^\/(auth|kits|users)(\/|$)|^\/wecom\/config\/?$/.test(path)
+    if (!unscoped) {
+      const id = useKitStore().currentKitId
+      if (!id) throw new Error('暂无可访问的启用套账，请联系管理员授权')
+      config.headers['X-Kit-Id'] = String(id)
     }
 
     // FormData 由浏览器自动生成 multipart/form-data boundary，不能沿用默认 JSON Content-Type
@@ -52,8 +54,6 @@ apiClient.interceptors.request.use(
     config.headers['X-API-Version'] = versionInfo.current
     config.headers['X-Client-Version'] = import.meta.env.VITE_APP_VERSION || '1.0.0'
 
-    console.log('API Request:', config.method?.toUpperCase(), config.url, config.data)
-    console.log('API Version:', versionInfo.current, 'Kit ID:', kitStore.currentKitId)
     return config
   },
   (error) => {
@@ -65,7 +65,6 @@ apiClient.interceptors.request.use(
 // 响应拦截器
 apiClient.interceptors.response.use(
   (response: AxiosResponse) => {
-    console.log('API Response:', response.config.url, response.data)
 
     // 统一处理响应格式
     const { data } = response

@@ -13,6 +13,8 @@ import { InvoiceService } from './invoice.service';
 import { PaymentService } from './payment.service';
 import { ReportService } from './report.service';
 
+const validReceipt = "(payment.invoice_id IS NULL OR EXISTS (SELECT 1 FROM invoices legacy WHERE legacy.id = payment.invoice_id AND legacy.kit_id = payment.kit_id AND legacy.status <> 'cancelled'))";
+
 // 简单的内存缓存接口
 interface CacheItem {
   data: any;
@@ -73,18 +75,29 @@ export class StatisticsService {
   // 缓存实例
   private cache = new SimpleCache();
 
+  private async unallocatedAmount(year: number | undefined, kitId: number) {
+    const query = this.paymentService.paymentRepository.createQueryBuilder('payment')
+      .select(`SUM(payment.amount - COALESCE((
+        SELECT SUM(a.amount) FROM payment_allocations a
+        WHERE a.payment_id = payment.id AND a.kit_id = payment.kit_id
+      ), 0))`, 'balance')
+      .where("payment.status = 'completed' AND payment.kit_id = :kitId", { kitId })
+      .andWhere(validReceipt);
+    if (year) {
+      query.andWhere('payment.payment_date >= :start AND payment.payment_date < :end', {
+        start: `${year}-01-01`, end: `${year + 1}-01-01`,
+      });
+    }
+    const row = await query.getRawOne();
+    return cents(row.balance) / 100;
+  }
+
   /**
    * 获取仪表板统计数据（带缓存优化）
    */
-  async getDashboardStats(year?: number, kitId?: number): Promise<any> {
-    const cacheKey = kitId
-      ? year
-        ? `dashboard_stats_${kitId}_${year}`
-        : `dashboard_stats_${kitId}`
-      : year
-      ? `dashboard_stats_${year}`
-      : 'dashboard_stats';
-
+  async getDashboardStats(year: number | undefined, kitId: number, refresh = false): Promise<any> {
+    if (!Number.isSafeInteger(kitId) || kitId < 1) throw new Error('请选择套账');
+    const cacheKey = `dashboard:${kitId}:${year ?? 'all'}:${businessDay()}`;
     // 在获取统计数据前，触发合同状态检查（自动完成已到期且结清的合同）
     try {
       await this.contractService.checkAndCompleteEligibleContracts(kitId);
@@ -92,41 +105,29 @@ export class StatisticsService {
       console.error('Failed to auto-complete contracts:', e);
     }
 
-    // 尝试从缓存获取数据
-    const cachedData = this.cache.get(cacheKey);
-    if (cachedData) {
-      console.log(
-        `Dashboard stats served from cache${
-          year ? ` (${year})` : ''
-        } for kit ${kitId}`
-      );
-      return cachedData;
+    if (!refresh) {
+      const cached = this.cache.get(cacheKey);
+      if (cached) return cached;
     }
 
-    console.log(
-      `Fetching fresh dashboard stats from database${
-        year ? ` for year ${year}` : ''
-      } for kit ${kitId}`
-    );
-    const startTime = Date.now();
-
-    const [customerStats, contractStats, invoiceStats, paymentStats] =
+    const [customerStats, contractStats, invoiceStats, paymentStats, unallocatedAmount] =
       await Promise.all([
         this.customerService.getCustomerStats(kitId),
         this.contractService.getContractStats(year, kitId),
         this.invoiceService.getInvoiceStats(year, kitId),
         this.paymentService.getPaymentStats(year, kitId),
+        this.unallocatedAmount(year, kitId),
       ]);
 
     const result = {
       customers: customerStats,
       contracts: contractStats,
       invoices: invoiceStats,
-      payments: paymentStats,
+      payments: { ...paymentStats, unallocatedAmount },
       summary: {
         totalRevenue: contractStats.totalAmount,
         invoicedAmount: invoiceStats.totalAmount,
-        paidAmount: invoiceStats.paidAmount,
+        paidAmount: paymentStats.totalAmount,
         unpaidAmount: invoiceStats.unpaidAmount,
         overpaidAmount: invoiceStats.overpaidAmount,
         uninvoicedAmount: Math.max(
@@ -137,9 +138,6 @@ export class StatisticsService {
         activeContracts: contractStats.active,
       },
     };
-
-    const endTime = Date.now();
-    console.log(`Dashboard stats query took ${endTime - startTime}ms`);
 
     // 缓存结果，TTL为5分钟
     this.cache.set(cacheKey, result, 300);
@@ -215,9 +213,9 @@ export class StatisticsService {
     // 统计发票面额总计（应收）- 排除已作废发票
     const invoiceQuery = this.invoiceService.invoiceRepository
       .createQueryBuilder('invoice')
-      .select("DATE_FORMAT(invoice.issue_date, '%Y-%m')", 'month')
+      .select('SUBSTR(invoice.issue_date, 1, 7)', 'month')
       .addSelect('SUM(invoice.total_amount)', 'total')
-      .where('YEAR(invoice.issue_date) = :year', { year })
+      .where('invoice.issue_date >= :start AND invoice.issue_date < :end', { start: `${year}-01-01`, end: `${year + 1}-01-01` })
       .andWhere(issuedInvoice);
 
     if (kitId) {
@@ -232,11 +230,11 @@ export class StatisticsService {
     // 统计支付总计（实收）
     const paymentQuery = this.paymentService.paymentRepository
       .createQueryBuilder('payment')
-      .innerJoin('payment.invoice', 'invoice', completedReceipt)
-      .select("DATE_FORMAT(payment.payment_date, '%Y-%m')", 'month')
+      .select('SUBSTR(payment.payment_date, 1, 7)', 'month')
       .addSelect('SUM(payment.amount)', 'total')
-      .where('YEAR(payment.payment_date) = :year', { year })
-      .andWhere(issuedInvoice);
+      .where("payment.status = 'completed'")
+      .andWhere(validReceipt)
+      .andWhere('payment.payment_date >= :start AND payment.payment_date < :end', { start: `${year}-01-01`, end: `${year + 1}-01-01` });
 
     if (kitId) {
       paymentQuery.andWhere('payment.kit_id = :kitId', { kitId });
@@ -275,11 +273,11 @@ export class StatisticsService {
   ): Promise<any[]> {
     const query = this.invoiceService.invoiceRepository
       .createQueryBuilder('invoice')
-      .leftJoin('invoice.contract', 'contract')
-      .leftJoin('contract.customer', 'customer')
+      .leftJoin('invoice.contract', 'contract', 'contract.kit_id = invoice.kit_id')
+      .leftJoin('contract.customer', 'customer', 'customer.kit_id = invoice.kit_id')
       .select('customer.name', 'name')
       .addSelect('SUM(invoice.total_amount)', 'total')
-      .where('YEAR(invoice.issue_date) = :year', { year })
+      .where('invoice.issue_date >= :start AND invoice.issue_date < :end', { start: `${year}-01-01`, end: `${year + 1}-01-01` })
       .andWhere(issuedInvoice);
 
     if (kitId) {
@@ -355,8 +353,8 @@ export class StatisticsService {
   /**
    * 获取支付方式统计
    */
-  async getPaymentMethodStats(kitId?: number): Promise<any> {
-    const stats = await this.paymentService.getPaymentStats(undefined, kitId);
+  async getPaymentMethodStats(kitId: number, year?: number): Promise<any> {
+    const stats = await this.paymentService.getPaymentStats(year, kitId);
     return stats.paymentMethodStats;
   }
 
@@ -426,37 +424,24 @@ export class StatisticsService {
   /**
    * 获取可用年份列表
    */
-  async getAvailableYears(kitId?: number): Promise<number[]> {
-    const contractQuery = this.contractService.contractRepository
-      .createQueryBuilder('contract')
-      .select('MIN(YEAR(contract.start_date))', 'minYear');
-
-    const invoiceQuery = this.invoiceService.invoiceRepository
-      .createQueryBuilder('invoice')
-      .select('MIN(YEAR(invoice.issue_date))', 'minYear');
-
-    if (kitId) {
-      contractQuery.andWhere('contract.kit_id = :kitId', { kitId });
-      invoiceQuery.andWhere('invoice.kit_id = :kitId', { kitId });
-    }
-
-    const [minContractYear, minInvoiceYear] = await Promise.all([
-      contractQuery.getRawOne(),
-      invoiceQuery.getRawOne(),
+  async getAvailableYears(kitId: number): Promise<number[]> {
+    const range = (field: string) => [
+      `MIN(SUBSTR(${field}, 1, 4)) AS firstYear`,
+      `MAX(SUBSTR(${field}, 1, 4)) AS lastYear`,
+    ];
+    const bounds = await Promise.all([
+      this.contractService.contractRepository.createQueryBuilder('contract')
+        .select(range('contract.start_date')).where('contract.kit_id = :kitId', { kitId }).getRawOne(),
+      this.invoiceService.invoiceRepository.createQueryBuilder('invoice')
+        .select(range('invoice.issue_date')).where('invoice.kit_id = :kitId', { kitId }).getRawOne(),
+      this.paymentService.paymentRepository.createQueryBuilder('payment')
+        .select(range('payment.payment_date')).where('payment.kit_id = :kitId', { kitId })
+        .andWhere("payment.status = 'completed'").andWhere(validReceipt).getRawOne(),
     ]);
-
-    const minYear = Math.min(
-      minContractYear.minYear || new Date().getFullYear(),
-      minInvoiceYear.minYear || new Date().getFullYear()
-    );
-    const currentYear = new Date().getFullYear();
-
-    const years = [];
-    for (let y = minYear; y <= currentYear; y++) {
-      years.push(y);
-    }
-
-    return years.reverse();
+    const current = Number(businessDay().slice(0, 4));
+    const first = Math.min(current, ...bounds.map(row => Number(row.firstYear) || current));
+    const last = Math.max(current, ...bounds.map(row => Number(row.lastYear) || current));
+    return Array.from({ length: last - first + 1 }, (_, index) => last - index);
   }
 
   /**
@@ -471,7 +456,7 @@ export class StatisticsService {
     const invoices = await queryBuilder.getMany();
 
     // 计算每张发票的未付金额和逾期天数
-    const today = new Date();
+    const today = businessDay();
     const agingData = invoices
       .map(invoice => {
         const unpaidAmount = this.outstanding(invoice);
@@ -514,9 +499,9 @@ export class StatisticsService {
   /**
    * 计算逾期天数
    */
-  private calculateOverdueDays(today: Date, dueDate: Date): number {
+  private calculateOverdueDays(today: string, dueDate: Date): number {
     if (!dueDate) return 0;
-    const diffTime = today.getTime() - new Date(dueDate).getTime();
+    const diffTime = Date.parse(today) - Date.parse(businessDay(new Date(dueDate)));
     const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
     return diffDays;
   }
@@ -539,10 +524,10 @@ export class StatisticsService {
     const buckets = ['not_due', '0-30', '31-60', '61-90', '90+'];
     const bucketLabels = {
       not_due: '未到期',
-      '0-30': '0-30天',
-      '31-60': '31-60天',
-      '61-90': '61-90天',
-      '90+': '90天以上',
+      '0-30': '逾期 1–30 天',
+      '31-60': '逾期 31–60 天',
+      '61-90': '逾期 61–90 天',
+      '90+': '逾期 91 天及以上',
     };
     const riskLevels = {
       not_due: 'low',

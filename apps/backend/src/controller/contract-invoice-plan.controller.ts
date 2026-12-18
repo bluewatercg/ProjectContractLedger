@@ -38,7 +38,7 @@ export class ContractInvoicePlanController {
     @Query('viewAll') viewAll?: string
   ): Promise<ApiResponse> {
     try {
-      const kitId = viewAll === 'true' ? undefined : this.ctx.state?.kitId;
+      const kitId = this.ctx.state?.kitId;
       const plans = await this.contractInvoicePlanService.getPlansByContract(
         contractId,
         kitId
@@ -110,7 +110,7 @@ export class ContractInvoicePlanController {
     @Query('viewAll') viewAll?: string
   ): Promise<ApiResponse> {
     try {
-      const kitId = viewAll === 'true' ? undefined : this.ctx.state?.kitId;
+      const kitId = this.ctx.state?.kitId;
       const success = await this.contractInvoicePlanService.deletePlan(
         planId,
         kitId
@@ -145,7 +145,7 @@ export class ContractInvoicePlanController {
     @Query('days') days?: string
   ): Promise<ApiResponse> {
     try {
-      const kitId = viewAll === 'true' ? undefined : this.ctx.state?.kitId;
+      const kitId = this.ctx.state?.kitId;
       const lookAheadDays = days ? parseInt(days, 10) : undefined;
       const plans = await this.contractInvoicePlanService.getReminders(
         kitId,
@@ -175,7 +175,7 @@ export class ContractInvoicePlanController {
     @Query('viewAll') viewAll?: string
   ): Promise<ApiResponse> {
     try {
-      const kitId = viewAll === 'true' ? undefined : this.ctx.state?.kitId;
+      const kitId = this.ctx.state?.kitId;
       const items =
         await this.invoicePlanAllocationService.getAllocationsByPlan(
           contractId,
@@ -272,7 +272,7 @@ export class ContractInvoicePlanController {
     @Query('viewAll') viewAll?: string
   ): Promise<ApiResponse> {
     try {
-      const kitId = viewAll === 'true' ? undefined : this.ctx.state?.kitId;
+      const kitId = this.ctx.state?.kitId;
       const items =
         await this.invoicePlanAllocationService.getAllocatableInvoices(
           contractId,

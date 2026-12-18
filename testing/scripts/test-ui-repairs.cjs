@@ -91,11 +91,24 @@ async function setup(page, login = true) {
       return ok({ ...receipt(id, 201), invoice: invoice(201), payer_customer_id: id === 303 ? null : id === 302 ? 21 : 22, ...(id === 301 ? { payer_customer: { id: 22, name: '实际付款方乙' } } : {}) });
     }
     if (route === '/payments') return ok(pageOf(Array.from({ length: 40 }, (_, i) => ({ ...receipt(301 + i, 201), invoice: invoice(201) })), url));
-    if (route === '/reconciliations/stats/summary') return ok({ total: 2, byStatus: [{ status: 'underpaid', count: 1, totalDifference: 900 }] });
-    if (route === '/reconciliations/pending-invoices') return ok([]);
+    if (route === '/reconciliations/stats/summary') return ok({ total: 4, checked: 1, pending: 1, unchecked: 2, thisYear: 4 });
+    if (route === '/reconciliations/checks/list') {
+      const rows = ['unchecked', 'rejected', 'pending', 'approved'].map((check_status, index) => ({
+        ...receipt(119 - index, 201), check_status, revision: 1 + index, payer_name: customer.name,
+        check_id: index || null, submitted_by: 1, submitter: '隔离验证用户', review_notes: index === 1 ? '补充回单' : null,
+        amount: index ? 100 : 26000, links: index ? [] : [{ contract_id: 101, contract_number: 'CT-101',
+          invoice_id: 201, invoice_number: 'INV-201', total_amount: 86000, amount: 26000, checked: 60000, received: 86000,
+          receipts: [{ ...receipt(102, 201), amount: 60000, check_status: 'approved' }, { ...receipt(119, 201), amount: 26000, check_status }] }],
+      }));
+      const id = Number(url.searchParams.get('paymentId'));
+      const selected = id ? rows.filter(r => r.id === id) : url.searchParams.get('status') === 'unchecked' ? rows.slice(0, 2) : rows;
+      return ok({ ...pageOf(selected, url), requiresApproval: true, canApprove: true, approvers: ['隔离验证用户', '复核人'] });
+    }
+    if (/^\/reconciliations\/checks\/\d+\/history$/.test(route)) return ok([{ id: 22, amount: 100, payment_date: stamp, status: 'pending', submitted_at: stamp, submitter: '隔离验证用户', notes: '核对历史意见' }]);
+    if (method === 'POST' && route === '/reconciliations/checks') return ok({ count: body.items.length, status: 'pending' });
+    if (method === 'PUT' && route === '/reconciliations/checks/117/review') return ok({ status: body.approved ? 'approved' : 'rejected' });
     if (route === '/reconciliations') return ok(pageOf([401, 402].map(reconciliation), url));
     if (/^\/reconciliations\/\d+$/.test(route)) return ok(reconciliation(Number(route.split('/').pop())));
-    if (route === '/reconciliations/manual') return ok(reconciliation(403));
     if (route === '/business-categories') return ok(tree());
     if (route === '/business-categories/move') return ok(null);
     if (route.startsWith('/reports/')) {
@@ -275,76 +288,48 @@ async function finance(page) {
 
 async function reconciliations(page) {
   const s = activeState;
+  const list = '/reconciliations/checks/list';
+  const dialog = '[role="dialog"][aria-label="核对收款"] .el-dialog';
+  const review = '[role="dialog"][aria-label="审批对账"] .el-dialog';
   await go(page, '/reconciliations', '.el-table__body tr');
-  await button(page, '手动对账', '.page-header');
-  const dialog = '[role="dialog"][aria-label="手动对账"] .el-dialog';
-  await textHas(page, '请先选择发票', dialog);
-  const a = s.hold('GET', '/invoices/201');
-  await choose(page, `${dialog} .el-select`, 'INV-201');
-  await a.started;
-  await textHas(page, '正在加载', dialog);
-  assert.equal(await page.$eval(`${dialog} .el-dialog__footer button.el-button--primary`, el => el.disabled), true);
-  const b = s.hold('GET', '/invoices/202', { body: ok({ ...invoice(202), payments: [receipt(222, 202)] }) });
-  await choose(page, `${dialog} .el-select`, 'INV-202');
-  await b.started;
-  a.release(); await a.finished;
-  await textHas(page, '正在加载', dialog);
-  b.release(); await b.finished;
-  await textHas(page, 'receipt-202', dialog);
-  assert(!(await page.$eval(dialog, el => el.textContent.includes('receipt-201'))));
-  await page.click(`${dialog} .el-checkbox`);
-  const a1 = s.hold('GET', '/invoices/201', { body: ok({ ...invoice(201), payments: [receipt(111, 211)] }) });
-  await choose(page, `${dialog} .el-select`, 'INV-201'); await a1.started;
-  const b1 = s.hold('GET', '/invoices/202', { status: 500, body: { message: '迟到失败' } });
-  await choose(page, `${dialog} .el-select`, 'INV-202'); await b1.started;
-  const a2 = s.hold('GET', '/invoices/201', { body: ok({ ...invoice(201), payments: [receipt(333, 233)] }) });
-  await choose(page, `${dialog} .el-select`, 'INV-201'); await a2.started;
-  a1.release(); await a1.finished; b1.release(); await b1.finished;
-  await textHas(page, '正在加载', dialog);
-  a2.release(); await a2.finished;
-  await textHas(page, 'receipt-233', dialog);
-  assert.equal(await page.$eval(`${dialog} .el-dialog__footer button.el-button--primary`, el => el.disabled), true);
-  for (const id of [205, 203, 204]) {
-    await choose(page, `${dialog} .el-select`, `INV-${id}`);
-    await textHas(page, '暂无已完成的支付记录', dialog);
-    assert.equal(await page.$eval(`${dialog} .el-dialog__footer button.el-button--primary`, el => el.disabled), true);
-  }
-  const failed = s.reply('GET', '/invoices/206', { status: 500, body: { message: '支付加载失败' } });
-  await choose(page, `${dialog} .el-select`, 'INV-206'); await failed.finished;
-  await visible(page, `${dialog} .el-alert--error`);
-  const stale = s.hold('GET', '/invoices/201');
-  await choose(page, `${dialog} .el-select`, 'INV-201'); await stale.started;
-  await button(page, '取消', dialog); await gone(page, dialog);
-  await button(page, '手动对账', '.page-header');
+  const stale = s.hold('GET', list, { body: ok({ items: [], total: 0, approvers: [] }) });
+  await button(page, '查询'); await stale.started;
+  await button(page, '待核对收款', '.page-header');
+  await textHas(page, '已收齐 · 尾款');
   stale.release(); await stale.finished;
-  await textHas(page, '请先选择发票', dialog);
-  await choose(page, `${dialog} .el-select`, 'INV-201');
-  await textHas(page, 'receipt-201', dialog);
-  await page.click(`${dialog} .el-checkbox`);
+  assert.equal(await page.$eval('.page-header button.el-button--primary', el => el.disabled), true);
+  await page.click('.el-table__body tr:first-child .el-checkbox');
+  await textHas(page, '60,000.00', '.progress');
+  await button(page, '核对所选');
+  await textHas(page, 'PAY-102', dialog);
+  await textHas(page, '26,000.00', dialog);
+  await button(page, '取消', dialog); await gone(page, dialog);
+  await button(page, '重提', '.el-table__body tr:nth-child(2)');
+  await textHas(page, '补充回单', dialog);
+  await button(page, '取消', dialog); await gone(page, dialog);
+  await page.click('.el-table__body tr:nth-child(2) .el-checkbox');
+  await button(page, '批量核对', '.page-header');
+  await textHas(page, '26,100.00', dialog);
   await screenshot(page, 'reconciliation-valid-selection');
-  await button(page, '确认对账', dialog); await gone(page, dialog);
-  assert.deepEqual(s.requests.find(r => r.route === '/reconciliations/manual').body.paymentIds, [1201]);
-  for (const [row, number, amount] of [[1, 'REC-401', '¥900'], [2, 'REC-402', '¥200'], [1, 'REC-401', '¥900']]) {
-    await button(page, '处理差异', `.el-table__body tr:nth-child(${row})`);
-    const d = '[role="dialog"][aria-label="处理对账差异"] .el-dialog';
-    await visible(page, `${d} input`);
-    assert.deepEqual(await page.$$eval(`${d} input:disabled`, els => els.map(el => el.value)), [number, amount]);
-    await button(page, '取消', d); await gone(page, d);
-    await button(page, '审批', `.el-table__body tr:nth-child(${row})`);
-    const ap = '[role="dialog"][aria-label="审批对账记录"] .el-dialog';
-    await visible(page, `${ap} input:disabled`);
-    assert.equal(await page.$eval(`${ap} input:disabled`, el => el.value), number);
-    await button(page, '取消', ap); await gone(page, ap);
-  }
+  await button(page, '提交核对', dialog); await gone(page, dialog);
+  const submission = s.requests.find(r => r.method === 'POST' && r.route === '/reconciliations/checks');
+  assert.deepEqual(submission.body.items, [{ paymentId: 119, revision: 1 }, { paymentId: 118, revision: 2 }]);
+  await go(page, '/reconciliations/117?payment=1', '.check-history');
+  await textHas(page, '核对历史意见');
+  await button(page, '审批', '.page-header');
+  await textHas(page, '本人审批', review);
+  await page.click(`${review} .el-radio:last-child`);
+  await fill(page, `${review} .el-input input`, '补充凭据');
+  await button(page, '确认审批', review); await gone(page, review);
+  assert.deepEqual(s.requests.find(r => r.route === '/reconciliations/checks/117/review').body,
+    { revision: 3, approved: false, notes: '补充凭据' });
   await go(page, '/reconciliations/401', '.el-descriptions');
-  for (let n = 0; n < 2; n++) {
-    await button(page, '处理差异', '.page-header');
-    const d = '[role="dialog"][aria-label="处理对账差异"] .el-dialog';
-    await visible(page, `${d} input:disabled`);
-    assert.equal(await page.$eval(`${d} input:disabled`, el => el.value), '¥900');
-    await button(page, '取消', d); await gone(page, d);
-  }
-  return { outOfOrderAndSameIdRaces: 'pass', noSelectionPendingFailedEmptyError: 'pass', reopenedDialog: 'pass', readonlyFirstAndRepeated: 'pass' };
+  await textHas(page, 'REC-401');
+  await textHas(page, '只读');
+  assert.deepEqual(await page.$$eval('.page-header button', els => els.map(el => el.textContent.trim())), ['返回']);
+  assert.deepEqual(s.pageErrors, []);
+  assert.deepEqual(s.unexpected, []);
+  return { staleResponse: 'pass', perReceiptRevision: 'pass', paidTail: 'pass', returnReview: 'pass', readonlyLegacy: 'pass' };
 }
 
 async function contracts(page) {

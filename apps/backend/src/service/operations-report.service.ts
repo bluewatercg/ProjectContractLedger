@@ -3,6 +3,7 @@ import { Provide } from '@midwayjs/core';
 import { InjectEntityModel } from '@midwayjs/typeorm';
 import { Contract } from '../entity/contract.entity';
 import { businessDay } from '../utils/contract-lifecycle';
+import { checkGroup, checkLabels, ReportInputError, validateReport } from './report.service';
 import { cents } from '../utils/invoice-summary';
 
 interface Filters {
@@ -43,19 +44,12 @@ const day = (x: string | Date) =>
   x instanceof Date ? businessDay(x) : x?.slice(0, 10) || null;
 const days = (end: string, start: string) =>
   Math.round((Date.parse(end) - Date.parse(start)) / 86400000);
-function bucket(late: number | null) {
-  if (late === null) return '到期日未知';
-  if (late <= 0) return '未逾期';
-  return late <= 30
-    ? '1–30 天'
-    : late <= 60
-    ? '31–60 天'
-    : late <= 90
-    ? '61–90 天'
-    : '90 天以上';
+function bucket(late: number) {
+  if (late <= 0) return 'notDue';
+  if (late <= 30) return 'days1To30';
+  if (late <= 60) return 'days31To60';
+  return late <= 90 ? 'days61To90' : 'over90';
 }
-
-export class OperationsInputError extends Error {}
 
 @Provide()
 export class OperationsReportService {
@@ -67,27 +61,14 @@ export class OperationsReportService {
     filters: Filters
   ): Promise<{ today: string; rows: Row[] }> {
     const { kind, startDate, endDate } = filters;
-    if (!Number.isSafeInteger(kitId) || kitId <= 0)
-      throw new OperationsInputError('请选择单个套账');
-    if (
-      typeof kind !== 'string' ||
-      !Object.prototype.hasOwnProperty.call(dates, kind)
-    )
-      throw new OperationsInputError('无效的报表类型');
-    for (const date of [startDate, endDate]) {
-      if (
-        date &&
-        (typeof date !== 'string' ||
-          !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
-          !Number.isFinite(Date.parse(date)) ||
-          new Date(date).toISOString().slice(0, 10) !== date)
-      )
-        throw new OperationsInputError('日期格式错误');
-    }
-    if (startDate && endDate && startDate > endDate)
-      throw new OperationsInputError('开始日期不能晚于结束日期');
+    validateReport({ kitId, startDate, endDate });
+    if (typeof kind !== 'string' || !Object.prototype.hasOwnProperty.call(dates, kind))
+      throw new ReportInputError('无效的报表类型');
     const today = businessDay();
-    const where = ['c.kit_id = ?'];
+    const where = [kind === 'receipts'
+      ? "p.kit_id = ? AND p.status='completed' AND (p.invoice_id IS NULL OR EXISTS (SELECT 1 FROM invoices legacy WHERE legacy.id=p.invoice_id AND legacy.kit_id=p.kit_id AND legacy.status<>'cancelled'))"
+      : 'c.kit_id = ?'];
+    const filtersWhere: string[] = [];
     const values: (number | string)[] = [kitId];
     if (startDate) {
       where.push(`DATE(${dates[kind]}) >= ?`);
@@ -105,16 +86,56 @@ export class OperationsReportService {
     ] as const) {
       if (!term) continue;
       if (typeof term !== 'string' || term.length > 255)
-        throw new OperationsInputError('筛选条件格式错误');
-      where.push(
+        throw new ReportInputError('筛选条件格式错误');
+      filtersWhere.push(
         `(${fields
           .map(field => `INSTR(LOWER(${field}),LOWER(?)) > 0`)
           .join(' OR ')})`
       );
       fields.forEach(() => values.push(term.trim()));
     }
+    const customers = ` LEFT JOIN customers u ON u.id=c.customer_id AND u.kit_id=c.kit_id LEFT JOIN business_categories b ON b.id=c.business_category_id AND b.kit_id=c.kit_id`;
+    if (kind === 'receipts') {
+      if (filtersWhere.length) where.push(`EXISTS (SELECT 1 FROM payment_allocations f
+        JOIN contracts c ON c.id=f.contract_id AND c.kit_id=f.kit_id ${customers}
+        WHERE f.payment_id=p.id AND f.kit_id=p.kit_id AND ${filtersWhere.join(' AND ')})`);
+      const records = await this.contractRepository.query(`SELECT p.id paymentId,p.amount paid,p.payment_date paidDate,
+        p.payment_method method,p.reference_number refNo,p.check_status checkStatus,COALESCE(NULLIF(p.payer_name,''),r.name) payer,
+        a.amount allocated,c.id contractId,c.contract_number contractNumber,i.id invoiceId,i.invoice_number invoiceNumber
+        FROM payments p LEFT JOIN customers r ON r.id=p.payer_customer_id AND r.kit_id=p.kit_id
+        LEFT JOIN payment_allocations a ON a.payment_id=p.id AND a.kit_id=p.kit_id
+        LEFT JOIN contracts c ON c.id=a.contract_id AND c.kit_id=p.kit_id
+        LEFT JOIN invoices i ON i.id=a.invoice_id AND i.contract_id=c.id AND i.kit_id=p.kit_id
+        WHERE ${where.join(' AND ')} ORDER BY p.payment_date DESC,p.id DESC,c.id,i.id`, values);
+      const rows: Row[] = [];
+      const contracts = new Map<number, string>(), invoices = new Map<number, string>();
+      let row: Row;
+      const finish = () => {
+        if (!row) return;
+        row.contractNumber = Array.from(contracts.values()).join('、');
+        row.invoiceNumber = Array.from(invoices.values()).join('、');
+        if (contracts.size === 1) row.contractId = contracts.keys().next().value;
+        if (invoices.size === 1) row.invoiceId = invoices.keys().next().value;
+        rows.push(row);
+        contracts.clear();
+        invoices.clear();
+      };
+      for (const item of records) {
+        if (row?.paymentId !== item.paymentId) {
+          finish();
+          row = { paymentId: item.paymentId, payer: item.payer, reference: item.refNo, method: labels[item.method] || item.method,
+            paidDate: day(item.paidDate), received: cents(item.paid), unallocated: cents(item.paid), status: checkLabels[checkGroup(item.checkStatus)] };
+        }
+        if (item.contractId) contracts.set(item.contractId, item.contractNumber);
+        if (item.invoiceId) invoices.set(item.invoiceId, item.invoiceNumber);
+        row.unallocated = Number(row.unallocated) - cents(item.allocated);
+      }
+      finish();
+      return { today, rows };
+    }
+    where.push(...filtersWhere);
     let select = `c.id contractId,c.contract_number contractNumber,c.title,c.project_owner owner,u.name customer,b.name category,c.customer_id customerId,c.total_amount contractAmount,c.status contractStatus,c.start_date startDate,c.end_date endDate`;
-    let from = `contracts c LEFT JOIN customers u ON u.id=c.customer_id AND u.kit_id=c.kit_id LEFT JOIN business_categories b ON b.id=c.business_category_id AND b.kit_id=c.kit_id`;
+    let from = `contracts c${customers}`;
     if (kind === 'plans') {
       select += `,a.phase_name phase,a.planned_invoice_date plannedDate,a.planned_amount planned,a.actual_invoiced_amount billed,a.status planStatus`;
       from += ` JOIN contract_invoice_plan a ON a.contract_id=c.id AND a.kit_id=c.kit_id AND a.status <> 'cancelled'`;
@@ -126,17 +147,17 @@ export class OperationsReportService {
       from += ` ${
         kind === 'ledger' ? 'LEFT' : ''
       } JOIN invoices i ON i.contract_id=c.id AND i.kit_id=c.kit_id AND i.status NOT IN ('draft','cancelled')`;
-      if (kind === 'receipts') {
-        select += `,p.id paymentId,p.amount paid,p.payment_date paidDate,p.payment_method method,p.reference_number refNo,r.id payerId,r.name payer`;
-        from += ` JOIN payments p ON p.invoice_id=i.id AND p.kit_id=i.kit_id AND p.status='completed' LEFT JOIN customers r ON r.id=p.payer_customer_id AND r.kit_id=p.kit_id`;
-      } else {
-        select += `,(SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id=i.id AND p.kit_id=i.kit_id AND p.status='completed') paid`;
+      const paid = `SELECT SUM(pa.amount) FROM payment_allocations pa JOIN payments p ON p.id=pa.payment_id AND p.kit_id=pa.kit_id AND p.status='completed' WHERE pa.kit_id=c.kit_id AND pa.contract_id=c.id`;
+      select += `,(${paid} AND pa.invoice_id=i.id) paid`;
+      if (kind === 'ledger') {
+        where.push("c.status NOT IN ('draft','cancelled')");
+        select += `,(${paid} AND pa.invoice_id IS NULL) withoutInvoice`;
       }
     }
     const records = await this.contractRepository.query(
       `SELECT ${select} FROM ${from} WHERE ${where.join(' AND ')} ORDER BY ${
         dates[kind]
-      } DESC,c.id DESC`,
+      } ${kind === 'renewals' ? 'ASC' : 'DESC'},c.id DESC`,
       values
     );
     const rows: Row[] = [];
@@ -152,6 +173,7 @@ export class OperationsReportService {
         unbilled: number;
       }
     >();
+    const aging = new Map<number, Row>();
     const followup = new Map<
       string,
       Row & {
@@ -169,8 +191,6 @@ export class OperationsReportService {
         customer,
         owner,
         category,
-        invoiceId,
-        invoiceNumber,
       } = record;
       const common = {
         contractId,
@@ -182,7 +202,11 @@ export class OperationsReportService {
       };
       const amount = cents(record.contractAmount);
       const end = day(record.endDate);
-      const status = labels[record.contractStatus] || record.contractStatus;
+      const start = day(record.startDate);
+      const status = record.contractStatus === 'active' && start && start > today ? '待生效'
+        : record.contractStatus === 'active' && end && end < today ? '已到期'
+        : record.contractStatus === 'completed' && end && end > today ? '状态冲突'
+        : labels[record.contractStatus] || record.contractStatus;
       if (kind === 'renewals') {
         const decision = record.successor
           ? '已有后续合同'
@@ -216,30 +240,6 @@ export class OperationsReportService {
         continue;
       }
       const received = cents(record.paid);
-      if (kind === 'receipts') {
-        const paidDate = day(record.paidDate),
-          reference = record.refNo?.trim();
-        const bankGroup =
-          record.method === 'bank_transfer' &&
-          record.payerId &&
-          paidDate &&
-          reference
-            ? JSON.stringify([paidDate, record.payerId, reference])
-            : null;
-        rows.push({
-          ...common,
-          invoiceId,
-          invoiceNumber,
-          paymentId: record.paymentId,
-          payer: record.payer,
-          method: labels[record.method],
-          reference,
-          paidDate,
-          received,
-          bankGroup,
-        });
-        continue;
-      }
       const billed = cents(record.gross),
         badDebt = cents(record.badDebt);
       const outstanding = Math.max(0, billed - received - badDebt);
@@ -254,12 +254,12 @@ export class OperationsReportService {
           entry = {
             ...common,
             amount,
-            start: day(record.startDate),
+            start,
             end,
             status,
             billed: 0,
             unbilled: amount,
-            received: 0,
+            received: cents(record.withoutInvoice),
             badDebt: 0,
             outstanding: 0,
             overdue: 0,
@@ -276,19 +276,16 @@ export class OperationsReportService {
         entry.overpaid += Math.max(0, received - billed);
         entry.unbilled = Math.max(0, amount - entry.billed);
       } else if (outstanding && kind === 'aging') {
-        rows.push({
-          ...common,
-          invoiceId,
-          invoiceNumber,
-          issue: day(record.issueDate),
-          due,
-          billed,
-          received,
-          badDebt,
-          outstanding,
-          daysLate: late === null ? null : Math.max(0, late),
-          bucket: bucket(late),
-        });
+        let entry = aging.get(record.customerId);
+        if (!entry) {
+          entry = { customer, count: 0, outstanding: 0, notDue: 0, days1To30: 0, days31To60: 0, days61To90: 0, over90: 0 };
+          aging.set(record.customerId, entry);
+          rows.push(entry);
+        }
+        const field = bucket(late ?? 0);
+        entry[field] = Number(entry[field]) + outstanding;
+        entry.count = Number(entry.count) + 1;
+        entry.outstanding = Number(entry.outstanding) + outstanding;
       } else if (outstanding) {
         const key = JSON.stringify([record.customerId, owner]);
         let group = followup.get(key);

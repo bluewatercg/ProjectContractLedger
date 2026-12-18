@@ -4,6 +4,8 @@ import { Repository, In } from 'typeorm';
 import { Contract } from '../entity/contract.entity';
 import { Customer } from '../entity/customer.entity';
 import { ContractRelation } from '../entity/contract-relation.entity';
+import { BusinessCategory } from '../entity/business-category.entity';
+import { PaymentAllocation } from '../entity/payment-allocation.entity';
 import {
   CreateContractDto,
   UpdateContractDto,
@@ -284,13 +286,22 @@ export class ContractService {
     };
   }
 
-  /**
-   * 根据ID获取客户信息
-   */
-  async getCustomerById(customerId: number): Promise<Customer | null> {
-    return await this.customerRepository.findOne({
-      where: { id: customerId },
-    });
+  private async validateCategory(id: number | null | undefined, kitId: number) {
+    if (id == null) return;
+    if (!kitId || !await this.contractRepository.manager.countBy(BusinessCategory, { id, kit_id: kitId })) {
+      throw new Error('业务分类不属于当前套账');
+    }
+  }
+
+  private contractFields(dto: UpdateContractDto) {
+    const { customer_id, title, project_owner, description, total_amount, start_date, end_date,
+      terms, notes, is_renewable, renewal_reminder_days, business_category_id,
+      previous_contract_id, contract_type } = dto;
+    const fields = { customer_id, title, project_owner, description, total_amount, start_date, end_date,
+      terms, notes, is_renewable, renewal_reminder_days, business_category_id,
+      previous_contract_id, contract_type };
+    for (const key of Object.keys(fields)) if (fields[key] === undefined) delete fields[key];
+    return fields;
   }
 
   /**
@@ -301,11 +312,19 @@ export class ContractService {
     kitId: number,
     createdBy: number
   ): Promise<any> {
+    if (!kitId || !createdBy || !createContractDto.customer_id) throw new Error('请选择套账与客户');
+    if (!await this.customerRepository.countBy({id: createContractDto.customer_id, kit_id: kitId})) {
+      throw new Error('客户或旧合同不属于当前套账');
+    }
+    await this.validateCategory(createContractDto.business_category_id, kitId);
+    if (createContractDto.previous_contract_id && createContractDto.contract_type !== 'renewal') {
+      throw new Error('只有续签合同可指定旧合同');
+    }
     // 生成合同编号
     const contractNumber = await this.generateContractNumber();
 
     const contract = this.contractRepository.create({
-      ...createContractDto,
+      ...this.contractFields(createContractDto),
       contract_number: contractNumber,
       kit_id: kitId,
       created_by: createdBy,
@@ -413,12 +432,13 @@ export class ContractService {
     if (billingStatus) {
       // 获取所有匹配的合同（不分页）
       const allItems = await queryBuilder.getMany();
+      const receipts = await this.receiptsFor(allItems);
 
       // 格式化并计算财务统计
       const formattedItems = await Promise.all(
         allItems.map(async item => {
           const formatted = this.formatContractResponse(item);
-          const financialStats = this.calculateFinancialStats(item);
+          const financialStats = this.calculateFinancialStats(item, receipts.get(item.id));
           return {
             ...formatted,
             ...financialStats,
@@ -474,12 +494,13 @@ export class ContractService {
       queryBuilder.skip(offset).take(limit);
 
       const [items, total] = await queryBuilder.getManyAndCount();
+      const receipts = await this.receiptsFor(items);
 
       // 格式化返回数据，添加财务统计信息
       const formattedItems = await Promise.all(
         items.map(async item => {
           const formatted = this.formatContractResponse(item);
-          const financialStats = this.calculateFinancialStats(item);
+          const financialStats = this.calculateFinancialStats(item, receipts.get(item.id));
           return {
             ...formatted,
             ...financialStats,
@@ -555,10 +576,29 @@ export class ContractService {
     return contracts.map(contract => this.formatContractResponse(contract));
   }
 
+  async receiptsFor(contracts: Pick<Contract, 'id' | 'kit_id'>[]) {
+    const result = new Map<number, { amount: number; count: number }>();
+    if (!contracts.length) return result;
+    const rows = await this.contractRepository.manager.createQueryBuilder(PaymentAllocation, 'a')
+      .innerJoin('a.payment', 'p', "p.kit_id=a.kit_id AND p.status='completed'")
+      .select('a.contract_id', 'id').addSelect('SUM(a.amount)', 'amount')
+      .addSelect('COUNT(DISTINCT a.payment_id)', 'count')
+      .where('a.kit_id=:kitId AND a.contract_id IN (:...ids)', {
+        kitId: contracts[0].kit_id, ids: contracts.map(row => row.id),
+      })
+      .groupBy('a.contract_id')
+      .getRawMany<{id:number; amount:string; count:string}>();
+    for (const row of rows) result.set(Number(row.id), {amount: Number(row.amount), count: Number(row.count)});
+    return result;
+  }
+
   /**
    * 计算合同的财务统计信息
    */
-  public calculateFinancialStats(contract: { total_amount: number; kit_id?: number; invoices: any[] }) {
+  public calculateFinancialStats(contract: {total_amount: number; kit_id?: number; invoices: Array<{
+    id: number; kit_id?: number; invoice_number: string; total_amount: number; status: string;
+    bad_debt_amount?: number; payments?: Array<{kit_id?: number; status: string; amount: number}>;
+  }>}, receipt?: { amount: number; count: number }) {
     let billed = 0;
     let received = 0;
     let outstanding = 0;
@@ -607,7 +647,9 @@ export class ContractService {
     return {
       invoicedAmount: billed / 100,
       uninvoicedAmount: remaining / 100,
-      paidAmount: received / 100,
+      paidAmount: receipt?.amount ?? received / 100,
+      invoicePaidAmount: received / 100,
+      receiptCount: receipt?.count ?? 0,
       unpaidAmount: outstanding / 100,
       overpaidAmount: excess / 100,
       badDebtAmount: writtenOff / 100,
@@ -675,7 +717,7 @@ export class ContractService {
 
     return {
       ...this.formatContractResponse(contract),
-      ...this.calculateFinancialStats(contract),
+      ...this.calculateFinancialStats(contract, (await this.receiptsFor([contract])).get(contract.id)),
       invoice_plans: invoicePlans,
       contractTimeline,
       relations,
@@ -690,6 +732,7 @@ export class ContractService {
     updateContractDto: UpdateContractDto,
     kitId?: number
   ): Promise<any | null> {
+    if (!kitId) throw new Error('请选择当前套账');
     const whereCondition: any = { id };
     if (kitId) {
       whereCondition.kit_id = kitId;
@@ -704,7 +747,21 @@ export class ContractService {
     }
 
     // 处理日期字段
-    const updateData = { ...updateContractDto };
+    if (updateContractDto.customer_id !== undefined && updateContractDto.customer_id !== contract.customer_id) {
+      if (!updateContractDto.customer_id || !await this.customerRepository.countBy({id: updateContractDto.customer_id, kit_id: kitId})) {
+        throw new Error('客户不属于当前套账');
+      }
+      if (contract.previous_contract_id || await this.contractRepository.countBy({previous_contract_id: id, kit_id: kitId})) {
+        throw new Error('续签链中的合同不能直接更换客户');
+      }
+    }
+    if (updateContractDto.previous_contract_id !== undefined &&
+        (updateContractDto.previous_contract_id ?? null) !== (contract.previous_contract_id ?? null)) {
+      throw new Error('请通过创建续签合同关联旧合同');
+    }
+    await this.validateCategory(updateContractDto.business_category_id,kitId);
+    const updateData: UpdateContractDto = this.contractFields(updateContractDto);
+    if (updateContractDto.status !== undefined) updateData.status = updateContractDto.status;
     if (updateData.start_date) {
       updateData.start_date = DateUtil.parseDate(updateData.start_date) as any;
     }
@@ -744,6 +801,7 @@ export class ContractService {
    * 删除合同
    */
   async deleteContract(id: number, kitId?: number): Promise<boolean> {
+    if (!kitId) throw new Error('请选择当前套账');
     const whereCondition: any = { id };
     if (kitId) {
       whereCondition.kit_id = kitId;
@@ -792,7 +850,7 @@ export class ContractService {
           state => `SUM(CASE WHEN (${lifecycle}) = '${state}' THEN 1 ELSE 0 END) as ${state}`
         ),
         "SUM(CASE WHEN contract.status = 'draft' THEN 1 ELSE 0 END) as draft",
-        "SUM(CASE WHEN contract.status IN ('active', 'completed') THEN contract.total_amount ELSE 0 END) as totalAmount",
+        "SUM(CASE WHEN contract.status NOT IN ('draft','cancelled') THEN contract.total_amount ELSE 0 END) as totalAmount",
       ]);
 
     if (kitId) {
@@ -1046,6 +1104,7 @@ export class ContractService {
     categoryId: number | null,
     kitId: number
   ): Promise<{ updated: number }> {
+    await this.validateCategory(categoryId,kitId);
     const result = await this.contractRepository
       .createQueryBuilder()
       .update()

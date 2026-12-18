@@ -52,7 +52,7 @@
         <el-table-column label="到期日 / 提醒日" width="148">
           <template #default="{ row }">
             <div class="subscription-number">{{ row.current_expiry_date?.slice(0, 10) || '—' }}</div>
-            <div class="ledger-secondary subscription-number">提醒：{{ row.next_reminder_start_date?.slice(0, 10) || '—' }}</div>
+            <div class="ledger-secondary subscription-number">{{ row.reminder_mode === 'none' ? '不提醒' : `${row.reminder_mode === 'once' ? '单次' : '每天'}：${row.next_reminder_start_date || '—'}` }}</div>
           </template>
         </el-table-column>
         <el-table-column label="费用（元）" width="118" align="right">
@@ -129,22 +129,9 @@
         <el-form-item label="服务商">
           <el-input v-model="form.provider" placeholder="请输入服务商" />
         </el-form-item>
-        <el-form-item label="当前到期日">
-          <el-date-picker v-model="form.current_expiry_date" value-format="YYYY-MM-DD" type="date" style="width: 100%" />
-        </el-form-item>
-        <el-form-item label="续费周期">
-          <el-input-number v-model="form.renewal_period_value" aria-label="续费周期数值" :min="1" style="width: 48%" />
-          <el-select v-model="form.renewal_period_unit" aria-label="续费周期单位" style="width: 48%; margin-left: 4%">
-            <el-option label="天" value="day" />
-            <el-option label="月" value="month" />
-            <el-option label="年" value="year" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="提醒开始日">
-          <el-date-picker v-model="form.next_reminder_start_date" value-format="YYYY-MM-DD" type="date" style="width: 100%" />
-        </el-form-item>
-        <el-form-item label="提前提醒天数">
-          <el-input-number v-model="form.remind_days_before" :min="0" style="width: 100%" />
+        <ScheduleFields :form="form" />
+        <el-form-item label="续费入口">
+          <el-input v-model="form.renewal_url" placeholder="续费网址或办理方式" />
         </el-form-item>
         <el-form-item label="主负责人">
           <el-input v-model="form.owner_name" placeholder="请输入主负责人姓名" />
@@ -194,7 +181,8 @@ import { ref, reactive, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useSubscriptionStore } from '@/stores/subscription'
-import type { CreateSubscriptionDto, Subscription } from '@/api/types'
+import type { CreateSubscriptionDto, Subscription } from '@/api/subscription'
+import ScheduleFields from './ScheduleFields.vue'
 
 const router = useRouter()
 const store = useSubscriptionStore()
@@ -207,25 +195,27 @@ const formRef = ref()
 
 type SubscriptionForm = Omit<CreateSubscriptionDto, 'type_id'> & { type_id?: number }
 
-const form = reactive<SubscriptionForm>({
+const defaultForm = (): SubscriptionForm => ({
   type_id: undefined,
   name: '',
   subject: '',
+  provider: null,
+  renewal_url: null,
   start_date: null,
   current_expiry_date: '',
   next_reminder_start_date: null,
   renewal_period_value: 1,
   renewal_period_unit: 'month',
   remind_days_before: 30,
+  remind_days_after: 0,
   reminder_mode: 'daily',
   owner_name: null,
-  owner_user_id: null,
-  cc_user_ids: null,
   cc_names: null,
   fee: null,
   notes: null,
   status: 'active'
 })
+const form = reactive(defaultForm())
 
 const rules = {
   name: [{ required: true, message: '请输入事项名称', trigger: 'blur' }],
@@ -260,39 +250,23 @@ const handleCurrentChange = (page: number) => {
   store.fetchSubscriptions(searchForm)
 }
 
-const resetForm = () => {
-  Object.assign(form, {
-    type_id: undefined,
-    name: '',
-    subject: '',
-    provider: null,
-    start_date: null,
-    current_expiry_date: '',
-    next_reminder_start_date: null,
-    renewal_period_value: 1,
-    renewal_period_unit: 'month',
-    remind_days_before: 30,
-    owner_name: null,
-    owner_user_id: null,
-    cc_user_ids: null,
-    cc_names: null,
-    fee: null,
-    notes: null,
-    status: 'active'
-  })
-}
-
 const showCreateDialog = () => {
   isEditing.value = false
   editingSubscriptionId.value = null
-  resetForm()
+  Object.assign(form, defaultForm())
   dialogVisible.value = true
 }
+
+const originalExpiry = ref<string | null>(null)
 
 const showEditDialog = (row: Subscription) => {
   isEditing.value = true
   editingSubscriptionId.value = row.id
-  Object.assign(form, { ...row })
+  originalExpiry.value = row.current_expiry_date ?? null
+  const defaults = defaultForm()
+  for (const key of Object.keys(defaults) as (keyof SubscriptionForm)[]) {
+    Object.assign(form, { [key]: row[key] ?? defaults[key] })
+  }
   dialogVisible.value = true
 }
 
@@ -301,7 +275,7 @@ const submitForm = async () => {
     ElMessage.error('订阅起始日期不能晚于当前到期日')
     return
   }
-  await formRef.value.validate()
+  if (!await formRef.value.validate().catch(() => false) || formSubmitting.value) return
   if (form.type_id === undefined) return
   formSubmitting.value = true
   
@@ -311,7 +285,7 @@ const submitForm = async () => {
       if (!editingSubscriptionId.value) {
         throw new Error('缺少正在编辑的订阅ID')
       }
-      response = await store.updateSubscription(editingSubscriptionId.value, { ...form })
+      response = await store.updateSubscription(editingSubscriptionId.value, { ...form, previous_expiry_date: originalExpiry.value })
     } else {
       response = await store.createSubscription({ ...form, type_id: form.type_id })
     }

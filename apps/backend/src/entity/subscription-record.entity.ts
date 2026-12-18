@@ -40,13 +40,13 @@ export class SubscriptionRecord {
   renewal_url: string | null;
 
   @Column({ name: 'current_expiry_date', type: 'date', nullable: true, comment: '当前到期日' })
-  current_expiry_date: Date | null;
+  current_expiry_date: string | null;
 
   @Column({ name: 'start_date', type: 'date', nullable: true, comment: '订阅起始日期' })
-  start_date: Date | null;
+  start_date: string | null;
 
   @Column({ name: 'next_reminder_start_date', type: 'date', nullable: true, comment: '下次提醒开始日' })
-  next_reminder_start_date: Date | null;
+  next_reminder_start_date: string | null;
 
   @Column({ name: 'renewal_period_value', type: 'int', nullable: true, comment: '续费周期数值' })
   renewal_period_value: number | null;
@@ -66,11 +66,14 @@ export class SubscriptionRecord {
   @Column({
     name: 'reminder_mode',
     type: 'enum',
-    enum: ['once', 'daily'],
+    enum: ['once', 'daily', 'none'],
     default: 'daily',
     comment: '提醒方式',
   })
-  reminder_mode: 'once' | 'daily';
+  reminder_mode: 'once' | 'daily' | 'none';
+
+  @Column({ type: 'int', default: 0, comment: '到期次日起再提醒天数' })
+  remind_days_after: number;
 
   @Column({ name: 'owner_name', length: 100, nullable: true, comment: '主负责人名称（非系统用户）' })
   owner_name: string | null;

@@ -1,119 +1,110 @@
 import apiClient from './config'
-import type {
-  ApiResponse,
-  PaginationQuery,
-  PaginationResult,
-  Reconciliation,
-  ReconciliationStats,
-  PendingInvoice,
-  ManualReconcileDto,
-  HandleDifferenceDto,
-  ApproveReconciliationDto,
-} from './types'
+import type { ApiResponse, PaymentCheckStatus, Reconciliation } from './types'
 
+export interface CheckStats {
+  total: number
+  checked: number
+  pending: number
+  unchecked: number
+  thisYear: number
+}
+
+export interface InvoiceShare {
+  id: number
+  payment_date: string
+  reference_number?: string
+  amount: number
+  check_status: PaymentCheckStatus
+}
+
+export interface CheckLink {
+  contract_id: number
+  contract_number: string
+  title: string
+  invoice_id: number | null
+  invoice_number: string | null
+  total_amount: number
+  bad_debt_amount: number
+  amount: number
+  received?: number
+  checked?: number
+  receipts?: InvoiceShare[]
+}
+
+export interface CheckRow extends InvoiceShare {
+  revision: number
+  payment_method: string
+  payer_name: string | null
+  notes: string | null
+  links: CheckLink[]
+  check_id: number | null
+  submitted_by: number | null
+  submitter: string | null
+  reviewed_by: number | null
+  reviewer: string | null
+  check_notes: string | null
+  review_notes: string | null
+}
+
+export interface CheckPage {
+  items: CheckRow[]
+  total: number
+  requiresApproval: boolean
+  canApprove: boolean
+  approvers: string[]
+}
+
+export interface CheckHistoryItem {
+  id: number
+  amount: number
+  payment_date: string | null
+  reference_number: string | null
+  status: Exclude<PaymentCheckStatus, 'unchecked'>
+  submitted_by: number | null
+  submitter: string | null
+  submitted_at: string
+  notes: string | null
+  reviewed_by: number | null
+  reviewer: string | null
+  reviewed_at: string | null
+  review_notes: string | null
+  revoked_by: number | null
+  revoker: string | null
+  revoked_at: string | null
+  revoke_reason: string | null
+  legacy_reconciliation_id: number | null
+}
+
+const base = '/reconciliations'
 export const reconciliationApi = {
-  /**
-   * 自动对账（单个发票）
-   */
-  autoReconcile(invoiceId: number): Promise<ApiResponse<Reconciliation>> {
-    return apiClient
-      .post(`/reconciliations/auto/${invoiceId}`)
-      .then(res => res.data)
+  listChecks(params: {
+    page?: number; pageSize?: number; keyword?: string; status?: string
+    approval?: string; method?: string; paymentId?: number
+  }): Promise<ApiResponse<CheckPage>> {
+    return apiClient.get(`${base}/checks/list`, { params }).then(res => res.data)
   },
-
-  /**
-   * 批量自动对账
-   */
-  batchAutoReconcile(invoiceIds: number[]): Promise<ApiResponse<Reconciliation[]>> {
-    return apiClient
-      .post('/reconciliations/batch-auto', { invoiceIds })
-      .then(res => res.data)
+  getStats(): Promise<ApiResponse<CheckStats>> {
+    return apiClient.get(`${base}/stats/summary`).then(res => res.data)
   },
-
-  /**
-   * 手动对账
-   */
-  manualReconcile(data: ManualReconcileDto): Promise<ApiResponse<Reconciliation>> {
-    return apiClient
-      .post('/reconciliations/manual', data)
-      .then(res => res.data)
+  getHistory(id: number): Promise<ApiResponse<CheckHistoryItem[]>> {
+    return apiClient.get(`${base}/checks/${id}/history`).then(res => res.data)
   },
-
-  /**
-   * 获取对账记录列表
-   */
-  getReconciliations(
-    params?: PaginationQuery & {
-      pageSize?: number
-      status?: string
-      approvalStatus?: string
-      invoiceId?: number
-      startDate?: string
-      endDate?: string
-    }
-  ): Promise<ApiResponse<PaginationResult<Reconciliation>>> {
-    return apiClient
-      .get('/reconciliations', { params })
-      .then(res => res.data)
+  submitChecks(items: { paymentId: number; revision: number }[], notes: string): Promise<ApiResponse<{
+    count: number; status: 'pending' | 'exempt'
+  }>> {
+    return apiClient.post(`${base}/checks`, { items, notes }).then(res => res.data)
   },
-
-  /**
-   * 获取对账记录详情
-   */
+  reviewCheck(id: number, data: { approved: boolean; revision: number; notes: string }): Promise<ApiResponse<{
+    status: 'approved' | 'rejected'
+  }>> {
+    return apiClient.put(`${base}/checks/${id}/review`, data).then(res => res.data)
+  },
+  getReconciliations(params: { page: number; pageSize: number }): Promise<ApiResponse<{
+    items: Reconciliation[]; total: number
+  }>> {
+    return apiClient.get(base, { params }).then(res => res.data)
+  },
   getReconciliationById(id: number): Promise<ApiResponse<Reconciliation>> {
-    return apiClient
-      .get(`/reconciliations/${id}`)
-      .then(res => res.data)
-  },
-
-  /**
-   * 删除对账记录
-   */
-  deleteReconciliation(id: number): Promise<ApiResponse<void>> {
-    return apiClient
-      .delete(`/reconciliations/${id}`)
-      .then(res => res.data)
-  },
-
-  /**
-   * 处理差异
-   */
-  handleDifference(
-    id: number,
-    data: HandleDifferenceDto
-  ): Promise<ApiResponse<Reconciliation>> {
-    return apiClient
-      .put(`/reconciliations/${id}/handle-difference`, data)
-      .then(res => res.data)
-  },
-
-  /**
-   * 审批对账记录
-   */
-  approveReconciliation(
-    id: number,
-    data: ApproveReconciliationDto
-  ): Promise<ApiResponse<Reconciliation>> {
-    return apiClient
-      .put(`/reconciliations/${id}/approve`, data)
-      .then(res => res.data)
-  },
-
-  /**
-   * 获取对账统计
-   */
-  getStats(): Promise<ApiResponse<ReconciliationStats>> {
-    return apiClient
-      .get('/reconciliations/stats/summary')
-      .then(res => res.data)
-  },
-
-  /**
-   * 获取待对账发票列表
-   */
-  getPendingInvoices(): Promise<ApiResponse<PendingInvoice[]>> {
-    return apiClient
-      .get('/reconciliations/pending-invoices')
-      .then(res => res.data)
+    return apiClient.get(`${base}/${id}`).then(res => res.data)
   },
 }

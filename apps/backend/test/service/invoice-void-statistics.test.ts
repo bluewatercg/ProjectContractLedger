@@ -1,7 +1,6 @@
 import { DataSource, EntitySchema } from 'typeorm';
 import { Invoice } from '../../src/entity/invoice.entity';
 import { Payment } from '../../src/entity/payment.entity';
-import { Reconciliation } from '../../src/entity/reconciliation.entity';
 import { PaymentService } from '../../src/service/payment.service';
 import { ReconciliationService } from '../../src/service/reconciliation.service';
 import { BadDebtService } from '../../src/service/bad-debt.service';
@@ -9,6 +8,7 @@ import { BadDebtService } from '../../src/service/bad-debt.service';
 const invoiceSchema = new EntitySchema<Invoice>({
   name: 'Invoice',
   target: Invoice,
+  tableName: 'invoices',
   columns: {
     id: { type: Number, primary: true },
     kit_id: { type: Number },
@@ -25,6 +25,8 @@ const paymentSchema = new EntitySchema<Payment>({
     kit_id: { type: Number },
     invoice_id: { type: Number },
     status: { type: String },
+    check_status: { type: String, default: 'unchecked' },
+    payment_date: { type: Date, nullable: true },
     amount: { type: Number },
     payment_method: { type: String },
   },
@@ -36,25 +38,6 @@ const paymentSchema = new EntitySchema<Payment>({
     },
   },
 });
-const reconciliationSchema = new EntitySchema<Reconciliation>({
-  name: 'Reconciliation',
-  target: Reconciliation,
-  columns: {
-    id: { type: Number, primary: true },
-    kit_id: { type: Number },
-    invoice_id: { type: Number },
-    status: { type: String },
-    difference_amount: { type: Number },
-  },
-  relations: {
-    invoice: {
-      type: 'many-to-one',
-      target: 'Invoice',
-      joinColumn: { name: 'invoice_id' },
-    },
-  },
-});
-
 describe('effective statistics exclude void history and other kits', () => {
   let db: DataSource;
   beforeAll(async () => {
@@ -62,7 +45,7 @@ describe('effective statistics exclude void history and other kits', () => {
       type: 'sqlite',
       database: ':memory:',
       synchronize: true,
-      entities: [invoiceSchema, paymentSchema, reconciliationSchema],
+      entities: [invoiceSchema, paymentSchema],
     });
     await db.initialize();
     await db.getRepository(Invoice).save([
@@ -88,6 +71,7 @@ describe('effective statistics exclude void history and other kits', () => {
         kit_id: 1,
         invoice_id: 1,
         status: 'completed',
+        check_status: 'approved',
         amount: 100,
         payment_method: 'cash',
       },
@@ -116,29 +100,6 @@ describe('effective statistics exclude void history and other kits', () => {
         payment_method: 'cash',
       },
     ]);
-    await db.getRepository(Reconciliation).save([
-      {
-        id: 1,
-        kit_id: 1,
-        invoice_id: 1,
-        status: 'unmatched',
-        difference_amount: 100,
-      },
-      {
-        id: 2,
-        kit_id: 1,
-        invoice_id: 2,
-        status: 'unmatched',
-        difference_amount: 900,
-      },
-      {
-        id: 3,
-        kit_id: 2,
-        invoice_id: 3,
-        status: 'unmatched',
-        difference_amount: 800,
-      },
-    ]);
   });
   afterAll(async () => {
     await db?.destroy();
@@ -155,12 +116,15 @@ describe('effective statistics exclude void history and other kits', () => {
     expect(stats.failed).toBe(1);
   });
 
-  it('excludes void reconciliation differences and counts', async () => {
+  it('counts completed receipts once, excluding void, failed and foreign rows', async () => {
     const service = new ReconciliationService();
-    service.reconciliationRepository = db.getRepository(Reconciliation);
+    service.paymentRepository = db.getRepository(Payment);
     expect(await service.getReconciliationStats(1)).toEqual({
       total: 1,
-      byStatus: [{ status: 'unmatched', count: 1, totalDifference: 100 }],
+      checked: 1,
+      pending: 0,
+      unchecked: 0,
+      thisYear: 0,
     });
   });
 

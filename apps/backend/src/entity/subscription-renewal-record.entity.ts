@@ -25,10 +25,25 @@ export class SubscriptionRenewalRecord {
   kit_id: number;
 
   @Column({ name: 'renewal_date', type: 'date', nullable: true, comment: '续费日期' })
-  renewal_date: Date | null;
+  renewal_date: string | null;
+
+  @Column({ type: 'date', nullable: true })
+  previous_expiry_date: string | null;
+
+  @Column({ type: 'date', nullable: true })
+  new_expiry_date: string | null;
+
+  @Column({ type: 'int', nullable: true })
+  renewal_period_value: number | null;
+
+  @Column({ type: 'enum', enum: ['day', 'month', 'year'], nullable: true })
+  renewal_period_unit: 'day' | 'month' | 'year' | null;
+
+  @Column({ type: 'int', default: 0 })
+  remind_days_after: number;
 
   @Column({ name: 'next_reminder_date', type: 'date', nullable: true, comment: '下次提醒时间（开始提醒日期）' })
-  next_reminder_date: Date | null;
+  next_reminder_date: string | null;
 
   @Column({ name: 'remind_days_before', type: 'int', default: 0, comment: '提前几天提醒（业务说明字段）' })
   remind_days_before: number;
@@ -36,11 +51,11 @@ export class SubscriptionRenewalRecord {
   @Column({
     name: 'reminder_mode',
     type: 'enum',
-    enum: ['daily', 'once'],
+    enum: ['daily', 'once', 'none'],
     default: 'daily',
-    comment: '提醒方式：daily-每日提醒，once-只提醒一次',
+    comment: '登记时的提醒方式',
   })
-  reminder_mode: 'daily' | 'once';
+  reminder_mode: 'daily' | 'once' | 'none';
 
   @Column({ type: 'decimal', precision: 10, scale: 2, nullable: true, comment: '费用' })
   fee: number | null;

@@ -12,20 +12,6 @@
         label-width="100px"
         v-loading="loading"
       >
-        <!-- 套账选择 -->
-        <el-form-item label="所属套账" prop="kitId" v-if="kitStore.kits.length > 1">
-          <KitSelect
-            v-model="form.kitId"
-            :disabled="isEdit"
-            placeholder="请选择套账"
-            style="width: 100%"
-          />
-          <div class="form-tip" v-if="!isEdit">
-            <el-icon><InfoFilled /></el-icon>
-            <span>选择此客户归属的套账，创建后不可修改</span>
-          </div>
-        </el-form-item>
-
         <el-form-item label="客户名称" prop="name">
           <el-input v-model="form.name" placeholder="请输入客户名称" />
         </el-form-item>
@@ -87,15 +73,11 @@
 import { ref, reactive, onMounted, computed } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
-import { InfoFilled } from '@element-plus/icons-vue'
 import { customerApi } from '@/api'
-import { useKitStore } from '@/stores/kit'
-import KitSelect from '@/components/KitSelect.vue'
 import type { CreateCustomerDto, UpdateCustomerDto } from '@/api/types'
 
 const router = useRouter()
 const route = useRoute()
-const kitStore = useKitStore()
 
 // 表单引用
 const formRef = ref<FormInstance>()
@@ -109,7 +91,7 @@ const isEdit = computed(() => !!route.params.id)
 const customerId = computed(() => Number(route.params.id))
 
 // 表单数据
-const form = reactive<CreateCustomerDto & { kitId?: number }>({
+const form = reactive<CreateCustomerDto>({
   name: '',
   contact_person: '',
   phone: '',
@@ -119,7 +101,6 @@ const form = reactive<CreateCustomerDto & { kitId?: number }>({
   bank_account: '',
   bank_name: '',
   notes: '',
-  kitId: kitStore.currentKitId || undefined
 })
 
 // 验证规则
@@ -130,9 +111,6 @@ const rules: FormRules = {
   email: [
     { type: 'email', message: '请输入正确的邮箱地址', trigger: 'blur' }
   ],
-  kitId: [
-    { required: true, message: '请选择套账', trigger: 'change' }
-  ]
 }
 
 // 获取客户详情（编辑模式）
@@ -141,12 +119,13 @@ const fetchCustomer = async () => {
   
   try {
     loading.value = true
-    const response = await customerApi.getCustomerById(customerId.value, {
-      viewAll: kitStore.viewAllKits,
-    })
+    const response = await customerApi.getCustomerById(customerId.value)
     
     if (response.success && response.data) {
-      Object.assign(form, response.data)
+      const customer = response.data
+      for (const key of Object.keys(form) as (keyof CreateCustomerDto)[]) {
+        Object.assign(form, { [key]: customer[key] ?? '' })
+      }
     }
   } catch (error) {
     console.error('Failed to fetch customer:', error)
@@ -166,9 +145,7 @@ const handleSubmit = async () => {
     
     let response
     if (isEdit.value) {
-      response = await customerApi.updateCustomer(customerId.value, form as UpdateCustomerDto, {
-        viewAll: kitStore.viewAllKits,
-      })
+      response = await customerApi.updateCustomer(customerId.value, form as UpdateCustomerDto)
     } else {
       response = await customerApi.createCustomer(form)
     }

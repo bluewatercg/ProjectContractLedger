@@ -1,12 +1,13 @@
 import { DataSource, EntitySchema } from 'typeorm';
 import { ContractInvoicePlan } from '../../src/entity/contract-invoice-plan.entity';
 import { Invoice } from '../../src/entity/invoice.entity';
+import { PaymentAllocation } from '../../src/entity/payment-allocation.entity';
 import { Payment } from '../../src/entity/payment.entity';
 import { ReminderItem, ReminderService } from '../../src/service/reminder.service';
 import { WecomService } from '../../src/service/wecom.service';
 
 const invoiceSchema = new EntitySchema<Invoice>({
-  name: 'Invoice',
+  name: 'Invoice', tableName: 'invoices',
   target: Invoice,
   columns: {
     id: { type: Number, primary: true },
@@ -27,7 +28,7 @@ const paymentSchema = new EntitySchema<Payment>({
   columns: {
     id: { type: Number, primary: true },
     kit_id: { type: Number },
-    invoice_id: { type: Number },
+    invoice_id: { type: Number, nullable: true },
     amount: { type: 'decimal' },
     status: { type: String },
   },
@@ -54,11 +55,18 @@ it('reports actual receipts and open invoices separately from the renewal amount
     type: 'sqlite',
     database: ':memory:',
     synchronize: true,
-    entities: [invoiceSchema, paymentSchema, planSchema],
+    entities: [invoiceSchema, paymentSchema, planSchema, new EntitySchema<PaymentAllocation>({
+      name: 'PaymentAllocation', target: PaymentAllocation,
+      columns: {
+        id: { type: Number, primary: true }, kit_id: { type: Number },
+        payment_id: { type: Number }, contract_id: { type: Number }, amount: { type: 'decimal' },
+      },
+    })],
   }).initialize();
 
   try {
     const reminders = new ReminderService();
+    reminders.paymentRepository = db.getRepository(Payment);
     reminders.invoicePlanRepository = db.getRepository(ContractInvoicePlan);
     reminders.invoiceRepository = db.getRepository(Invoice);
     await reminders.invoiceRepository.insert([
@@ -81,6 +89,20 @@ it('reports actual receipts and open invoices separately from the renewal amount
       { id: 7, kit_id: 1, invoice_id: 5, amount: 43000, status: 'completed' },
       { id: 8, kit_id: 1, invoice_id: 7, amount: 43000, status: 'completed' },
       { id: 9, kit_id: 1, invoice_id: 8, amount: 34400, status: 'completed' },
+    ]);
+    await reminders.paymentRepository.insert({ id: 10, kit_id: 1, invoice_id: null, amount: 1000, status: 'completed' });
+    await db.getRepository(PaymentAllocation).insert([
+      { id: 1, kit_id: 1, contract_id: 1, payment_id: 1, amount: 10000 },
+      { id: 2, kit_id: 1, contract_id: 1, payment_id: 1, amount: 10000 },
+      { id: 3, kit_id: 1, contract_id: 1, payment_id: 2, amount: 23000 },
+      { id: 4, kit_id: 1, contract_id: 1, payment_id: 3, amount: 43000 },
+      { id: 5, kit_id: 1, contract_id: 1, payment_id: 5, amount: 200 },
+      { id: 6, kit_id: 1, contract_id: 1, payment_id: 6, amount: 43000 },
+      { id: 7, kit_id: 1, contract_id: 2, payment_id: 7, amount: 43000 },
+      { id: 8, kit_id: 1, contract_id: 5, payment_id: 8, amount: 43000 },
+      { id: 9, kit_id: 1, contract_id: 5, payment_id: 9, amount: 34400 },
+      { id: 10, kit_id: 1, contract_id: 1, payment_id: 10, amount: 400.01 },
+      { id: 11, kit_id: 1, contract_id: 3, payment_id: 10, amount: 99.99 },
     ]);
     await reminders.invoicePlanRepository.insert([
       { id: 1, kit_id: 1, contract_id: 5, planned_amount: 43000, actual_invoiced_amount: 43000, status: 'invoiced' },
@@ -105,8 +127,10 @@ it('reports actual receipts and open invoices separately from the renewal amount
       priority: 'low',
       amount,
     }));
+    const progress = await reminders.getRenewalCollectionProgress(1, items.map(item => item.id));
+    for (const item of items) item.progress = progress.get(item.id);
     jest.spyOn(reminders, 'getAllReminders').mockResolvedValue({
-      total: items.length,
+      total: items.length, counts: { all: items.length }, page: 1, limit: items.length, totalPages: 1,
       high: 0,
       medium: 0,
       low: items.length,
@@ -134,12 +158,12 @@ it('reports actual receipts and open invoices separately from the renewal amount
     const [[markdown]] = send.mock.calls;
     const renewalLines = markdown.split('\n').filter(line => line.startsWith('- CT-'));
     expect(renewalLines).toEqual([
-      '- CT-1 | 测试客户 | 合同总额 ¥86,000.00 | 已收2笔，待收1张发票（¥43,000.00） | 剩余29天',
-      '- CT-2 | 测试客户 | 合同总额 ¥86,000.00 | 已收1笔，待开票 ¥43,000.00 | 剩余29天',
-      '- CT-3 | 测试客户 | 合同总额 ¥500.00 | 剩余29天',
-      '- CT-4 | 测试客户 | 合同总额 ¥1.01 | 已收0笔，待收1张发票（¥0.01） | 剩余29天',
-      '- CT-5 | 测试客户 | 合同总额 ¥86,000.00 | 已收2笔，待开票1期（¥8,600.00） | 剩余29天',
-      '- CT-6 | 测试客户 | 合同总额 ¥500.00 | 已收0笔，待开票1期（¥500.00） | 剩余29天',
+      '- CT-1 | 测试客户 | 合同总额 ¥86,000.00 | 实际到账3笔（¥43,400.01），发票待收1张（¥43,000.00） | 剩余29天',
+      '- CT-2 | 测试客户 | 合同总额 ¥86,000.00 | 实际到账1笔（¥43,000.00），发票待收0张（¥0.00），待开票 ¥43,000.00 | 剩余29天',
+      '- CT-3 | 测试客户 | 合同总额 ¥500.00 | 实际到账1笔（¥99.99），发票待收0张（¥0.00），待开票 ¥500.00 | 剩余29天',
+      '- CT-4 | 测试客户 | 合同总额 ¥1.01 | 实际到账0笔（¥0.00），发票待收1张（¥0.01） | 剩余29天',
+      '- CT-5 | 测试客户 | 合同总额 ¥86,000.00 | 实际到账2笔（¥77,400.00），发票待收0张（¥0.00），待开票1期（¥8,600.00） | 剩余29天',
+      '- CT-6 | 测试客户 | 合同总额 ¥500.00 | 实际到账0笔（¥0.00），发票待收0张（¥0.00），待开票1期（¥500.00） | 剩余29天',
     ]);
   } finally {
     await db.destroy();

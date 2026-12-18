@@ -1,233 +1,86 @@
-import {
-    Controller,
-    Get,
-    Post,
-    Put,
-    Del,
-    Body,
-    Param,
-    Inject,
-} from '@midwayjs/decorator';
-import { ApiTags, ApiOperation } from '@midwayjs/swagger';
-import { KitService } from '../service/kit.service';
+import { Controller, Get, Post, Put, Del, Body, Param, Inject } from '@midwayjs/decorator';
+import { Context } from '@midwayjs/koa';
+import { ApiTags, ApiBearerAuth } from '@midwayjs/swagger';
+import { KitInput, KitService } from '../service/kit.service';
 import { ApiResponse } from '../interface';
 
-@ApiTags('kits')
+function positiveId(value: number) {
+  const id = Number(value);
+  if (!Number.isSafeInteger(id) || id <= 0) throw new Error('编号无效');
+  return id;
+}
+
+@ApiTags(['套账管理'])
+@ApiBearerAuth()
 @Controller('/api/v1/kits')
 export class KitController {
-    @Inject()
-    kitService: KitService;
+  @Inject()
+  kitService: KitService;
 
-    @ApiOperation({ summary: '获取所有套装列表' })
-    @Get('/')
-    async getAllKits(): Promise<ApiResponse> {
-        try {
-            const kits = await this.kitService.getAllKits();
-            return {
-                success: true,
-                data: kits,
-            };
-        } catch (error) {
-            return {
-                success: false,
-                message: error.message || '获取套装列表失败',
-            };
-        }
+  @Inject()
+  ctx: Context;
+
+  private async manage(action: () => Promise<unknown>, self?: number): Promise<ApiResponse> {
+    const actor = this.ctx.state?.user?.id;
+    try {
+      if (!actor || (actor !== self && !(await this.kitService.isAdmin(actor)))) {
+        this.ctx.status = 403;
+        return { success: false, code: 403, message: '仅管理员可管理套账和用户授权' };
+      }
+      const data = await action();
+      if (!data) return { success: false, code: 404, message: '套账不存在' };
+      return { success: true, data };
+    } catch (error) {
+      const message = error.code === 'ER_DUP_ENTRY' ? '套账编码已存在' : error.query ? '套账操作失败' : error.message;
+      return { success: false, code: 400, message };
     }
+  }
 
-    @ApiOperation({ summary: '根据ID获取套装' })
-    @Get('/:id')
-    async getKitById(@Param('id') id: number): Promise<ApiResponse> {
-        try {
-            const kit = await this.kitService.getKitById(id);
-            if (!kit) {
-                return {
-                    success: false,
-                    message: '套装不存在',
-                };
-            }
-            return {
-                success: true,
-                data: kit,
-            };
-        } catch (error) {
-            return {
-                success: false,
-                message: error.message || '获取套装失败',
-            };
-        }
-    }
+  @Get('/')
+  async getAllKits() {
+    return this.manage(() => this.kitService.getAllKits());
+  }
 
-    @ApiOperation({ summary: '创建套装' })
-    @Post('/')
-    async createKit(
-        @Body() body: { name: string; code: string; description?: string }
-    ): Promise<ApiResponse> {
-        try {
-            // 检查code是否已存在
-            const existing = await this.kitService.getKitByCode(body.code);
-            if (existing) {
-                return {
-                    success: false,
-                    message: '套装编码已存在',
-                };
-            }
+  @Get('/:id')
+  async getKitById(@Param('id') id: number) {
+    return this.manage(() => this.kitService.getKitById(positiveId(id)));
+  }
 
-            const kit = await this.kitService.createKit(body);
-            return {
-                success: true,
-                data: kit,
-                message: '套装创建成功',
-            };
-        } catch (error) {
-            return {
-                success: false,
-                message: error.message || '创建套装失败',
-            };
-        }
-    }
+  @Post('/')
+  async createKit(@Body() body: KitInput) {
+    return this.manage(() => this.kitService.createKit(body));
+  }
 
-    @ApiOperation({ summary: '更新套装' })
-    @Put('/:id')
-    async updateKit(
-        @Param('id') id: number,
-        @Body() body: { name?: string; description?: string; status?: string }
-    ): Promise<ApiResponse> {
-        try {
-            const kit = await this.kitService.updateKit(id, body);
-            if (!kit) {
-                return {
-                    success: false,
-                    message: '套装不存在',
-                };
-            }
-            return {
-                success: true,
-                data: kit,
-                message: '套装更新成功',
-            };
-        } catch (error) {
-            return {
-                success: false,
-                message: error.message || '更新套装失败',
-            };
-        }
-    }
+  @Put('/:id')
+  async updateKit(@Param('id') id: number, @Body() body: KitInput) {
+    return this.manage(() => this.kitService.updateKit(positiveId(id), body));
+  }
 
-    @ApiOperation({ summary: '删除套装' })
-    @Del('/:id')
-    async deleteKit(@Param('id') id: number): Promise<ApiResponse> {
-        try {
-            const success = await this.kitService.deleteKit(id);
-            if (!success) {
-                return {
-                    success: false,
-                    message: '套装不存在或删除失败',
-                };
-            }
-            return {
-                success: true,
-                message: '套装删除成功',
-            };
-        } catch (error) {
-            return {
-                success: false,
-                message: error.message || '删除套装失败',
-            };
-        }
-    }
+  @Del('/:id')
+  async deleteKit(@Param('id') id: number) {
+    return this.manage(() => this.kitService.updateKit(positiveId(id), { status: 'inactive' }));
+  }
 
-    @ApiOperation({ summary: '获取用户授权的套装列表' })
-    @Get('/user/:userId')
-    async getUserKits(@Param('userId') userId: number): Promise<ApiResponse> {
-        try {
-            const kits = await this.kitService.getKitsByUserId(userId);
-            return {
-                success: true,
-                data: kits,
-            };
-        } catch (error) {
-            return {
-                success: false,
-                message: error.message || '获取用户套装失败',
-            };
-        }
-    }
+  @Get('/user/:userId')
+  async getUserKits(@Param('userId') userId: number) {
+    return this.manage(() => this.kitService.getKitsByUserId(positiveId(userId)), Number(userId));
+  }
 
-    @ApiOperation({ summary: '授权用户访问套装' })
-    @Post('/user/:userId/assign')
-    async assignUserToKit(
-        @Param('userId') userId: number,
-        @Body() body: { kitId: number; isDefault?: boolean }
-    ): Promise<ApiResponse> {
-        try {
-            const userKit = await this.kitService.assignUserToKit(
-                userId,
-                body.kitId,
-                body.isDefault || false
-            );
-            return {
-                success: true,
-                data: userKit,
-                message: '授权成功',
-            };
-        } catch (error) {
-            return {
-                success: false,
-                message: error.message || '授权失败',
-            };
-        }
-    }
+  @Post('/user/:userId/assign')
+  async assignUserToKit(@Param('userId') userId: number,
+    @Body() body: { kitId: number; isDefault?: boolean; can_approve?: boolean }) {
+    return this.manage(() => this.kitService.assignUserToKit(
+      positiveId(userId), positiveId(body.kitId), body.isDefault, body.can_approve
+    ));
+  }
 
-    @ApiOperation({ summary: '移除用户的套装访问权限' })
-    @Del('/user/:userId/kit/:kitId')
-    async removeUserFromKit(
-        @Param('userId') userId: number,
-        @Param('kitId') kitId: number
-    ): Promise<ApiResponse> {
-        try {
-            const success = await this.kitService.removeUserFromKit(userId, kitId);
-            if (!success) {
-                return {
-                    success: false,
-                    message: '移除失败',
-                };
-            }
-            return {
-                success: true,
-                message: '移除成功',
-            };
-        } catch (error) {
-            return {
-                success: false,
-                message: error.message || '移除失败',
-            };
-        }
-    }
+  @Del('/user/:userId/kit/:kitId')
+  async removeUserFromKit(@Param('userId') userId: number, @Param('kitId') kitId: number) {
+    return this.manage(() => this.kitService.removeUserFromKit(positiveId(userId), positiveId(kitId)));
+  }
 
-    @ApiOperation({ summary: '设置用户的默认套装' })
-    @Put('/user/:userId/default/:kitId')
-    async setUserDefaultKit(
-        @Param('userId') userId: number,
-        @Param('kitId') kitId: number
-    ): Promise<ApiResponse> {
-        try {
-            const success = await this.kitService.setUserDefaultKit(userId, kitId);
-            if (!success) {
-                return {
-                    success: false,
-                    message: '设置默认套装失败',
-                };
-            }
-            return {
-                success: true,
-                message: '设置成功',
-            };
-        } catch (error) {
-            return {
-                success: false,
-                message: error.message || '设置失败',
-            };
-        }
-    }
+  @Put('/user/:userId/default/:kitId')
+  async setUserDefaultKit(@Param('userId') userId: number, @Param('kitId') kitId: number) {
+    return this.manage(() => this.kitService.setUserDefaultKit(positiveId(userId), positiveId(kitId)), Number(userId));
+  }
 }

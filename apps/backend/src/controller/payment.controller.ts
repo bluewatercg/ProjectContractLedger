@@ -11,11 +11,10 @@ import {
 } from '@midwayjs/decorator';
 import { Context } from '@midwayjs/koa';
 import { Validate } from '@midwayjs/validate';
-import { OverpaymentError, PaymentService } from '../service/payment.service';
+import { OverpaymentError, PaymentService, ReceiptQuery } from '../service/payment.service';
 import {
   CreatePaymentDto,
   UpdatePaymentDto,
-  PaginationQuery,
   ApiResponse,
 } from '../interface';
 
@@ -36,42 +35,7 @@ export class PaymentController {
     @Body() createPaymentDto: CreatePaymentDto
   ): Promise<ApiResponse> {
     try {
-      const rawBody = (this.ctx.request.body ?? {}) as Record<string, unknown>;
-      const payerCustomerId =
-        rawBody.payer_customer_id != null
-          ? Number(rawBody.payer_customer_id)
-          : null;
-
-      const kitId = this.ctx.state?.kitId;
-      if (!kitId) {
-        return {
-          success: false,
-          message: '请选择套装',
-          code: 400,
-        };
-      }
-
-      // 验证发票属于当前 kit
-      if (createPaymentDto.invoice_id) {
-        const invoice = await this.paymentService.getInvoiceById(
-          createPaymentDto.invoice_id,
-          kitId
-        );
-        if (!invoice || invoice.kit_id !== kitId) {
-          return {
-            success: false,
-            message: '发票不属于当前套装',
-            code: 400,
-          };
-        }
-      }
-
-      // DTO 未声明 payer_customer_id，但 service 通过展开透传到 entity，结构兼容
-      const createDto = {
-        ...createPaymentDto,
-        payer_customer_id: payerCustomerId,
-      } as unknown as CreatePaymentDto;
-      const payment = await this.paymentService.createPayment(createDto, kitId);
+      const payment = await this.paymentService.createPayment(createPaymentDto, this.ctx.state?.kitId);
       return {
         success: true,
         data: payment,
@@ -91,17 +55,10 @@ export class PaymentController {
    */
   @Get('/')
   async getPayments(
-    @Query()
-    query: PaginationQuery & {
-      invoiceId?: number;
-      status?: string;
-      viewAll?: string;
-    }
+    @Query() query: ReceiptQuery
   ): Promise<ApiResponse> {
     try {
-      // 如果 viewAll=true，则不传 kitId（查看全部套账）
-      const kitId =
-        query.viewAll === 'true' ? undefined : this.ctx.state?.kitId;
+      const kitId = this.ctx.state?.kitId;
       const result = await this.paymentService.getPayments(query, kitId);
       return {
         success: true,
@@ -122,12 +79,10 @@ export class PaymentController {
    */
   @Get('/:id')
   async getPaymentById(
-    @Param('id') id: number,
-    @Query('viewAll') viewAll?: string
+    @Param('id') id: number
   ): Promise<ApiResponse> {
     try {
-      const kitId = viewAll === 'true' ? undefined : this.ctx.state?.kitId;
-      const payment = await this.paymentService.getPaymentById(id, kitId);
+      const payment = await this.paymentService.getPaymentById(Number(id), this.ctx.state?.kitId);
       if (!payment) {
         return {
           success: false,
@@ -159,47 +114,8 @@ export class PaymentController {
     @Body() updatePaymentDto: UpdatePaymentDto
   ): Promise<ApiResponse> {
     try {
-      const kitId = this.ctx.state?.kitId;
-      if (!kitId) {
-        return {
-          success: false,
-          message: '请选择套装',
-          code: 400,
-        };
-      }
-
-      // 若更换发票，验证新发票属于当前 kit
-      if (updatePaymentDto.invoice_id) {
-        const invoice = await this.paymentService.getInvoiceById(
-          updatePaymentDto.invoice_id,
-          kitId
-        );
-        if (!invoice || invoice.kit_id !== kitId) {
-          return {
-            success: false,
-            message: '发票不属于当前套装',
-            code: 400,
-          };
-        }
-      }
-
-      const rawBody = (this.ctx.request.body ?? {}) as Record<string, unknown>;
-      const hasPayer = 'payer_customer_id' in rawBody;
-      const payerCustomerId =
-        rawBody.payer_customer_id != null
-          ? Number(rawBody.payer_customer_id)
-          : null;
-
-      const mergedDto = hasPayer
-        ? { ...updatePaymentDto, payer_customer_id: payerCustomerId }
-        : updatePaymentDto;
-
-      // DTO 未声明 payer_customer_id，但 service 通过展开透传到 entity，结构兼容
-      const updateDto = mergedDto as unknown as UpdatePaymentDto;
       const payment = await this.paymentService.updatePayment(
-        id,
-        updateDto,
-        kitId
+        Number(id), updatePaymentDto, this.ctx.state?.kitId, this.ctx.state?.user?.id
       );
       if (!payment) {
         return {
@@ -231,7 +147,7 @@ export class PaymentController {
       const kitId = this.ctx.state?.kitId;
       if (!kitId || !this.ctx.state?.user?.id)
         throw new Error('请登录并选择当前套账');
-      const success = await this.paymentService.deletePayment(id, kitId);
+      const success = await this.paymentService.deletePayment(Number(id), kitId, this.ctx.state.user.id);
       if (!success) {
         return {
           success: false,
@@ -269,20 +185,8 @@ export class PaymentController {
         };
       }
 
-      const invoice = await this.paymentService.getInvoiceById(
-        invoiceId,
-        kitId
-      );
-      if (!invoice || invoice.kit_id !== kitId) {
-        return {
-          success: false,
-          message: '发票不属于当前套装',
-          code: 400,
-        };
-      }
-
       const payments = await this.paymentService.getPaymentsByInvoiceId(
-        invoiceId,
+        Number(invoiceId),
         kitId
       );
       return {
@@ -303,13 +207,9 @@ export class PaymentController {
    * 获取支付统计信息
    */
   @Get('/stats/overview')
-  async getPaymentStats(
-    @Query() query: { viewAll?: string }
-  ): Promise<ApiResponse> {
+  async getPaymentStats(): Promise<ApiResponse> {
     try {
-      // 如果 viewAll=true，则不传 kitId（查看全部套账）
-      const kitId =
-        query.viewAll === 'true' ? undefined : this.ctx.state?.kitId;
+      const kitId = this.ctx.state?.kitId;
       const stats = await this.paymentService.getPaymentStats(undefined, kitId);
       return {
         success: true,

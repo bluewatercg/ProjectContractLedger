@@ -33,7 +33,7 @@
         </div>
       </div>
       
-      <SkeletonLoader v-if="loading && currentPage === 1" type="table" :rows="10" :columns="kitStore.viewAllKits ? 8 : 7" />
+      <SkeletonLoader v-if="loading && currentPage === 1" type="table" :rows="10" :columns="7" />
       <div v-else class="table-infinite-container" v-infinite-scroll="loadMore" :infinite-scroll-disabled="disabled">
         <el-table
           :data="customers"
@@ -41,12 +41,6 @@
       >
         <el-table-column prop="id" label="ID" width="80" />
         <el-table-column prop="name" label="客户名称" />
-        <!-- 套账列（仅在查看全部时显示） -->
-        <el-table-column v-if="kitStore.viewAllKits" label="所属套账" width="120">
-          <template #default="{ row }">
-            <el-tag size="small" type="info">{{ getKitName(row.kit_id) }}</el-tag>
-          </template>
-        </el-table-column>
         <el-table-column prop="contact_person" label="联系人" />
         <el-table-column prop="phone" label="电话" />
         <el-table-column prop="email" label="邮箱" />
@@ -112,19 +106,13 @@ const noMore = ref(false)
 
 const disabled = computed(() => loading.value || noMore.value)
 
-// 监听 kitStore 的 viewAllKits 和 currentKitId 变化，自动刷新数据
-watch([() => kitStore.viewAllKits, () => kitStore.currentKitId], () => {
+watch(() => kitStore.currentKitId, () => {
   currentPage.value = 1
   customers.value = []
   noMore.value = false
   fetchCustomers(false)
 })
 
-// 获取套账名称
-const getKitName = (kitId: number) => {
-  const kit = kitStore.kits.find(k => k.id === kitId)
-  return kit?.name || '未知套账'
-}
 
 // 格式化日期
 const formatDate = (dateString: string) => {
@@ -146,7 +134,6 @@ const fetchCustomers = async (append = false) => {
       limit: pageSize.value,
       search: searchQuery.value,
       status: statusFilter.value,
-      viewAll: kitStore.viewAllKits
     })
 
     if (response.success && response.data) {
@@ -208,9 +195,7 @@ const deleteCustomer = async (id: number) => {
       type: 'warning'
     })
     
-    const response = await customerApi.deleteCustomer(id, {
-      viewAll: kitStore.viewAllKits,
-    })
+    const response = await customerApi.deleteCustomer(id)
     if (response.success) {
       ElMessage.success('删除成功')
       fetchCustomers()

@@ -11,39 +11,11 @@ it('clears reports when contracts change', () => {
   expect(clear).toHaveBeenCalled();
 });
 
-it('uses calendar quarters and includes the entire last day for reconciliation', async () => {
+it('rejects unscoped and malformed requests before querying', async () => {
   const reports = new ReportService();
-  const query = {
-    innerJoin: jest.fn().mockReturnThis(),
-    where: jest.fn().mockReturnThis(),
-    andWhere: jest.fn().mockReturnThis(),
-    clone: jest.fn().mockReturnThis(),
-    select: jest.fn().mockReturnThis(),
-    addSelect: jest.fn().mockReturnThis(),
-    groupBy: jest.fn().mockReturnThis(),
-    orderBy: jest.fn().mockReturnThis(),
-    getRawOne: async () => ({}),
-    getRawMany: async () => [],
-  };
-  Object.assign(reports, {
-    reconciliationRepository: { createQueryBuilder: () => query },
-  });
-  await reports.getReconciliationReport({
-    kitId: 1,
-    groupBy: 'quarter',
-    endDate: '2024-12-31',
-  });
-  expect(query.select).toHaveBeenCalledWith(
-    expect.stringContaining('QUARTER(reconciliation.reconciled_at)'),
-    'period'
-  );
-  expect(
-    query.andWhere.mock.calls.filter(
-      ([sql, params]) =>
-        sql.includes('reconciled_at < :') &&
-        Object.values(params).includes('2025-01-01')
-    )
-  ).toHaveLength(3);
+  await expect(reports.getFinancialSummary({})).rejects.toThrow('套账');
+  await expect(reports.getPaymentReport({ kitId: 0 })).rejects.toThrow('套账');
+  await expect(reports.getInvoiceReport({ kitId: 1, endDate: '2025-02-29' })).rejects.toThrow('日期');
 });
 
 const invoice = {
@@ -77,4 +49,12 @@ it('exports excess receipts separately in CSV', async () => {
   expect((await exporter.exportToCsv(invoice, 'invoice')).toString()).toContain(
     '超收金额,20.25'
   );
+});
+
+it('quotes grouped amounts and explains the selected issue period', async () => {
+  const data = { ...invoice, summary: { ...invoice.summary, totalAmount: 12345.6 } };
+  const csv = (await exporter.exportToCsv(data, 'invoice', { kitId: 1, startDate: '2024-01-01', endDate: '2024-03-31' })).toString();
+  expect(csv).toContain('发票总额,"12,345.60"');
+  expect(csv).toContain('开票日');
+  expect(csv).toContain('2024-01-01 至 2024-03-31');
 });

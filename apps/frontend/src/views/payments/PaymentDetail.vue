@@ -1,218 +1,123 @@
 <template>
-  <div class="page-container">
-    <div class="page-header">
-      <h2 class="page-title">支付详情</h2>
+  <div v-loading="loading" class="page-container">
+    <header class="page-header">
       <div>
-        <el-button @click="goBack">返回</el-button>
-        <el-button type="primary" @click="editPayment">编辑</el-button>
+        <h2 class="page-title">收款详情 <span v-if="payment">· PAY-{{ payment.id }}</span></h2>
+        <p v-if="payment" class="page-description">{{ payerName(payment) }} · {{ payment.reference_number || '未填写流水号' }}</p>
       </div>
-    </div>
-    
-    <div v-loading="loading">
-      <el-descriptions v-if="payment" :column="2" border>
-        <el-descriptions-item label="支付ID">{{ payment.id }}</el-descriptions-item>
-        <el-descriptions-item label="关联发票">{{ payment.invoice?.invoice_number || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="合同客户">{{ payment.invoice?.contract?.customer?.name || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="实际付款方">{{ actualPayerName }}</el-descriptions-item>
-        <el-descriptions-item label="合同标题">{{ payment.invoice?.contract?.title || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="支付金额">¥{{ formatCurrency(payment.amount) }}</el-descriptions-item>
-        <el-descriptions-item label="支付日期">{{ formatDate(payment.payment_date) }}</el-descriptions-item>
-        <el-descriptions-item label="支付方式">{{ getPaymentMethodText(payment.payment_method) }}</el-descriptions-item>
-        <el-descriptions-item label="参考号码">{{ payment.reference_number || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="支付状态">
-          <el-tag :type="getStatusType(payment.status)">{{ getStatusText(payment.status) }}</el-tag>
-        </el-descriptions-item>
-        <el-descriptions-item label="创建时间">{{ formatDate(payment.created_at) }}</el-descriptions-item>
-        <el-descriptions-item label="更新时间">{{ formatDate(payment.updated_at) }}</el-descriptions-item>
-        <el-descriptions-item label="备注" :span="2">
-          <div class="notes-content">{{ payment.notes || '-' }}</div>
-        </el-descriptions-item>
-      </el-descriptions>
-
-      <!-- 关联发票信息 -->
-      <div v-if="payment?.invoice" class="related-info">
-        <h3>关联发票信息</h3>
+      <div class="header-actions">
+        <el-button @click="router.back()">返回</el-button>
+        <template v-if="payment">
+          <el-button @click="router.push(`/payments/${id}/edit`)">编辑收款</el-button>
+          <el-button type="primary" @click="allocate">调整分配</el-button>
+        </template>
+      </div>
+    </header>
+    <template v-if="payment">
+      <ReceiptSummary :amount="payment.amount" :totals="totals" />
+      <section class="table-container">
+        <h3>关联明细</h3>
+        <el-table :data="payment.allocations" empty-text="尚未分配到合同">
+          <el-table-column label="合同 / 客户" min-width="180">
+            <template #default="{ row }">
+              <el-link type="primary" @click="router.push(`/contracts/${row.contract_id}`)">{{ row.contract?.title || `合同 #${row.contract_id}` }}</el-link>
+              <small>{{ row.contract?.contract_number }} {{ row.contract?.customer?.name }}</small>
+            </template>
+          </el-table-column>
+          <el-table-column label="关联发票" min-width="155">
+            <template #default="{ row }">
+              <el-link v-if="row.invoice_id" type="primary" @click="router.push(`/invoices/${row.invoice_id}`)">{{ row.invoice?.invoice_number || `发票 #${row.invoice_id}` }}</el-link>
+              <template v-else>
+                <el-button link type="primary" @click="allocate">补选关联发票</el-button>
+                <el-button link @click="router.push(`/invoices/create?contractId=${row.contract_id}`)">开票</el-button>
+              </template>
+            </template>
+          </el-table-column>
+          <el-table-column label="收款期次" min-width="130">
+            <template #default="{ row }">{{ row.plan?.phase_name || (row.plan_id ? `计划 #${row.plan_id}` : '未指定') }}</template>
+          </el-table-column>
+          <el-table-column label="分配金额" align="right" min-width="130">
+            <template #default="{ row }">{{ money(row.amount) }}</template>
+          </el-table-column>
+        </el-table>
+        <p v-if="totals.remaining > 0">待分配余额 {{ money(totals.remaining) }} · {{ payment.reminder_date?.slice(0, 10) || '未设置提醒' }}
+          <el-button link type="primary" @click="allocate">修改提醒日期</el-button>
+        </p>
+      </section>
+      <section class="table-container">
+        <h3>收款信息</h3>
         <el-descriptions :column="2" border>
-          <el-descriptions-item label="发票编号">{{ payment.invoice.invoice_number }}</el-descriptions-item>
-          <el-descriptions-item label="发票金额">¥{{ formatCurrency(payment.invoice.amount) }}</el-descriptions-item>
-          <el-descriptions-item label="税率">{{ payment.invoice.tax_rate }}%</el-descriptions-item>
-          <el-descriptions-item label="税额">¥{{ formatCurrency(payment.invoice.tax_amount) }}</el-descriptions-item>
-          <el-descriptions-item label="总金额">¥{{ formatCurrency(payment.invoice.total_amount) }}</el-descriptions-item>
-          <el-descriptions-item label="发票状态">
-            <el-tag :type="getInvoiceStatusType(payment.invoice.status)">
-              {{ getInvoiceStatusText(payment.invoice.status) }}
-            </el-tag>
+          <el-descriptions-item label="实际付款方">{{ payerName(payment) }}</el-descriptions-item>
+          <el-descriptions-item label="所属套账">{{ kit.currentKit?.name }}</el-descriptions-item>
+          <el-descriptions-item label="到账日期">{{ payment.payment_date?.slice(0, 10) }}</el-descriptions-item>
+          <el-descriptions-item label="收款方式">{{ methods[payment.payment_method] }}</el-descriptions-item>
+          <el-descriptions-item label="到账状态">{{ statusText[payment.status || ''] }}</el-descriptions-item>
+          <el-descriptions-item label="核对状态">
+            <CheckStatus :status="payment.check_status" />
+            <el-button link type="primary" @click="router.push({ path: '/reconciliations', query: { paymentId: payment.id } })">前往核对</el-button>
           </el-descriptions-item>
-          <el-descriptions-item label="开票日期">{{ formatDate(payment.invoice.issue_date) }}</el-descriptions-item>
+          <el-descriptions-item label="登记时间">{{ payment.created_at }}</el-descriptions-item>
+          <el-descriptions-item label="更新时间">{{ payment.updated_at }}</el-descriptions-item>
+          <el-descriptions-item label="备注" :span="2">{{ payment.notes || '—' }}</el-descriptions-item>
         </el-descriptions>
-      </div>
-    </div>
+      </section>
+      <CheckHistory :payment-id="payment.id" />
+      <section v-if="payment.history?.length" class="table-container">
+        <h3>修改记录</h3>
+        <el-table :data="payment.history">
+          <el-table-column prop="created_at" label="修改时间" min-width="180" />
+          <el-table-column prop="changed_by" label="操作人 ID" width="110" />
+          <el-table-column label="修改前到账" align="right" min-width="120">
+            <template #default="{ row }">{{ money(row.previous_data.amount) }}</template>
+          </el-table-column>
+          <el-table-column label="修改前已分配" align="right" min-width="140">
+            <template #default="{ row }">{{ money(allocationTotals(row.previous_data.amount, row.previous_data.allocations).allocated) }}</template>
+          </el-table-column>
+          <el-table-column prop="reason" label="说明" min-width="180" />
+        </el-table>
+      </section>
+    </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { type TagProps, ElMessage } from 'element-plus'
-import { paymentApi } from '@/api'
+import { ElMessage } from 'element-plus'
+import { paymentApi } from '@/api/payment'
+import type { Payment } from '@/api/types'
 import { useKitStore } from '@/stores/kit'
-import type { Payment, Customer } from '@/api/types'
+import CheckHistory from '@/views/reconciliations/CheckHistory.vue'
+import ReceiptSummary from './ReceiptSummary.vue'
+import CheckStatus from '@/views/reconciliations/CheckStatus.vue'
+import { allocationTotals, methods, money, payerName, statusText } from './receipt'
 
 const router = useRouter()
-const route = useRoute()
-const kitStore = useKitStore()
-
-// 状态
+const kit = useKitStore()
+const id = Number(useRoute().params.id)
+const payment = ref<Payment>()
 const loading = ref(false)
-const payment = ref<Payment & { payer_customer?: Customer | null }>()
-
-// 计算属性
-const paymentId = computed(() => Number(route.params.id))
-const actualPayerName = computed(() => {
-  const detail = payment.value
-  const payer = detail?.payer_customer || detail?.payerCustomer
-  if (payer?.name) return payer.name
-
-  const contract = detail?.invoice?.contract
-  const contractCustomerId = contract?.customer_id ?? contract?.customer?.id
-  if (!detail?.payer_customer_id || detail.payer_customer_id === contractCustomerId) {
-    return contract?.customer?.name || '-'
-  }
-  return `未返回付款方名称（客户ID：${detail.payer_customer_id}）`
-})
-
-// 格式化货币
-const formatCurrency = (amount: number) => {
-  return new Intl.NumberFormat('zh-CN').format(amount)
-}
-
-// 格式化日期
-const formatDate = (dateString = '') => {
-  return new Date(dateString).toLocaleString('zh-CN')
-}
-
-// 获取支付方式文本
-const getPaymentMethodText = (method: string) => {
-  const methodMap: Record<string, string> = {
-    cash: '现金',
-    bank_transfer: '银行转账',
-    check: '支票',
-    credit_card: '信用卡',
-    other: '其他'
-  }
-  return methodMap[method] || method
-}
-
-// 获取支付状态类型
-const getStatusType = (status = '') => {
-  const statusMap: Record<string, TagProps['type']> = {
-    pending: 'warning',
-    completed: 'success',
-    failed: 'danger'
-  }
-  return statusMap[status] || 'info'
-}
-
-// 获取支付状态文本
-const getStatusText = (status = '') => {
-  const statusMap: Record<string, string> = {
-    pending: '待处理',
-    completed: '已完成',
-    failed: '失败'
-  }
-  return statusMap[status] || status
-}
-
-// 获取发票状态类型
-const getInvoiceStatusType = (status: string) => {
-  const statusMap: Record<string, TagProps['type']> = {
-    draft: 'info',
-    sent: 'warning',
-    paid: 'success',
-    overdue: 'danger',
-    cancelled: 'primary'
-  }
-  return statusMap[status] || 'info'
-}
-
-// 获取发票状态文本
-const getInvoiceStatusText = (status: string) => {
-  const statusMap: Record<string, string> = {
-    draft: '草稿',
-    sent: '已开票',
-    paid: '已支付',
-    overdue: '逾期',
-    cancelled: '已取消'
-  }
-  return statusMap[status] || status
-}
-
-// 获取支付详情
-const fetchPayment = async () => {
+const totals = computed(() => allocationTotals(payment.value?.amount || 0, payment.value?.allocations || []))
+const allocate = () => router.push(`/payments/${id}/edit?allocate=1`)
+watch(() => kit.currentKitId, async kitId => {
+  payment.value = undefined
+  if (!kitId) return
+  loading.value = true
   try {
-    loading.value = true
-    const response = await paymentApi.getPaymentById(paymentId.value, {
-      viewAll: kitStore.viewAllKits,
-    })
-    
-    if (response.success && response.data) {
-      payment.value = response.data
-    }
-  } catch (error) {
-    console.error('Failed to fetch payment:', error)
-    ElMessage.error('获取支付信息失败')
+    const { data } = await paymentApi.getPaymentById(id)
+    if (kit.currentKitId === kitId) payment.value = data
+  } catch {
+    ElMessage.error('无法加载收款详情')
   } finally {
     loading.value = false
   }
-}
-
-// 编辑支付
-const editPayment = () => {
-  router.push(`/payments/${paymentId.value}/edit`)
-}
-
-// 返回上一页
-const goBack = () => {
-  router.go(-1)
-}
-
-// 组件挂载时获取数据
-onMounted(() => {
-  fetchPayment()
-})
+}, { immediate: true })
 </script>
 
 <style scoped>
-.page-container {
-  padding: 20px;
-}
-
-.page-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 20px;
-}
-
-.page-title {
-  margin: 0;
-  font-size: 24px;
-  font-weight: 600;
-}
-
-.notes-content {
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.related-info {
-  margin-top: 30px;
-}
-
-.related-info h3 {
-  margin-bottom: 15px;
-  font-size: 18px;
-  font-weight: 600;
-  color: #303133;
-}
+.page-header { flex-wrap: wrap; gap: 12px; }
+section.table-container { padding: 20px; margin-bottom: 18px; }
+h3 { margin: 0 0 18px; font-size: 16px; }
+small { display: block; color: var(--color-text-secondary); }
+p { font-size: 14px; }
 </style>

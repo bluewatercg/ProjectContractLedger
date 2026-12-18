@@ -1,36 +1,27 @@
 <template>
-  <section class="operations">
-    <el-alert v-if="!kit.currentKitId" title="请选择具体套账查看经营报表" type="info" :closable="false" />
-    <template v-else-if="kind && report">
-      <form class="filters" @submit.prevent="load">
-        <label>{{ report.date }}（含首尾）
-          <el-date-picker v-model="dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" range-separator="至" />
-        </label>
-        <el-input v-for="(label, field) in filterNames" :key="field" v-model="filters[field]" :placeholder="label" :aria-label="label" clearable />
-        <div>
-          <el-button type="primary" native-type="submit" :loading="loading">查询</el-button>
-          <el-button @click="reset">重置</el-button>
-        </div>
-      </form>
-      <header>
-        <strong>{{ report.label }}</strong>
-        <span v-if="today">截至 {{ today }} · {{ rows.length }} 条明细 · 单位：元</span>
-        <span v-if="kind === 'aging'">仅列当前未结清发票</span>
-        <span v-if="kind === 'receipts'">按银行流水分组，导出逐笔明细</span>
-        <el-button :disabled="!rows.length || dirty" @click="download">导出全部 CSV</el-button>
-      </header>
-      <el-alert v-if="error || dirty" :title="error || '条件已修改，请查询后查看新结果'" :type="error ? 'error' : 'info'" :closable="false" />
+  <section v-if="report" class="operations">
+    <form class="filters" @submit.prevent="load">
+      <label>{{ report.date }}
+        <el-date-picker v-model="dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" range-separator="至" />
+      </label>
+      <el-input v-for="(label, field) in filterNames" :key="field" v-model="filters[field]" :placeholder="label" :aria-label="label" clearable />
+      <el-button type="primary" native-type="submit" :loading="loading">查询</el-button>
+      <el-button text @click="reset">重置</el-button>
+      <el-button :disabled="locked" @click="printing = true">打印</el-button>
+      <el-button type="primary" :disabled="locked" @click="download">导出全部 CSV</el-button>
+    </form>
+    <el-alert v-if="error || dirty" :title="error || `条件已修改。上次查询：${scope}。重新查询后可打印或导出。`" :type="error ? 'error' : 'warning'" :closable="false" />
+    <div :class="{ stale: dirty }">
+      <div v-if="kind === 'aging'" class="report-stats">
+        <div v-for="item in aging" :key="item.label">{{ item.label }}<strong>¥{{ display(item.value, true) }}</strong><small>{{ item.hint }}</small></div>
+      </div>
+      <header><strong>{{ report.label }}</strong><span>{{ scope }}</span></header>
       <div v-loading="loading" class="grid">
         <table>
           <thead><tr><th v-for="c in columns" :key="c.key" :style="{ minWidth: c.width + 'px' }" :class="{ numeric: c.money }">{{ c.label }}</th></tr></thead>
-          <tbody v-for="(group, index) in visible" :key="index">
-            <tr v-if="group.length > 1" class="subtotal">
-              <th>分摊 {{ group.length }} 笔</th>
-              <td class="numeric">{{ display(sum(group, 'received'), true) }}</td>
-              <td :colspan="columns.length - 2">银行流水组：{{ group[0].bankGroup }}</td>
-            </tr>
-            <tr v-for="(row, i) in group" :key="i">
-              <td v-for="c in columns" :key="c.key" :class="{ numeric: c.money, late: ['overdue', 'daysLate'].includes(c.key) && Number(row[c.key]) > 0 }">
+          <tbody>
+            <tr v-for="(row, i) in visible" :key="i">
+              <td v-for="c in columns" :key="c.key" :class="{ numeric: c.money, late: ['overdue','over90','unallocated'].includes(c.key) && Number(row[c.key]) > 0 }">
                 <router-link v-if="c.link && row[c.link[1]]" :to="`/${c.link[0]}/${row[c.link[1]]}`" target="_blank" rel="noopener">{{ row[c.key] || `#${row[c.link[1]]}` }}</router-link>
                 <template v-else>{{ display(row[c.key], c.money) }}</template>
               </td>
@@ -40,8 +31,19 @@
         </table>
         <el-empty v-if="!rows.length && !loading && !error" description="没有符合条件的记录" />
       </div>
-      <el-pagination v-model:current-page="page" v-model:page-size="size" :page-sizes="[20, 50, 100]" :total="groups.length" layout="sizes, prev, pager, next, jumper" @size-change="page = 1" />
-    </template>
+      <footer>
+        <span>共 {{ rows.length }} 条</span>
+        <el-button v-if="kind === 'aging'" link type="primary" @click="emit('open', 'followup')">催收跟进 →</el-button>
+        <router-link v-if="kind === 'receipts'" to="/payments">收款管理 →</router-link>
+        <el-pagination v-model:current-page="page" v-model:page-size="size" :page-sizes="[20,50,100]" :total="rows.length" layout="sizes, prev, pager, next" @size-change="page = 1" />
+      </footer>
+    </div>
+    <PrintPreview v-if="!locked && printing" v-model="printing" :report-title="report.label" :date-range="scope">
+      <table class="print-grid"><thead><tr><th v-for="c in columns" :key="c.key">{{ c.label }}</th></tr></thead>
+        <tbody><tr v-for="(row, i) in rows" :key="i"><td v-for="c in columns" :key="c.key">{{ display(row[c.key], c.money) }}</td></tr></tbody>
+        <tfoot><tr><td v-for="(value, i) in totals" :key="i">{{ value }}</td></tr></tfoot>
+      </table>
+    </PrintPreview>
   </section>
 </template>
 
@@ -49,8 +51,11 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { operationsApi, type Filters, type ReportKind, type Row } from '@/api/operations'
 import { useKitStore } from '@/stores/kit'
-import { columnsFor, display, groupReceipts, reportCsv, reports } from './operations'
-
+import { columnsFor, display, reportCsv, reports } from './operations'
+import PrintPreview from '@/components/PrintPreview.vue'
+import { downloadFile, formatPercentage } from '@/utils/export'
+const emit = defineEmits<{ open: [key: 'followup'] }>()
+const printing = ref(false)
 const props = defineProps<{ kind: ReportKind | null }>()
 const kit = useKitStore()
 const report = computed(() => props.kind && reports[props.kind])
@@ -65,70 +70,81 @@ const query = computed(() => {
   }
   return params
 })
-const loaded = ref('')
-const dirty = computed(() => !!loaded.value && loaded.value !== JSON.stringify(query.value))
-const today = ref('')
+const dirty = ref(false)
+const scope = ref('')
 const error = ref('')
 const loading = ref(false)
 const rows = shallowRef<Row[]>([])
-const page = ref(1)
-const size = ref(20)
-const groups = computed(() => props.kind === 'receipts' ? groupReceipts(rows.value) : rows.value.map(row => [row]))
-const visible = computed(() => groups.value.slice((page.value - 1) * size.value, page.value * size.value))
-const sum = (items: Row[], key: string) => items.reduce((total, row) => total + Number(row[key] ?? 0), 0)
+const page = ref(1), size = ref(20)
+const locked = computed(() => !kit.currentKitId || !rows.value.length || dirty.value || loading.value || !!error.value)
+const visible = computed(() => rows.value.slice((page.value - 1) * size.value, page.value * size.value))
+const sum = (key: string) => rows.value.reduce((total, row) => total + Number(row[key] ?? 0), 0)
 const totals = computed(() => columns.value.map((c, index) => {
   if (!index) return '全部合计'
-  return c.money || c.key === 'count' ? display(sum(rows.value, c.key), c.money) : ''
+  return c.money || c.key === 'count' ? display(sum(c.key), c.money) : ''
 }))
-
+const aging = computed(() => {
+  const all = sum('outstanding'), notDue = sum('notDue'), over90 = sum('over90')
+  const share = (amount: number) => `占比 ${formatPercentage(amount * 100 / (all || 1))}`
+  return [
+    { label: '当前应收余额', value: all, hint: `${sum('count')} 张未结清发票` },
+    { label: '未到期', value: notDue, hint: share(notDue) },
+    { label: '逾期总额', value: all - notDue, hint: share(all - notDue) },
+    { label: '逾期 91 天及以上', value: over90, hint: share(over90) }
+  ]
+})
 let request = 0
+watch(query, () => {
+  request++
+  dirty.value = !!scope.value
+  printing.value = loading.value = false
+}, { flush: 'sync' })
 async function load() {
   const current = ++request
-  const id = kit.currentKitId
-  const kind = props.kind
+  const id = kit.currentKitId, kind = props.kind
   rows.value = []
   page.value = 1
-  today.value = error.value = loaded.value = ''
-  loading.value = false
+  scope.value = error.value = ''
+  dirty.value = loading.value = printing.value = false
   if (!kind || !id) return
   loading.value = true
   const params = query.value
   try {
-    const { data, message } = await operationsApi.query(kind, params)
+    const { success, data, message } = await operationsApi.query(kind, params)
     if (current !== request || id !== kit.currentKitId) return
-    if (!data) throw new Error(message || '报表加载失败')
+    if (!success || !data) throw new Error(message || '报表加载失败')
     rows.value = data.rows
-    today.value = data.today
-    loaded.value = JSON.stringify(params)
+    const range = params.startDate ? `${params.startDate} 至 ${params.endDate}（含首尾）` : '全部时间'
+    const conditions = (Object.keys(filterNames) as (keyof typeof filterNames)[]).filter(key => params[key]).map(key => `${filterNames[key]}：${params[key]}`)
+    const note = { ledger: '合同累计已收含未开票分配，待收按发票计算', aging: '逐票按应收日计算逾期天数，无应收日归入未到期', receipts: '每笔已完成收款一行，含无票和未分配款；合同筛选展示整笔到账', plans: '按期次统计', renewals: '按到期日升序', followup: '按客户和负责人汇总当前未结清发票' }
+    scope.value = [reports[kind].label, kit.currentKit?.name, `${reports[kind].date}：${range}`, ...conditions, `截至 ${data.today}`, '单位：元', note[kind]].join(' · ')
   } catch (cause) {
     if (current === request) error.value = cause instanceof Error ? cause.message : '报表加载失败，请重试'
   } finally {
     if (current === request) loading.value = false
   }
 }
-watch(() => props.kind, load, { immediate: true })
-
+watch([() => props.kind, () => kit.currentKitId], load, { immediate: true })
 function reset() {
   dates.value = null
   filters.value = {}
   load()
 }
-
 function download() {
-  if (!props.kind || !kit.currentKitId || dirty.value || !rows.value.length) return
-  const file = new Blob([reportCsv(props.kind, rows.value)], { type: 'text/csv;charset=utf-8' })
-  const anchor = document.createElement('a')
-  anchor.href = URL.createObjectURL(file)
-  anchor.download = `${reports[props.kind].label}-${today.value}.csv`
-  anchor.click()
-  setTimeout(() => URL.revokeObjectURL(anchor.href), 1000)
+  if (!props.kind || locked.value) return
+  try {
+    const csv = reportCsv(props.kind, rows.value, scope.value)
+    downloadFile(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `${reports[props.kind].label}-${Date.now()}.csv`)
+  } catch {
+    error.value = '未能导出 CSV，请重新查询后重试。'
+  }
 }
 </script>
 
 <style scoped>
 .operations { min-width: 0; color: var(--el-text-color-primary); }
-.filters, header, label { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 14px; }
-.filters { background: var(--el-fill-color-light); padding: 14px; }
+footer, .filters, header, label { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 14px; }
+.filters { background: var(--el-bg-color); padding: 16px; border-radius: 0 0 12px 12px; }
 .filters .el-input { width: 155px; }
 label :deep(.el-date-editor) { max-width: 265px; }
 header { margin: 14px 0; color: var(--el-text-color-secondary); }
@@ -141,9 +157,14 @@ tr > :first-child { position: sticky; left: 0; border-right: 1px solid var(--el-
 thead th, tfoot td { position: sticky; top: 0; background: var(--el-fill-color); z-index: 1; }
 tfoot td { top: auto; bottom: 0; font-weight: 600; border-top: 2px solid var(--el-color-primary); }
 thead th:first-child, tfoot td:first-child { z-index: 2; }
-.subtotal > *, tbody tr:hover td { background: var(--el-color-primary-light-9); }
+tbody tr:hover td { background: var(--el-color-primary-light-9); }
 .numeric { text-align: right; white-space: nowrap; }
 .late { color: var(--el-color-danger-dark-2); font-weight: 600; }
 a { color: var(--el-color-primary); text-underline-offset: 3px; }
 .el-pagination { justify-content: flex-end; margin-top: 14px; overflow-x: auto; }
+footer { justify-content: space-between; }
+.print-grid { table-layout: fixed; font-size: 10px; }
+.print-grid td, .print-grid th { position: static; padding: 4px; text-align: right; }
+label { min-width: 0; }
+@media(max-width: 700px) { .filters .el-input { flex: 1 1 130px; } }
 </style>

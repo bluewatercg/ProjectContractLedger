@@ -3,7 +3,7 @@ import { InjectEntityModel } from '@midwayjs/typeorm';
 import { Repository } from 'typeorm';
 import * as bcrypt from 'bcryptjs';
 import * as jwt from 'jsonwebtoken';
-import { User } from '../entity/user.entity';
+import { User, normalizeEmail, normalizePhone } from '../entity/user.entity';
 import { LoginDto, RegisterDto, UserInfo } from '../interface';
 import { KitService } from './kit.service';
 
@@ -84,7 +84,13 @@ export class AuthService {
    * 用户注册
    */
   async register(registerDto: RegisterDto): Promise<UserInfo> {
-    const { username, email, password, full_name, phone } = registerDto;
+    const { password, full_name } = registerDto;
+    const username = registerDto.username?.trim();
+    const email = normalizeEmail(registerDto.email);
+    const phone = normalizePhone(registerDto.phone);
+    if (!username || username.length > 50 || typeof password !== 'string' || password.length < 6) {
+      throw new Error('请填写用户名和至少 6 位密码');
+    }
 
     // 检查用户名是否已存在
     const existingUser = await this.userRepository.findOne({

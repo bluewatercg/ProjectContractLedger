@@ -37,7 +37,9 @@
                 placeholder="请选择客户（支持搜索）"
                 :only-with-active-contracts="true"
                 @change="handleCustomerChange"
+                v-if="!isEdit"
               />
+              <span v-else>{{ linkedCustomer }}</span>
             </el-form-item>
 
             <el-form-item
@@ -50,7 +52,9 @@
                 :customer-id="selectedCustomerId ?? undefined"
                 placeholder="请选择合同（支持搜索）"
                 @change="handleContractChange"
+                v-if="!isEdit"
               />
+              <span v-else>{{ linkedContract }}</span>
             </el-form-item>
           </div>
         </div>
@@ -110,7 +114,7 @@
             >
               <div class="plan-allocation-box">
                 <div class="plan-allocation-tip">
-                  可把本张发票拆分到多个开票期，未填写的期不计入。
+                  可部分分摊。未修改时保留原分摊；关闭全部期次并保存会清空分摊。
                 </div>
                 <el-table :data="planAllocationRows" border size="small">
                   <el-table-column label="期数" width="90">
@@ -221,7 +225,7 @@
           <el-button
             type="primary"
             :loading="submitting"
-            :disabled="loading || submitting || isVoided"
+            :disabled="loading || submitting || isVoided || !invoiceReady"
             @click="handleSubmit"
           >
             {{ submitting ? "保存中..." : createdInvoiceId ? "完成" : "保存" }}
@@ -274,7 +278,6 @@ import { ElMessage, type FormInstance, type FormRules } from "element-plus";
 import { Document, Money, Calendar, Memo } from "@element-plus/icons-vue";
 import { invoiceApi, contractApi } from "@/api";
 import { attachmentApi } from "@/api/attachment";
-import { useKitStore } from "@/stores/kit";
 import type {
   CreateInvoiceDto,
   InvoicePlanAllocationItem,
@@ -290,7 +293,6 @@ import AttachmentList from "@/components/AttachmentList.vue";
 
 const router = useRouter();
 const route = useRoute();
-const kitStore = useKitStore();
 
 // 表单引用
 const formRef = ref<FormInstance>();
@@ -299,6 +301,11 @@ const formRef = ref<FormInstance>();
 const loading = ref(false);
 const submitting = ref(false);
 const selectedCustomerId = ref<number | null>(null);
+const linkedCustomer = ref('');
+const linkedContract = ref('');
+const invoiceReady = ref(!route.params.id);
+const allocationsChanged = ref(false);
+let planRequest = 0;
 const attachments = ref<Attachment[]>([]);
 const attachmentsLoading = ref(false);
 const contractInvoicePlans = ref<ContractInvoicePlan[]>([]);
@@ -322,7 +329,6 @@ type InvoiceForm = Omit<CreateInvoiceDto, "issue_date" | "due_date"> & {
 
 const form = reactive<InvoiceForm>({
   contract_id: 0,
-  plan_allocations: [],
   amount: 0,
   tax_rate: 0,
   issue_date: "",
@@ -350,10 +356,11 @@ const allocationTotal = computed(() =>
 );
 
 const allocationExceedsInvoice = computed(
-  () => allocationTotal.value > totalAmount.value + 0.01
+  () => Math.round(allocationTotal.value * 100) > Math.round(totalAmount.value * 100)
 );
 
 const onPlanAllocationToggle = (row: PlanAllocationRow) => {
+  allocationsChanged.value = true;
   if (row.enabled && !(Number(row.allocated_amount) > 0)) {
     // 勾选后默认带出「发票未分摊额」与「该期剩余」的较小值
     const remainingInvoice = Math.max(0, totalAmount.value - allocationTotal.value);
@@ -368,7 +375,7 @@ const onPlanAllocationToggle = (row: PlanAllocationRow) => {
 };
 
 const onPlanAllocationAmountChange = () => {
-  // 触发 computed 重算
+  allocationsChanged.value = true;
 };
 
 const buildAllocationRows = (
@@ -423,6 +430,9 @@ const handleCustomerChange = (
   customer: Customer | null
 ) => {
   selectedCustomerId.value = customerId;
+  ++planRequest;
+  contractInvoicePlans.value = [];
+  planAllocationRows.value = [];
   // 当客户变化时，重置合同选择
   if (form.contract_id !== 0) {
     form.contract_id = 0;
@@ -437,6 +447,7 @@ const handleContractChange = async (
   contract: Contract | null
 ) => {
   form.contract_id = contractId || 0;
+  const request = ++planRequest;
   contractInvoicePlans.value = [];
   planAllocationRows.value = [];
 
@@ -448,9 +459,8 @@ const handleContractChange = async (
   // 加载该合同下的开票计划列表（用于绑定发票）
   if (contractId) {
     try {
-      const res = await contractApi.getContractById(contractId, {
-        viewAll: kitStore.viewAllKits,
-      });
+      const res = await contractApi.getContractById(contractId);
+      if (request !== planRequest || contractId !== form.contract_id) return;
       if (res.success && res.data && Array.isArray(res.data.invoice_plans)) {
         contractInvoicePlans.value = res.data.invoice_plans;
         buildAllocationRows(res.data.invoice_plans);
@@ -500,9 +510,7 @@ const fetchInvoice = async () => {
 
   try {
     loading.value = true;
-    const response = await invoiceApi.getInvoiceById(invoiceId.value, {
-      viewAll: kitStore.viewAllKits,
-    });
+    const response = await invoiceApi.getInvoiceById(invoiceId.value);
 
     if (response.success && response.data) {
       const invoiceData = response.data;
@@ -517,7 +525,18 @@ const fetchInvoice = async () => {
 
       // 仅取 DTO 允许字段，防止伪造 id/kit_id/void/bad_debt
       form.contract_id = invoiceData.contract_id || 0;
-      buildAllocationRows(contractInvoicePlans.value, invoiceData.plan_allocations || []);
+      const plans = invoiceData.contract?.invoice_plans;
+      const existing = invoiceData.plan_allocations;
+      if (!Array.isArray(plans) || !Array.isArray(existing) ||
+          existing.some(row => !plans.some(plan => plan.id === row.plan_id))) {
+        ElMessage.error('开票计划或分摊未完整加载，请刷新后再编辑');
+        return;
+      }
+      linkedCustomer.value = invoiceData.contract?.customer?.name || '';
+      linkedContract.value = invoiceData.contract?.title || '';
+      contractInvoicePlans.value = plans;
+      buildAllocationRows(plans, existing);
+      invoiceReady.value = true;
       form.amount = Number(invoiceData.amount || 0);
       form.tax_rate = Number(invoiceData.tax_rate || 0);
       form.issue_date = parseDate(invoiceData.issue_date) || "";
@@ -540,7 +559,7 @@ const fetchInvoice = async () => {
 
 // 提交表单
 const handleSubmit = async () => {
-  if (!formRef.value || isVoided.value || loading.value || submitting.value) return;
+  if (!formRef.value || isVoided.value || loading.value || submitting.value || !invoiceReady.value) return;
   submitting.value = true;
 
   try {
@@ -564,7 +583,7 @@ const handleSubmit = async () => {
     // 格式化日期字段
     const submitData: CreateInvoiceDto = {
       ...form,
-      plan_allocations,
+      ...(!isEdit.value || allocationsChanged.value ? { plan_allocations } : {}),
       issue_date: formatDate(form.issue_date),
       due_date: formatDate(form.due_date),
     };
@@ -574,7 +593,6 @@ const handleSubmit = async () => {
       response = await invoiceApi.updateInvoice(
         invoiceId.value,
         submitData,
-        { viewAll: kitStore.viewAllKits }
       );
     } else {
       response = await invoiceApi.createInvoice(submitData);
@@ -591,6 +609,9 @@ const handleSubmit = async () => {
       // 避免「保存 → 回列表 → 再点编辑 → 才能传附件」的往返
       const newId = Number((response.data as any)?.id || 0);
       if (newId) {
+        linkedCustomer.value = response.data?.contract?.customer?.name || String(selectedCustomerId.value);
+        linkedContract.value = response.data?.contract?.title || String(form.contract_id);
+        allocationsChanged.value = false;
         createdInvoiceId.value = newId;
         await fetchAttachments();
         ElMessage.success("发票已创建，可继续上传附件");
@@ -679,9 +700,7 @@ onMounted(async () => {
       // 获取合同详情以自动填充客户信息和开票计划
       try {
         loading.value = true;
-        const response = await contractApi.getContractById(id, {
-          viewAll: kitStore.viewAllKits,
-        });
+        const response = await contractApi.getContractById(id);
         if (response.success && response.data) {
           const contract = response.data;
           if (contract.customer) {

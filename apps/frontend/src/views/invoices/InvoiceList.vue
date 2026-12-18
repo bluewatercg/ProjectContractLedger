@@ -133,7 +133,7 @@ const noMore = ref(false);
 
 const disabled = computed(() => loading.value || noMore.value);
 
-watch([() => kitStore.viewAllKits, () => kitStore.currentKitId], () => {
+watch(() => kitStore.currentKitId, () => {
   fetchInvoices(false);
 });
 
@@ -183,7 +183,6 @@ const fetchInvoices = async (append = false) => {
       limit: pageSize.value,
       contractId: contractFilter.value || undefined,
       status: statusFilter.value,
-      viewAll: kitStore.viewAllKits,
     });
 
     if (response.success && response.data) {
@@ -239,8 +238,6 @@ const viewInvoice = (id: number) => router.push(`/invoices/${id}`);
 
 // 判断是否可以作废发票（只检查 pending/completed 支付，failed 不阻止）
 const canVoidInvoice = (invoice: Invoice): boolean => {
-  // 全套账查看模式下禁用
-  if (kitStore.viewAllKits) return false;
   // 已作废、已支付、坏账状态禁用
   if (["cancelled", "paid", "bad_debt"].includes(invoice.status)) return false;
   // 有坏账金额禁用
@@ -256,7 +253,6 @@ const canVoidInvoice = (invoice: Invoice): boolean => {
 };
 // 获取作废按钮禁用原因（只检查 pending/completed 支付）
 const getVoidDisabledReason = (invoice: Invoice): string => {
-  if (kitStore.viewAllKits) return "请切换到对应套账后操作";
   if (invoice.status === "cancelled") return "发票已作废";
   if (invoice.status === "paid") return "发票已支付";
   if (invoice.status === "bad_debt") return "发票已标记坏账";

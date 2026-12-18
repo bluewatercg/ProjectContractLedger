@@ -10,7 +10,7 @@
         <p class="subscription-subtitle">{{ subscription?.subject || '未设置主体' }} · {{ subscription?.provider || '未设置服务商' }} · {{ subscription?.type?.name || '未设置类型' }}</p>
       </div>
       <div class="subscription-actions">
-        <el-button type="primary" @click="showRenewalDialog">登记续费</el-button>
+        <el-button type="primary" :disabled="!subscription || renewalSubmitting" @click="showRenewalDialog">登记续费</el-button>
         <el-button @click="editSubscription">编辑订阅</el-button>
         <el-popconfirm :title="`确定要${subscription?.status === 'active' ? '停用' : '恢复启用'}此项吗？`" @confirm="toggleStatus">
           <template #reference><el-button>{{ subscription?.status === 'active' ? '停用此项' : '恢复启用' }}</el-button></template>
@@ -26,8 +26,8 @@
       </div>
       <div class="subscription-panel subscription-metric">
         <div class="subscription-metric-label">下次提醒开始日</div>
-        <div class="subscription-metric-value subscription-number">{{ formatDate(subscription?.next_reminder_start_date) }}</div>
-        <div class="subscription-metric-note">提前 {{ subscription?.remind_days_before ?? '—' }} 天 · {{ subscription?.reminder_mode === 'daily' ? '每日提醒' : '仅提醒一次' }}</div>
+        <div class="subscription-metric-value subscription-number">{{ subscription?.reminder_mode === 'none' ? '不提醒' : formatDate(subscription?.next_reminder_start_date) }}</div>
+        <div v-if="subscription && subscription.reminder_mode !== 'none'" class="subscription-metric-note">{{ reminderSummary(subscription.reminder_mode, subscription.remind_days_before, subscription.remind_days_after) }}</div>
       </div>
       <div class="subscription-panel subscription-metric">
         <div class="subscription-metric-label">本期登记费用</div>
@@ -65,7 +65,11 @@
           <div class="subscription-info-item"><dt>续费周期</dt><dd>{{ subscription?.renewal_period_value ?? '—' }} {{ ({ day: '天', month: '月', year: '年' })[subscription?.renewal_period_unit || 'month'] }}</dd></div>
           <div class="subscription-info-item"><dt>主负责人</dt><dd>{{ subscription?.owner_name || '未设置' }}</dd></div>
           <div class="subscription-info-item"><dt>其他负责人</dt><dd>{{ subscription?.cc_names || '未设置' }}</dd></div>
-          <div class="subscription-info-item"><dt>提醒设置</dt><dd>提前 {{ subscription?.remind_days_before ?? '—' }} 天 · {{ subscription?.reminder_mode === 'daily' ? '每日' : '单次' }}</dd></div>
+          <div class="subscription-info-item"><dt>提醒设置</dt><dd>{{ subscription ? reminderSummary(subscription.reminder_mode, subscription.remind_days_before, subscription.remind_days_after) : '—' }}</dd></div>
+          <div class="subscription-info-item info-wide"><dt>续费入口</dt><dd>
+            <el-link v-if="isHttpUrl(subscription?.renewal_url)" :href="subscription?.renewal_url || ''" type="primary" target="_blank" rel="noopener noreferrer">{{ subscription?.renewal_url }}</el-link>
+            <span v-else>{{ subscription?.renewal_url || '—' }}</span>
+          </dd></div>
           <div class="subscription-info-item info-wide"><dt>备注</dt><dd>{{ subscription?.notes || '无备注' }}</dd></div>
         </dl>
       </section>
@@ -89,9 +93,20 @@
           </template>
         </el-table-column>
         <el-table-column label="续费日期" width="115"><template #default="{ row }">{{ formatDate(row.renewal_date) }}</template></el-table-column>
+        <el-table-column label="原到期日 → 新到期日" min-width="206">
+          <template #default="{ row }">
+            <span class="subscription-number">{{ formatDate(row.previous_expiry_date) }} → {{ formatDate(row.new_expiry_date) }}</span>
+            <div v-if="row.renewal_period_value" class="record-secondary">续费 {{ row.renewal_period_value }} {{ periodLabels[row.renewal_period_unit as PeriodUnit] }}</div>
+          </template>
+        </el-table-column>
         <el-table-column label="状态" width="95"><template #default="{ row }"><el-tag size="small" :type="getStatusTagType(row.status)">{{ getStatusText(row.status) }}</el-tag></template></el-table-column>
         <el-table-column label="费用" width="120" align="right"><template #default="{ row }"><span class="subscription-number">{{ row.fee != null ? formatCurrency(Number(row.fee)) : '未填写' }}</span></template></el-table-column>
-        <el-table-column label="提醒安排" min-width="165"><template #default="{ row }"><div>{{ formatDate(row.next_reminder_date) }}</div><div class="record-secondary">提前 {{ row.remind_days_before }} 天 · {{ row.reminder_mode === 'daily' ? '每日提醒' : '仅提醒一次' }}</div></template></el-table-column>
+        <el-table-column label="提醒安排" min-width="165">
+          <template #default="{ row }">
+            <div v-if="row.reminder_mode !== 'none'">{{ formatDate(row.next_reminder_date) }}</div>
+            <div class="record-secondary">{{ reminderSummary(row.reminder_mode, row.remind_days_before, row.remind_days_after) }}</div>
+          </template>
+        </el-table-column>
         <el-table-column label="续费方式 / 备注" min-width="190"><template #default="{ row }"><el-link v-if="isHttpUrl(row.renewal_method)" type="primary" :href="row.renewal_method || ''" target="_blank" rel="noopener noreferrer">{{ row.renewal_method }}</el-link><span v-else>{{ row.renewal_method || '—' }}</span><div v-if="row.remarks" class="record-secondary">{{ row.remarks }}</div></template></el-table-column>
         <el-table-column label="操作人 / 时间" min-width="125"><template #default="{ row }"><div>{{ row.operator?.username || '—' }}</div><div class="record-secondary">{{ formatDate(row.created_at) }}</div></template></el-table-column>
         <el-table-column label="附件" width="100"><template #default="{ row }"><el-button size="small" link type="primary" :aria-expanded="expandedRowId === row.id" @click="expandRow(row)">{{ expandedRowId === row.id ? '收起' : '查看' }}{{ row.attachments ? ` (${row.attachments.length})` : '' }}</el-button></template></el-table-column>
@@ -119,22 +134,9 @@
         <el-form-item label="订阅起始日期">
           <el-date-picker v-model="subscriptionForm.start_date" value-format="YYYY-MM-DD" type="date" style="width: 100%" />
         </el-form-item>
-        <el-form-item label="当前到期日">
-          <el-date-picker v-model="subscriptionForm.current_expiry_date" value-format="YYYY-MM-DD" type="date" style="width: 100%" />
-        </el-form-item>
-        <el-form-item label="续费周期">
-          <el-input-number v-model="subscriptionForm.renewal_period_value" aria-label="续费周期数值" :min="1" style="width: 48%" />
-          <el-select v-model="subscriptionForm.renewal_period_unit" aria-label="续费周期单位" style="width: 48%; margin-left: 4%">
-            <el-option label="天" value="day" />
-            <el-option label="月" value="month" />
-            <el-option label="年" value="year" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="提醒开始日">
-          <el-date-picker v-model="subscriptionForm.next_reminder_start_date" value-format="YYYY-MM-DD" type="date" style="width: 100%" />
-        </el-form-item>
-        <el-form-item label="提前提醒天数">
-          <el-input-number v-model="subscriptionForm.remind_days_before" :min="0" style="width: 100%" />
+        <ScheduleFields :form="subscriptionForm" />
+        <el-form-item label="续费入口">
+          <el-input v-model="subscriptionForm.renewal_url" placeholder="续费网址或办理方式" />
         </el-form-item>
         <el-form-item label="主负责人">
           <el-input v-model="subscriptionForm.owner_name" placeholder="请输入主负责人姓名" />
@@ -174,49 +176,18 @@
         label-position="top"
         :disabled="renewalSubmitting"
       >
-        <el-row :gutter="20">
-          <el-col :span="12">
-            <el-form-item label="续费日期">
-              <el-date-picker
-                v-model="renewalForm.renewal_date"
-                type="date"
-                placeholder="选择续费日期"
-                style="width: 100%"
-              />
+        <div class="subscription-form-grid">
+          <el-form-item label="续费日期" prop="renewal_date">
+            <el-date-picker v-model="renewalForm.renewal_date" value-format="YYYY-MM-DD" type="date" style="width: 100%" />
+          </el-form-item>
+          <template v-if="!editingRenewalRecord">
+            <el-form-item label="原到期日">
+              <span class="subscription-number">{{ renewalForm.previous_expiry_date }}</span>
             </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item label="下次提醒时间" prop="next_reminder_date">
-              <el-date-picker
-                v-model="renewalForm.next_reminder_date"
-                type="date"
-                placeholder="选择下次提醒时间"
-                style="width: 100%"
-              />
-            </el-form-item>
-          </el-col>
-        </el-row>
-        <el-row :gutter="20">
-          <el-col :span="12">
-            <el-form-item label="提前提醒天数">
-              <el-input-number 
-                v-model="renewalForm.remind_days_before" 
-                :min="0" 
-                :max="365" 
-                placeholder="提前天数"
-                style="width: 100%"
-              />
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item label="提醒方式">
-              <el-select v-model="renewalForm.reminder_mode" placeholder="选择提醒方式" style="width: 100%">
-                <el-option label="每日提醒" value="daily" />
-                <el-option label="仅提醒一次" value="once" />
-              </el-select>
-            </el-form-item>
-          </el-col>
-        </el-row>
+            <ScheduleFields :form="renewalForm" :previous="renewalForm.previous_expiry_date" />
+          </template>
+          <p v-else class="subscription-muted">此处只修改续费记录。当前到期日和提醒请在「编辑订阅」中调整。</p>
+        </div>
         <el-row :gutter="20">
           <el-col :span="12">
             <el-form-item label="费用">
@@ -293,9 +264,13 @@ import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox, type UploadFile } from 'element-plus'
 import * as echarts from 'echarts'
 import { useSubscriptionStore } from '@/stores/subscription'
-import { subscriptionApi } from '@/api/subscription'
-import type { Subscription, SubscriptionRenewalRecord, SubscriptionRenewalAttachment } from '@/api/types'
-import { formatSubscriptionDuration } from '@/utils/subscription-duration'
+import { subscriptionApi, type Subscription, type SubscriptionRenewalRecord } from '@/api/subscription'
+import type { SubscriptionRenewalAttachment } from '@/api/types'
+import { formatSubscriptionDuration, addSubscriptionPeriod, reminderStart, reminderSummary } from '@/utils/subscription-duration'
+import ScheduleFields from './ScheduleFields.vue'
+
+type PeriodUnit = Subscription['renewal_period_unit']
+const periodLabels = { day: '天', month: '月', year: '年' }
 import { createModernBarChart } from '@/utils/chartTheme'
 import '@/styles/subscription.css'
 
@@ -321,34 +296,40 @@ const expandedAttachments = ref<SubscriptionRenewalAttachment[]>([])
 const subscriptionDialogVisible = ref(false)
 const subscriptionSubmitting = ref(false)
 const subscriptionFormRef = ref()
-const subscriptionForm = reactive<Partial<Subscription>>({
-  type_id: undefined,
+const subscriptionForm = reactive({
+  type_id: undefined as number | undefined,
   name: '',
   subject: '',
-  provider: null,
-  start_date: null,
+  provider: null as string | null,
+  renewal_url: null as string | null,
+  start_date: null as string | null,
   current_expiry_date: '',
-  next_reminder_start_date: null,
+  next_reminder_start_date: null as string | null,
   renewal_period_value: 1,
-  renewal_period_unit: 'month',
+  renewal_period_unit: 'month' as PeriodUnit,
   remind_days_before: 30,
-  reminder_mode: 'daily',
+  reminder_mode: 'daily' as Subscription['reminder_mode'],
+  remind_days_after: 0,
   owner_name: null,
   cc_names: null,
   fee: null,
   notes: null,
-  status: 'active'
+  status: 'active' as Subscription['status']
 })
 
 const renewalForm = reactive({
   renewal_date: null as string | null,
-  next_reminder_date: null as string | null,
+  previous_expiry_date: '',
+  current_expiry_date: '',
+  renewal_period_value: 1,
+  renewal_period_unit: 'month' as PeriodUnit,
+  next_reminder_start_date: null as string | null,
   remind_days_before: 0,
-  reminder_mode: 'daily' as 'daily' | 'once',
+  remind_days_after: 0,
+  reminder_mode: 'daily' as Subscription['reminder_mode'],
   fee: null as number | null,
   renewal_method: null as string | null,
   remarks: null as string | null,
-  status: 'active' as 'active' | 'completed' | 'voided'
 })
 
 const contractFile = ref<File | null | undefined>(null)
@@ -443,7 +424,7 @@ onBeforeUnmount(() => {
 })
 
 const renewalRules = {
-  next_reminder_date: [{ required: true, message: '请选择下次提醒时间', trigger: 'change' }]
+  renewal_date: [{ required: true, message: '请选择续费日期', trigger: 'change' }]
 }
 
 const subscriptionRules = {
@@ -456,19 +437,24 @@ const goBack = () => {
   router.push('/subscriptions')
 }
 
+const originalExpiry = ref<string | null>(null)
+
 const editSubscription = () => {
   if (!subscription.value) return
+  originalExpiry.value = subscription.value.current_expiry_date ?? null
   Object.assign(subscriptionForm, {
     type_id: subscription.value.type_id,
     name: subscription.value.name,
     subject: subscription.value.subject,
     provider: subscription.value.provider,
+    renewal_url: subscription.value.renewal_url,
     start_date: subscription.value.start_date ? String(subscription.value.start_date).split('T')[0] : null,
     current_expiry_date: subscription.value.current_expiry_date ? String(subscription.value.current_expiry_date).split('T')[0] : '',
     next_reminder_start_date: subscription.value.next_reminder_start_date ? String(subscription.value.next_reminder_start_date).split('T')[0] : null,
-    renewal_period_value: subscription.value.renewal_period_value,
-    renewal_period_unit: subscription.value.renewal_period_unit,
+    renewal_period_value: subscription.value.renewal_period_value ?? 1,
+    renewal_period_unit: subscription.value.renewal_period_unit ?? 'month',
     remind_days_before: subscription.value.remind_days_before,
+    remind_days_after: subscription.value.remind_days_after ?? 0,
     reminder_mode: subscription.value.reminder_mode || 'daily',
     owner_name: subscription.value.owner_name,
     cc_names: subscription.value.cc_names,
@@ -480,14 +466,17 @@ const editSubscription = () => {
 }
 
 const submitSubscriptionForm = async () => {
-  await subscriptionFormRef.value.validate()
-  subscriptionSubmitting.value = true
-  try {
+  if (!subscriptionFormRef.value) return
+  if (!await subscriptionFormRef.value.validate().catch(() => false) || subscriptionSubmitting.value) return
   if (subscriptionForm.start_date && subscriptionForm.current_expiry_date && subscriptionForm.start_date > subscriptionForm.current_expiry_date) {
     ElMessage.error('订阅起始日期不能晚于当前到期日')
     return
   }
-    const response = await store.updateSubscription(subscriptionId.value, { ...subscriptionForm })
+  subscriptionSubmitting.value = true
+  try {
+    const response = await store.updateSubscription(subscriptionId.value, {
+      ...subscriptionForm, previous_expiry_date: originalExpiry.value
+    })
     if (response.success) {
       ElMessage.success('订阅更新成功')
       subscriptionDialogVisible.value = false
@@ -515,17 +504,30 @@ const toggleStatus = async () => {
 }
 
 const showRenewalDialog = () => {
+  const sub = subscription.value
+  if (!sub?.current_expiry_date) {
+    ElMessage.warning('请先编辑订阅，设置当前到期日')
+    return
+  }
   editingRenewalRecord.value = false
   editingRenewalRecordId.value = null
+  const previous = sub.current_expiry_date.slice(0, 10)
+  const value = sub.renewal_period_value ?? 1
+  const unit = sub.renewal_period_unit ?? 'month'
+  const expiry = addSubscriptionPeriod(previous, value, unit)
   Object.assign(renewalForm, {
-    renewal_date: null,
-    next_reminder_date: null,
-    remind_days_before: 0,
-    reminder_mode: 'daily',
-    fee: null,
+    renewal_date: new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date()),
+    previous_expiry_date: previous,
+    current_expiry_date: expiry,
+    renewal_period_value: value,
+    renewal_period_unit: unit,
+    next_reminder_start_date: sub.reminder_mode === 'none' ? null : reminderStart(expiry, sub.remind_days_before),
+    remind_days_before: sub.remind_days_before,
+    remind_days_after: sub.remind_days_after ?? 0,
+    reminder_mode: sub.reminder_mode,
+    fee: sub.fee == null ? null : Number(sub.fee),
     renewal_method: null,
-    remarks: null,
-    status: 'active'
+    remarks: null
   })
   contractFile.value = null
   invoiceFile.value = null
@@ -537,13 +539,9 @@ const editRenewalRecord = (row: SubscriptionRenewalRecord) => {
   editingRenewalRecordId.value = row.id
   Object.assign(renewalForm, {
     renewal_date: row.renewal_date,
-    next_reminder_date: row.next_reminder_date,
-    remind_days_before: row.remind_days_before,
-    reminder_mode: row.reminder_mode,
     fee: row.fee,
     renewal_method: row.renewal_method,
     remarks: row.remarks,
-    status: row.status
   })
   contractFile.value = null
   invoiceFile.value = null
@@ -551,36 +549,35 @@ const editRenewalRecord = (row: SubscriptionRenewalRecord) => {
 }
 
 const submitRenewalForm = async () => {
-  await renewalFormRef.value.validate()
+  if (renewalSubmitting.value || !await renewalFormRef.value.validate().catch(() => false)) return
+  if (renewalSubmitting.value) return
   renewalSubmitting.value = true
-  
+  const id = subscriptionId.value
   try {
-    let response
-    if (editingRenewalRecord.value) {
-      if (!editingRenewalRecordId.value) {
-        throw new Error('缺少正在编辑的续费记录ID')
-      }
-      response = await subscriptionApi.updateRenewalRecord(editingRenewalRecordId.value, { ...renewalForm })
-    } else {
-      response = await subscriptionApi.createRenewalRecord(subscriptionId.value, { ...renewalForm })
-    }
-    
-    if (response.success) {
-      ElMessage.success(editingRenewalRecord.value ? '更新续费记录成功' : '登记续费成功')
+    const { renewal_date, fee, renewal_method, remarks, previous_expiry_date, current_expiry_date,
+      next_reminder_start_date, renewal_period_value, renewal_period_unit, reminder_mode,
+      remind_days_before, remind_days_after } = renewalForm
+    const details = { renewal_date, fee, renewal_method, remarks }
+    const response = editingRenewalRecordId.value
+      ? await subscriptionApi.updateRenewalRecord(editingRenewalRecordId.value, details)
+      : await subscriptionApi.createRenewalRecord(id, {
+          ...details, previous_expiry_date, new_expiry_date: current_expiry_date,
+          renewal_period_value, renewal_period_unit, next_reminder_date: next_reminder_start_date,
+          reminder_mode, remind_days_before, remind_days_after
+        })
+    if (response.success && response.data) {
+      const recordId = response.data.id
       renewalDialogVisible.value = false
-      
-      const recordId = editingRenewalRecord.value ? editingRenewalRecordId.value! : response.data!.id
-      if (contractFile.value) {
-        await uploadRenewalAttachment(recordId, 'contract', contractFile.value)
+      ElMessage.success(editingRenewalRecord.value ? '更新续费记录成功' : '登记续费成功')
+      try {
+        if (contractFile.value) await uploadRenewalAttachment(recordId, 'contract', contractFile.value)
+        if (invoiceFile.value) await uploadRenewalAttachment(recordId, 'invoice', invoiceFile.value)
+      } catch {
+        ElMessage.warning('续费已保存，附件未全部上传。请编辑该记录补传，不要重复登记。')
       }
-      if (invoiceFile.value) {
-        await uploadRenewalAttachment(recordId, 'invoice', invoiceFile.value)
-      }
-      
-      await store.fetchRenewalLogs(subscriptionId.value)
-      if (expandedRowId.value === recordId) {
-        await loadAttachments(recordId)
-      }
+      await store.fetchSubscription(id)
+      await store.fetchRenewalLogs(id)
+      if (expandedRowId.value === recordId) await loadAttachments(recordId)
     } else {
       ElMessage.error(response.message || (editingRenewalRecord.value ? '更新续费记录失败' : '登记续费失败'))
     }

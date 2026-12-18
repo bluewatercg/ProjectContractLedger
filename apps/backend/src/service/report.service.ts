@@ -2,822 +2,198 @@ import { Provide } from '@midwayjs/core';
 import { InjectEntityModel } from '@midwayjs/typeorm';
 import { Repository, SelectQueryBuilder } from 'typeorm';
 import { Contract } from '../entity/contract.entity';
-import { invoiceSummary, issuedInvoice } from '../utils/invoice-summary';
-import { businessDay, lifecycleSql } from '../utils/contract-lifecycle';
 import { Invoice } from '../entity/invoice.entity';
 import { Payment } from '../entity/payment.entity';
-import { Reconciliation } from '../entity/reconciliation.entity';
-import {
-  ReportQueryParams,
-  ContractReportData,
-  InvoiceReportData,
-  PaymentReportData,
-  ReconciliationReportData,
-  ReportDataItem,
-} from '../interface';
+import { businessDay, lifecycleSql } from '../utils/contract-lifecycle';
+import { cents, invoiceSummary, issuedInvoice } from '../utils/invoice-summary';
+import { ContractReportData, InvoiceReportData, ReportQueryParams } from '../interface';
 
-// 简单的内存缓存接口
-interface CacheItem {
-  data: any;
-  timestamp: number;
-  ttl: number;
+export class ReportInputError extends Error {}
+
+export function validateReport({ kitId, startDate, endDate, groupBy }: ReportQueryParams) {
+  if (!Number.isSafeInteger(kitId) || kitId <= 0) throw new ReportInputError('请选择单个套账');
+  if (groupBy !== undefined && !['day', 'month', 'quarter', 'year'].includes(groupBy))
+    throw new ReportInputError('无效的时间维度');
+  for (const date of [startDate, endDate]) {
+    if (date != null && (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+      !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date))
+      throw new ReportInputError('日期格式错误');
+  }
+  if (startDate && endDate && startDate > endDate) throw new ReportInputError('开始日期不能晚于结束日期');
 }
 
-class SimpleCache {
-  private cache = new Map<string, CacheItem>();
+export const checkLabels = { checked: '已核对', pending: '待审批', unchecked: '待核对' };
+export function checkGroup(status: string): keyof typeof checkLabels {
+  if (status === 'approved' || status === 'exempt') return 'checked';
+  return status === 'pending' ? 'pending' : 'unchecked';
+}
+const ratio = (part: number, total: number) => total ? part * 100 / total : 0;
+const dateText = (date: Date) => date.toISOString().slice(0, 10);
+function periodOf(date: string, groupBy: string) {
+  if (!date) return '';
+  if (groupBy === 'day') return date;
+  if (groupBy === 'year') return date.slice(0, 4);
+  if (groupBy === 'quarter') return `${date.slice(0, 4)}-Q${Math.ceil(Number(date.slice(5, 7)) / 3)}`;
+  return date.slice(0, 7);
+}
+function periodRange(period: string, { startDate, endDate }: ReportQueryParams) {
+  if (!period) return '日期未登记';
+  if (period.length === 10) return period;
+  const quarter = period.includes('Q');
+  const month = quarter ? (Number(period.slice(-1)) - 1) * 3 : Number(period.slice(5) || 1) - 1;
+  const year = Number(period.slice(0, 4));
+  const start = dateText(new Date(Date.UTC(year, month, 1)));
+  const end = dateText(new Date(Date.UTC(year, month + (quarter ? 3 : period.length === 4 ? 12 : 1), 0)));
+  return `${startDate > start ? startDate : start} 至 ${endDate < end ? endDate : end}`;
+}
 
-  set(key: string, data: any, ttlSeconds = 300): void {
-    this.cache.set(key, {
-      data,
-      timestamp: Date.now(),
-      ttl: ttlSeconds * 1000,
-    });
+interface Daily {
+  date: string | Date;
+  category: string;
+  count: string;
+  amount: string;
+  checkStatus?: string;
+  allocated?: string;
+  uninvoiced?: string;
+}
+function aggregate(rows: Daily[], params: ReportQueryParams, labels: Record<string, string>, checks = false) {
+  const periods = new Map<string, { count: number; amount: number; checkedCount: number; pendingCount: number; uncheckedCount: number }>();
+  const groups = new Map<string, { count: number; amount: number }>();
+  let totalCount = 0, total = 0, allocated = 0, uninvoiced = 0;
+  for (const row of rows) {
+    const date = row.date instanceof Date ? businessDay(row.date) : row.date;
+    const period = periodOf(date, params.groupBy);
+    const item = periods.get(period) || { count: 0, amount: 0, checkedCount: 0, pendingCount: 0, uncheckedCount: 0 };
+    const category = checks ? checkGroup(row.checkStatus) : row.category;
+    const group = groups.get(category) || { count: 0, amount: 0 };
+    const count = Number(row.count), amount = cents(row.amount);
+    item.count += count;
+    item.amount += amount;
+    if (checks) item[`${checkGroup(row.checkStatus)}Count` as const] += count;
+    periods.set(period, item);
+    group.count += count;
+    group.amount += amount;
+    groups.set(category, group);
+    totalCount += count;
+    total += amount;
+    allocated += cents(row.allocated);
+    uninvoiced += cents(row.uninvoiced);
   }
+  const trend = Array.from(periods, ([period, item]) => ({
+    period, periodLabel: period || '日期未登记', dateRange: periodRange(period, params), count: item.count,
+    ...(checks ? { checkedCount: item.checkedCount, pendingCount: item.pendingCount, uncheckedCount: item.uncheckedCount,
+      percentage: ratio(item.checkedCount, item.count) } : { amount: item.amount / 100, percentage: ratio(item.amount, total) }),
+  }));
+  const statusDistribution = Array.from(groups, ([status, item]) => ({
+    status, statusLabel: labels[status] || status, count: item.count, amount: item.amount / 100, percentage: ratio(item.count, totalCount),
+  }));
+  const count = (key: string) => groups.get(key)?.count || 0;
+  return { totalCount, totalAmount: total / 100, averageAmount: totalCount ? total / 100 / totalCount : 0, count,
+    allocatedAmount: allocated / 100, uninvoicedAmount: uninvoiced / 100, unallocatedAmount: (total - allocated) / 100,
+    trend, statusDistribution };
+}
 
-  get(key: string): any | null {
-    const item = this.cache.get(key);
-    if (!item) return null;
-
-    const now = Date.now();
-    if (now - item.timestamp > item.ttl) {
-      this.cache.delete(key);
-      return null;
-    }
-
-    return item.data;
-  }
-
-  clear(): void {
-    this.cache.clear();
-  }
-
-  delete(key: string): void {
-    this.cache.delete(key);
-  }
+function daily<T>(query: SelectQueryBuilder<T>, params: ReportQueryParams, alias: string, date: string, category: string, amount: string) {
+  query.andWhere(`${alias}.kit_id = :kitId`, { kitId: params.kitId });
+  if (params.startDate) query.andWhere(`${date} >= :startDate`, { startDate: params.startDate });
+  if (params.endDate) query.andWhere(`${date} < :endExclusive`, { endExclusive: dateText(new Date(Date.parse(params.endDate) + 86400000)) });
+  return query.clone().select(`DATE(${date})`, 'date').addSelect(category, 'category')
+    .addSelect('COUNT(*)', 'count').addSelect(`SUM(${amount})`, 'amount')
+    .groupBy(`DATE(${date})`).addGroupBy(category).orderBy('date', 'ASC');
 }
 
 @Provide()
 export class ReportService {
   @InjectEntityModel(Contract)
   contractRepository: Repository<Contract>;
-
   @InjectEntityModel(Invoice)
   invoiceRepository: Repository<Invoice>;
-
   @InjectEntityModel(Payment)
   paymentRepository: Repository<Payment>;
 
-  @InjectEntityModel(Reconciliation)
-  reconciliationRepository: Repository<Reconciliation>;
+  private contractCache = new Map<string, { expires: number; data: ContractReportData }>();
 
-  // 缓存实例
-  private cache = new SimpleCache();
-
-  /**
-   * 获取合同报表
-   */
-  async getContractReport(
-    params: ReportQueryParams
-  ): Promise<ContractReportData> {
-    const cacheKey = `contract_report_${JSON.stringify(params)}`;
-    const cachedData = this.cache.get(cacheKey);
-    if (cachedData) {
-      return cachedData;
-    }
-
-    const { startDate, endDate, kitId } = params;
-
-    // 构建基础查询
-    const baseQuery = this.contractRepository.createQueryBuilder('contract');
-
-    if (kitId) {
-      baseQuery.andWhere('contract.kit_id = :kitId', { kitId });
-    }
-
-    this.applyDateRange(baseQuery, 'contract.start_date', startDate, endDate);
-
-    // 获取汇总数据
-    const summaryQuery = baseQuery.clone();
-    const summaryResult = await summaryQuery
-      .setParameter('today', businessDay())
-      .select('COUNT(*)', 'totalCount')
-      .addSelect('SUM(contract.total_amount)', 'totalAmount')
-      .addSelect(
-        `SUM(CASE WHEN (${lifecycleSql(
-          'contract'
-        )}) = 'active' THEN 1 ELSE 0 END)`,
-        'activeCount'
-      )
-      .addSelect(
-        `SUM(CASE WHEN (${lifecycleSql(
-          'contract'
-        )}) = 'completed' THEN 1 ELSE 0 END)`,
-        'completedCount'
-      )
-      .getRawOne();
-
-    const summary = {
-      totalCount: parseInt(summaryResult.totalCount) || 0,
-      totalAmount: parseFloat(summaryResult.totalAmount) || 0,
-      activeCount: parseInt(summaryResult.activeCount) || 0,
-      completedCount: parseInt(summaryResult.completedCount) || 0,
-      averageAmount:
-        parseInt(summaryResult.totalCount) > 0
-          ? parseFloat(summaryResult.totalAmount) /
-            parseInt(summaryResult.totalCount)
-          : 0,
-    };
-
-    // 获取趋势数据
-    const trend = await this.getContractTrend(params);
-
-    // 获取状态分布
-    const statusDistribution = await this.getContractStatusDistribution(params);
-
-    const result = {
-      summary,
-      trend,
-      statusDistribution,
-    };
-
-    // 缓存结果，TTL为5分钟
-    this.cache.set(cacheKey, result, 300);
-
-    return result;
+  clearCache() {
+    this.contractCache.clear();
   }
 
-  /**
-   * 获取发票报表
-   */
-  async getInvoiceReport(
-    params: ReportQueryParams
-  ): Promise<InvoiceReportData> {
-    const cacheKey = `invoice_report_${JSON.stringify(params)}`;
-    const cachedData = this.cache.get(cacheKey);
-    if (cachedData) {
-      return cachedData;
-    }
-
-    const { startDate, endDate, kitId } = params;
-
-    // 构建基础查询 - 财务汇总排除已作废发票
-    const baseQuery = this.invoiceRepository
-      .createQueryBuilder('invoice')
-      .where(issuedInvoice);
-
-    if (kitId) {
-      baseQuery.andWhere('invoice.kit_id = :kitId', { kitId });
-    }
-
-    this.applyDateRange(baseQuery, 'invoice.issue_date', startDate, endDate);
-
-    const summary = await invoiceSummary(baseQuery);
-
-    // 获取趋势数据
-    const trend = await this.getInvoiceTrend(params);
-
-    // 获取状态分布
-    const statusDistribution = await this.getInvoiceStatusDistribution(params);
-
-    const result = {
-      summary,
-      trend,
-      statusDistribution,
-    };
-
-    // 缓存结果，TTL为5分钟
-    this.cache.set(cacheKey, result, 300);
-
-    return result;
-  }
-
-  /**
-   * 获取支付报表
-   */
-  async getPaymentReport(
-    params: ReportQueryParams
-  ): Promise<PaymentReportData> {
-    const cacheKey = `payment_report_${JSON.stringify(params)}`;
-    const cachedData = this.cache.get(cacheKey);
-    if (cachedData) {
-      return cachedData;
-    }
-
-    const { startDate, endDate, kitId } = params;
-
-    // 构建基础查询
-    const baseQuery = this.paymentRepository
-      .createQueryBuilder('payment')
-      .innerJoin(
-        'payment.invoice',
-        'invoice',
-        'payment.kit_id = invoice.kit_id'
-      )
-      .where(issuedInvoice);
-
-    if (kitId) {
-      baseQuery.andWhere('payment.kit_id = :kitId', { kitId });
-    }
-
-    this.applyDateRange(baseQuery, 'payment.payment_date', startDate, endDate);
-
-    // 获取汇总数据
-    const summaryQuery = baseQuery.clone();
-    const summaryResult = await summaryQuery
-      .select('COUNT(*)', 'totalCount')
-      .addSelect(
-        "SUM(CASE WHEN payment.status = 'completed' THEN 1 ELSE 0 END)",
-        'completedCount'
-      )
-      .addSelect(
-        "SUM(CASE WHEN payment.status = 'completed' THEN payment.amount ELSE 0 END)",
-        'completedAmount'
-      )
-      .getRawOne();
-
-    const summary = {
-      totalCount: parseInt(summaryResult.totalCount) || 0,
-      totalAmount: parseFloat(summaryResult.completedAmount) || 0,
-      completedCount: parseInt(summaryResult.completedCount) || 0,
-      completedAmount: parseFloat(summaryResult.completedAmount) || 0,
-      averageAmount:
-        parseInt(summaryResult.completedCount) > 0
-          ? parseFloat(summaryResult.completedAmount) /
-            parseInt(summaryResult.completedCount)
-          : 0,
-    };
-
-    // 获取趋势数据
-    const trend = await this.getPaymentTrend(params);
-
-    // 获取支付方式分布
-    const methodDistribution = await this.getPaymentMethodDistribution(params);
-
-    const result = {
-      summary,
-      trend,
-      methodDistribution,
-    };
-
-    // 缓存结果，TTL为5分钟
-    this.cache.set(cacheKey, result, 300);
-
-    return result;
-  }
-
-  /**
-   * 获取对账报表
-   */
-  async getReconciliationReport(
-    params: ReportQueryParams
-  ): Promise<ReconciliationReportData> {
-    const cacheKey = `reconciliation_report_${JSON.stringify(params)}`;
-    const cachedData = this.cache.get(cacheKey);
-    if (cachedData) {
-      return cachedData;
-    }
-
-    const { startDate, endDate, kitId } = params;
-
-    // 构建基础查询
-    const baseQuery = this.reconciliationRepository
-      .createQueryBuilder('reconciliation')
-      .innerJoin(
-        'reconciliation.invoice',
-        'invoice',
-        'reconciliation.kit_id = invoice.kit_id'
-      )
-      .where(issuedInvoice);
-
-    if (kitId) {
-      baseQuery.andWhere('reconciliation.kit_id = :kitId', { kitId });
-    }
-
-    this.applyDateRange(
-      baseQuery,
-      'reconciliation.reconciled_at',
-      startDate,
-      endDate
-    );
-
-    // 获取汇总数据
-    const summaryQuery = baseQuery.clone();
-    const summaryResult = await summaryQuery
-      .select('COUNT(*)', 'totalCount')
-      .addSelect(
-        "SUM(CASE WHEN reconciliation.status = 'matched' THEN 1 ELSE 0 END)",
-        'matchedCount'
-      )
-      .addSelect(
-        "SUM(CASE WHEN reconciliation.status != 'matched' THEN 1 ELSE 0 END)",
-        'unmatchedCount'
-      )
-      .addSelect(
-        'SUM(ABS(reconciliation.difference_amount))',
-        'totalDifference'
-      )
-      .getRawOne();
-
-    const summary = {
-      totalCount: parseInt(summaryResult.totalCount) || 0,
-      matchedCount: parseInt(summaryResult.matchedCount) || 0,
-      unmatchedCount: parseInt(summaryResult.unmatchedCount) || 0,
-      totalDifference: parseFloat(summaryResult.totalDifference) || 0,
-    };
-
-    // 获取趋势数据
-    const trend = await this.getReconciliationTrend(params);
-
-    // 获取状态分布
-    const statusDistribution = await this.getReconciliationStatusDistribution(
-      params
-    );
-
-    const result = {
-      summary,
-      trend,
-      statusDistribution,
-    };
-
-    // 缓存结果，TTL为5分钟
-    this.cache.set(cacheKey, result, 300);
-
-    return result;
-  }
-
-  /**
-   * 获取财务汇总报表
-   */
-  async getFinancialSummary(params: ReportQueryParams): Promise<any> {
-    const cacheKey = `financial_summary_${JSON.stringify(params)}`;
-    const cachedData = this.cache.get(cacheKey);
-    if (cachedData) {
-      return cachedData;
-    }
-
-    // 并行获取各类报表数据
-    const [contractReport, invoiceReport, paymentReport, reconciliationReport] =
-      await Promise.all([
-        this.getContractReport(params),
-        this.getInvoiceReport(params),
-        this.getPaymentReport(params),
-        this.getReconciliationReport(params),
-      ]);
-
-    const result = {
-      contracts: contractReport,
-      invoices: invoiceReport,
-      payments: paymentReport,
-      reconciliations: reconciliationReport,
-      financialHealth: {
-        contractFulfillmentRate:
-          contractReport.summary.totalCount > 0
-            ? (contractReport.summary.completedCount /
-                contractReport.summary.totalCount) *
-              100
-            : 0,
-        invoicePaymentRate:
-          invoiceReport.summary.totalCount > 0
-            ? (invoiceReport.summary.paidCount /
-                invoiceReport.summary.totalCount) *
-              100
-            : 0,
-        collectionEfficiency:
-          invoiceReport.summary.totalAmount > 0
-            ? ((invoiceReport.summary.paidAmount -
-                invoiceReport.summary.overpaidAmount) /
-                invoiceReport.summary.totalAmount) *
-              100
-            : 0,
-        reconciliationAccuracy:
-          reconciliationReport.summary.totalCount > 0
-            ? (reconciliationReport.summary.matchedCount /
-                reconciliationReport.summary.totalCount) *
-              100
-            : 0,
-      },
-    };
-
-    // 缓存结果，TTL为5分钟
-    this.cache.set(cacheKey, result, 300);
-
-    return result;
-  }
-
-  /**
-   * 获取合同趋势数据
-   */
-  private async getContractTrend(
-    params: ReportQueryParams
-  ): Promise<ReportDataItem[]> {
-    const { startDate, endDate, groupBy = 'month', kitId } = params;
-
-    const query = this.contractRepository.createQueryBuilder('contract');
-
-    if (kitId) {
-      query.andWhere('contract.kit_id = :kitId', { kitId });
-    }
-
-    this.applyDateRange(query, 'contract.start_date', startDate, endDate);
-
-    // 根据时间维度分组
-    query
-      .select(this.periodSql('contract.start_date', groupBy), 'period')
-      .addSelect('COUNT(*)', 'count')
-      .addSelect('SUM(contract.total_amount)', 'amount')
-      .groupBy('period')
-      .orderBy('period', 'ASC');
-
-    const result = await query.getRawMany();
-
-    return result.map(item => ({
-      period: item.period,
-      periodLabel: this.formatPeriodLabel(item.period, groupBy),
-      count: parseInt(item.count) || 0,
-      amount: parseFloat(item.amount) || 0,
-    }));
-  }
-
-  /**
-   * 获取合同状态分布
-   */
-  private async getContractStatusDistribution(params: ReportQueryParams) {
-    const { startDate, endDate, kitId } = params;
-
-    const query = this.contractRepository.createQueryBuilder('contract');
-
-    if (kitId) {
-      query.andWhere('contract.kit_id = :kitId', { kitId });
-    }
-
-    this.applyDateRange(query, 'contract.start_date', startDate, endDate);
-
-    query
-      .setParameter('today', businessDay())
-      .select(lifecycleSql('contract'), 'status')
-      .addSelect('COUNT(*)', 'count')
-      .addSelect('SUM(contract.total_amount)', 'amount')
-      .groupBy(lifecycleSql('contract'));
-
-    const result = await query.getRawMany();
-
-    const statusLabels = {
-      draft: '草稿',
-      active: '执行中',
-      pending: '待生效',
-      expired: '已到期',
-      conflict: '状态冲突',
-      expired_non_renewed: '到期未续签',
-      completed: '已完成',
-      cancelled: '已取消',
-    };
-
-    const totalCount = result.reduce(
-      (sum, item) => sum + parseInt(item.count),
-      0
-    );
-
-    return result.map(item => ({
-      status: item.status,
-      statusLabel: statusLabels[item.status] || item.status,
-      count: parseInt(item.count) || 0,
-      amount: parseFloat(item.amount) || 0,
-      percentage:
-        totalCount > 0 ? (parseInt(item.count) / totalCount) * 100 : 0,
-    }));
-  }
-
-  /**
-   * 获取发票趋势数据
-   */
-  private async getInvoiceTrend(
-    params: ReportQueryParams
-  ): Promise<ReportDataItem[]> {
-    const { startDate, endDate, groupBy = 'month', kitId } = params;
-
-    // 财务趋势排除已作废发票
-    const query = this.invoiceRepository
-      .createQueryBuilder('invoice')
-      .where(issuedInvoice);
-
-    if (kitId) {
-      query.andWhere('invoice.kit_id = :kitId', { kitId });
-    }
-
-    this.applyDateRange(query, 'invoice.issue_date', startDate, endDate);
-
-    // 根据时间维度分组
-    query
-      .select(this.periodSql('invoice.issue_date', groupBy), 'period')
-      .addSelect('COUNT(*)', 'count')
-      .addSelect('SUM(invoice.total_amount)', 'amount')
-      .groupBy('period')
-      .orderBy('period', 'ASC');
-
-    const result = await query.getRawMany();
-
-    return result.map(item => ({
-      period: item.period,
-      periodLabel: this.formatPeriodLabel(item.period, groupBy),
-      count: parseInt(item.count) || 0,
-      amount: parseFloat(item.amount) || 0,
-    }));
-  }
-
-  /**
-   * 获取发票状态分布
-   */
-  private async getInvoiceStatusDistribution(params: ReportQueryParams) {
-    const { startDate, endDate, kitId } = params;
-
-    const query = this.invoiceRepository
-      .createQueryBuilder('invoice')
-      .where(issuedInvoice);
-
-    if (kitId) {
-      query.andWhere('invoice.kit_id = :kitId', { kitId });
-    }
-
-    this.applyDateRange(query, 'invoice.issue_date', startDate, endDate);
-
-    query
-      .select('invoice.status', 'status')
-      .addSelect('COUNT(*)', 'count')
-      .addSelect('SUM(invoice.total_amount)', 'amount')
-      .groupBy('invoice.status');
-
-    const result = await query.getRawMany();
-
-    const statusLabels = {
-      draft: '草稿',
-      sent: '已开票',
-      bad_debt: '坏账',
-      paid: '已支付',
-      overdue: '逾期',
-      cancelled: '已作废',
-    };
-
-    const totalCount = result.reduce(
-      (sum, item) => sum + parseInt(item.count),
-      0
-    );
-
-    return result.map(item => ({
-      status: item.status,
-      statusLabel: statusLabels[item.status] || item.status,
-      count: parseInt(item.count) || 0,
-      amount: parseFloat(item.amount) || 0,
-      percentage:
-        totalCount > 0 ? (parseInt(item.count) / totalCount) * 100 : 0,
-    }));
-  }
-
-  /**
-   * 获取支付趋势数据
-   */
-  private async getPaymentTrend(
-    params: ReportQueryParams
-  ): Promise<ReportDataItem[]> {
-    const { startDate, endDate, groupBy = 'month', kitId } = params;
-
-    const query = this.paymentRepository
-      .createQueryBuilder('payment')
-      .innerJoin(
-        'payment.invoice',
-        'invoice',
-        'payment.kit_id = invoice.kit_id'
-      )
-      .where(issuedInvoice)
-      .andWhere("payment.status = 'completed'");
-
-    if (kitId) {
-      query.andWhere('payment.kit_id = :kitId', { kitId });
-    }
-
-    this.applyDateRange(query, 'payment.payment_date', startDate, endDate);
-
-    // 根据时间维度分组
-    query
-      .select(this.periodSql('payment.payment_date', groupBy), 'period')
-      .addSelect('COUNT(*)', 'count')
-      .addSelect('SUM(payment.amount)', 'amount')
-      .groupBy('period')
-      .orderBy('period', 'ASC');
-
-    const result = await query.getRawMany();
-
-    return result.map(item => ({
-      period: item.period,
-      periodLabel: this.formatPeriodLabel(item.period, groupBy),
-      count: parseInt(item.count) || 0,
-      amount: parseFloat(item.amount) || 0,
-    }));
-  }
-
-  /**
-   * 获取支付方式分布
-   */
-  private async getPaymentMethodDistribution(params: ReportQueryParams) {
-    const { startDate, endDate, kitId } = params;
-
-    const query = this.paymentRepository
-      .createQueryBuilder('payment')
-      .innerJoin(
-        'payment.invoice',
-        'invoice',
-        'payment.kit_id = invoice.kit_id'
-      )
-      .where(issuedInvoice)
-      .andWhere("payment.status = 'completed'");
-
-    if (kitId) {
-      query.andWhere('payment.kit_id = :kitId', { kitId });
-    }
-
-    this.applyDateRange(query, 'payment.payment_date', startDate, endDate);
-
-    query
-      .select('payment.payment_method', 'method')
-      .addSelect('COUNT(*)', 'count')
-      .addSelect('SUM(payment.amount)', 'amount')
-      .groupBy('payment.payment_method');
-
-    const result = await query.getRawMany();
-
-    const methodLabels = {
-      bank_transfer: '银行转账',
-      cash: '现金',
-      check: '支票',
-      online_payment: '在线支付',
-      other: '其他',
-    };
-
-    const totalCount = result.reduce(
-      (sum, item) => sum + parseInt(item.count),
-      0
-    );
-
-    return result.map(item => ({
-      method: item.method,
-      methodLabel: methodLabels[item.method] || item.method,
-      count: parseInt(item.count) || 0,
-      amount: parseFloat(item.amount) || 0,
-      percentage:
-        totalCount > 0 ? (parseInt(item.count) / totalCount) * 100 : 0,
-    }));
-  }
-
-  /**
-   * 获取对账趋势数据
-   */
-  private async getReconciliationTrend(
-    params: ReportQueryParams
-  ): Promise<ReportDataItem[]> {
-    const { startDate, endDate, groupBy = 'month', kitId } = params;
-
-    const query = this.reconciliationRepository
-      .createQueryBuilder('reconciliation')
-      .innerJoin(
-        'reconciliation.invoice',
-        'invoice',
-        'reconciliation.kit_id = invoice.kit_id'
-      )
-      .where(issuedInvoice);
-
-    if (kitId) {
-      query.andWhere('reconciliation.kit_id = :kitId', { kitId });
-    }
-
-    this.applyDateRange(
-      query,
-      'reconciliation.reconciled_at',
-      startDate,
-      endDate
-    );
-
-    // 根据时间维度分组
-    query
-      .select(this.periodSql('reconciliation.reconciled_at', groupBy), 'period')
-      .addSelect('COUNT(*)', 'count')
-      .groupBy('period')
-      .orderBy('period', 'ASC');
-
-    const result = await query.getRawMany();
-
-    return result.map(item => ({
-      period: item.period,
-      periodLabel: this.formatPeriodLabel(item.period, groupBy),
-      count: parseInt(item.count) || 0,
-    }));
-  }
-
-  /**
-   * 获取对账状态分布
-   */
-  private async getReconciliationStatusDistribution(params: ReportQueryParams) {
-    const { startDate, endDate, kitId } = params;
-
-    const query = this.reconciliationRepository
-      .createQueryBuilder('reconciliation')
-      .innerJoin(
-        'reconciliation.invoice',
-        'invoice',
-        'reconciliation.kit_id = invoice.kit_id'
-      )
-      .where(issuedInvoice);
-
-    if (kitId) {
-      query.andWhere('reconciliation.kit_id = :kitId', { kitId });
-    }
-
-    this.applyDateRange(
-      query,
-      'reconciliation.reconciled_at',
-      startDate,
-      endDate
-    );
-
-    query
-      .select('reconciliation.status', 'status')
-      .addSelect('COUNT(*)', 'count')
-      .groupBy('reconciliation.status');
-
-    const result = await query.getRawMany();
-
-    const statusLabels = {
-      matched: '已匹配',
-      unmatched: '未匹配',
-      underpaid: '少付',
-      overpaid: '多付',
-      partial: '部分匹配',
-    };
-
-    const totalCount = result.reduce(
-      (sum, item) => sum + parseInt(item.count),
-      0
-    );
-
-    return result.map(item => ({
-      status: item.status,
-      statusLabel: statusLabels[item.status] || item.status,
-      count: parseInt(item.count) || 0,
-      percentage:
-        totalCount > 0 ? (parseInt(item.count) / totalCount) * 100 : 0,
-    }));
-  }
-
-  private applyDateRange<T>(
-    query: SelectQueryBuilder<T>,
-    column: string,
-    startDate?: string,
-    endDate?: string
-  ) {
-    if (startDate) query.andWhere(`${column} >= :startDate`, { startDate });
-    if (!endDate) return;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
-      query.andWhere(`${column} <= :endDate`, { endDate });
-      return;
-    }
-    const nextDay = new Date(endDate);
-    nextDay.setUTCDate(nextDay.getUTCDate() + 1);
-    query.andWhere(`${column} < :endExclusive`, {
-      endExclusive: nextDay.toISOString().slice(0, 10),
+  async getContractReport(params: ReportQueryParams): Promise<ContractReportData> {
+    validateReport(params);
+    const today = businessDay();
+    const key = today + JSON.stringify(params);
+    const cached = this.contractCache.get(key);
+    if (cached && cached.expires > Date.now()) return cached.data;
+    const query = this.contractRepository.createQueryBuilder('contract')
+      .where("contract.status NOT IN ('draft','cancelled')").setParameter('today', today);
+    if (params.customerId) query.andWhere('contract.customer_id = :customerId', { customerId: params.customerId });
+    if (params.status) query.andWhere(`(${lifecycleSql('contract')}) = :status`, { status: params.status });
+    const rows = await daily(query, params, 'contract', 'contract.start_date', lifecycleSql('contract'), 'contract.total_amount').getRawMany<Daily>();
+    const { totalCount, totalAmount, averageAmount, count, trend, statusDistribution } = aggregate(rows, params, {
+      active: '履约中', pending: '待生效', expired: '已到期', conflict: '状态冲突', expired_non_renewed: '到期未续签', completed: '已完成',
     });
+    const data = { summary: { totalCount, totalAmount, averageAmount, activeCount: count('active'), completedCount: count('completed') }, trend, statusDistribution };
+    if (this.contractCache.size >= 100) this.clearCache();
+    this.contractCache.set(key, { expires: Date.now() + 300000, data });
+    return data;
   }
 
-  private periodSql(column: string, groupBy: string): string {
-    if (groupBy === 'quarter') {
-      return `CONCAT(YEAR(${column}), '-Q', QUARTER(${column}))`;
+  async getInvoiceReport(params: ReportQueryParams): Promise<InvoiceReportData> {
+    validateReport(params);
+    const query = this.invoiceRepository.createQueryBuilder('invoice').where(issuedInvoice);
+    if (params.status) query.andWhere('invoice.status = :status', { status: params.status });
+    const totals = daily(query, params, 'invoice', 'invoice.issue_date', 'invoice.status', 'invoice.total_amount');
+    const [summary, rows] = await Promise.all([invoiceSummary(query), totals.getRawMany<Daily>()]);
+    const { trend, statusDistribution } = aggregate(rows, params, { sent: '已开票', bad_debt: '坏账', paid: '已结清', overdue: '逾期' });
+    return { summary, trend, statusDistribution };
+  }
+
+  private async receipts(params: ReportQueryParams, checksOnly = false) {
+    validateReport(params);
+    const base = this.paymentRepository.createQueryBuilder('payment')
+      .leftJoin('payment.invoice', 'legacy', 'legacy.kit_id = payment.kit_id')
+      .where("payment.status = 'completed'")
+      .andWhere("(payment.invoice_id IS NULL OR legacy.status <> 'cancelled')");
+    const query = daily(base, params, 'payment', 'payment.payment_date', 'payment.payment_method', 'payment.amount')
+      .addSelect('payment.check_status', 'checkStatus').addGroupBy('payment.check_status');
+    if (!checksOnly) {
+      const allocations = `FROM payment_allocations a WHERE a.kit_id = payment.kit_id AND a.payment_id = payment.id`;
+      query.addSelect(`SUM((SELECT SUM(a.amount) ${allocations}))`, 'allocated')
+        .addSelect(`SUM((SELECT SUM(a.amount) ${allocations} AND a.invoice_id IS NULL))`, 'uninvoiced');
     }
-    const format =
-      groupBy === 'day' ? '%Y-%m-%d' : groupBy === 'year' ? '%Y' : '%Y-%m';
-    return `DATE_FORMAT(${column}, '${format}')`;
+    return query.getRawMany<Daily>();
   }
 
-  /**
-   * 格式化周期标签
-   */
-  private formatPeriodLabel(period: string, groupBy: string): string {
-    if (!period) return '';
-
-    switch (groupBy) {
-      case 'day':
-        return period;
-      case 'month':
-        return period;
-      case 'quarter':
-        return period;
-      case 'year':
-        return period + '年';
-      default:
-        return period;
-    }
+  private payments(rows: Daily[], params: ReportQueryParams) {
+    const { totalCount, totalAmount, averageAmount, allocatedAmount, uninvoicedAmount, unallocatedAmount, trend, statusDistribution } = aggregate(rows, params, {
+      bank_transfer: '银行转账', cash: '现金', check: '支票', credit_card: '信用卡', online_payment: '在线支付', other: '其他',
+    });
+    return { summary: { totalCount, totalAmount, completedCount: totalCount, completedAmount: totalAmount,
+      averageAmount, allocatedAmount, uninvoicedAmount, unallocatedAmount }, trend,
+      methodDistribution: statusDistribution.map(({ status, statusLabel, ...rest }) => ({ method: status, methodLabel: statusLabel, ...rest })) };
   }
 
-  /**
-   * 清除缓存
-   */
-  clearCache(): void {
-    this.cache.clear();
+  private progress(rows: Daily[], params: ReportQueryParams) {
+    const { totalCount, count, trend, statusDistribution } = aggregate(rows, params, checkLabels, true);
+    return { summary: { totalCount, checkedCount: count('checked'), pendingCount: count('pending'), uncheckedCount: count('unchecked') }, trend, statusDistribution };
+  }
+
+  async getPaymentReport(params: ReportQueryParams) {
+    return this.payments(await this.receipts(params), params);
+  }
+
+  async getReconciliationReport(params: ReportQueryParams) {
+    return this.progress(await this.receipts(params, true), params);
+  }
+
+  async getFinancialSummary(params: ReportQueryParams) {
+    validateReport(params);
+    const [contracts, invoices, rows] = await Promise.all([this.getContractReport(params), this.getInvoiceReport(params), this.receipts(params)]);
+    const payments = this.payments(rows, params), reconciliations = this.progress(rows, params);
+    return { contracts, invoices, payments, reconciliations, financialHealth: {
+      activeRate: ratio(contracts.summary.activeCount, contracts.summary.totalCount),
+      collectionEfficiency: ratio(cents(invoices.summary.paidAmount) - cents(invoices.summary.overpaidAmount), cents(invoices.summary.totalAmount)),
+      allocationRate: ratio(payments.summary.allocatedAmount, payments.summary.totalAmount),
+      checkedRate: ratio(reconciliations.summary.checkedCount, reconciliations.summary.totalCount),
+    } };
   }
 }

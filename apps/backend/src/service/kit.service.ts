@@ -1,188 +1,193 @@
 import { Provide } from '@midwayjs/core';
 import { InjectEntityModel } from '@midwayjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 import { Kit } from '../entity/kit.entity';
 import { UserKit } from '../entity/user-kit.entity';
+import { User } from '../entity/user.entity';
+
+export interface KitInput {
+  name?: string;
+  code?: string;
+  description?: string;
+  status?: string;
+  reconciliation_requires_approval?: boolean;
+  userIds?: number[];
+  approverIds?: number[];
+}
+
+function ids(values: number[]) {
+  if (!Array.isArray(values) || values.some(v => !Number.isSafeInteger(v) || v <= 0)) {
+    throw new Error('用户编号无效');
+  }
+  return new Set(values);
+}
+
+export function writeLock(manager: EntityManager) {
+  return manager.connection.options.type === 'sqlite' ? {} : { lock: { mode: 'pessimistic_write' as const } };
+}
+
+export async function ensureApprovers(manager: EntityManager, kit: Kit) {
+  const pending = await manager.query(
+    'SELECT 1 FROM payments WHERE kit_id = ? AND check_status = ? LIMIT 1',
+    [kit.id, 'pending']
+  );
+  if (pending.length && kit.status !== 'active') {
+    throw new Error('套账还有待审批收款，不能停用');
+  }
+  if (!kit.reconciliation_requires_approval && !pending.length) return;
+  const approver = await manager.findOne(UserKit, {
+    where: { kit_id: kit.id, can_approve: true, user: { status: 'active' } },
+  });
+  if (!approver) throw new Error(`套账「${kit.name}」至少需要一位已启用且有访问权限的审批人`);
+}
 
 @Provide()
 export class KitService {
-    @InjectEntityModel(Kit)
-    kitRepository: Repository<Kit>;
+  @InjectEntityModel(Kit)
+  kitRepository: Repository<Kit>;
 
-    @InjectEntityModel(UserKit)
-    userKitRepository: Repository<UserKit>;
+  @InjectEntityModel(UserKit)
+  userKitRepository: Repository<UserKit>;
 
-    /**
-     * 获取所有套装列表
-     */
-    async getAllKits(): Promise<Kit[]> {
-        return this.kitRepository.find({
-            where: { status: 'active' },
-            order: { created_at: 'ASC' },
-        });
-    }
+  async isAdmin(id: number) {
+    if (!Number.isSafeInteger(id) || id <= 0) return false;
+    return !!(await this.kitRepository.manager.findOneBy(User, { id, role: 'admin', status: 'active' }));
+  }
 
-    /**
-     * 根据ID获取套装
-     */
-    async getKitById(id: number): Promise<Kit | null> {
-        return this.kitRepository.findOne({ where: { id } });
-    }
+  async getAllKits() {
+    const kits = await this.kitRepository.find({ relations: ['userKits'], order: { id: 'ASC' } });
+    return kits.map(({ userKits, ...kit }) => ({
+      ...kit,
+      userIds: userKits.map(u => u.user_id),
+      approverIds: userKits.filter(u => u.can_approve).map(u => u.user_id),
+    }));
+  }
 
-    /**
-     * 根据code获取套装
-     */
-    async getKitByCode(code: string): Promise<Kit | null> {
-        return this.kitRepository.findOne({ where: { code } });
-    }
+  getKitById(id: number) {
+    return this.kitRepository.findOneBy({ id });
+  }
 
-    /**
-     * 创建套装
-     */
-    async createKit(data: {
-        name: string;
-        code: string;
-        description?: string;
-    }): Promise<Kit> {
-        const kit = this.kitRepository.create(data);
-        return this.kitRepository.save(kit);
-    }
+  async getKitsByUserId(userId: number) {
+    const rows = await this.userKitRepository.find({
+      where: { user_id: userId, user: { status: 'active' }, kit: { status: 'active' } },
+      relations: ['kit'],
+      order: { is_default: 'DESC', id: 'ASC' },
+    });
+    return rows.map(({ kit, is_default, can_approve }) => ({ ...kit, is_default, can_approve }));
+  }
 
-    /**
-     * 更新套装
-     */
-    async updateKit(
-        id: number,
-        data: { name?: string; description?: string; status?: string }
-    ): Promise<Kit | null> {
-        const kit = await this.kitRepository.findOne({ where: { id } });
-        if (!kit) return null;
+  async getUserDefaultKit(userId: number) {
+    const row = await this.userKitRepository.findOne({
+      where: { user_id: userId, user: { status: 'active' }, kit: { status: 'active' } },
+      relations: ['kit'],
+      order: { is_default: 'DESC', id: 'ASC' },
+    });
+    return row?.kit ?? null;
+  }
 
-        Object.assign(kit, data);
-        return this.kitRepository.save(kit);
-    }
+  async checkUserKitAccess(userId: number, kitId: number) {
+    if (![kitId, userId].every(id => Number.isSafeInteger(id) && id > 0)) return false;
+    return !!(await this.userKitRepository.findOne({
+      where: { user_id: userId, kit_id: kitId, user: { status: 'active' }, kit: { status: 'active' } },
+    }));
+  }
 
-    /**
-     * 删除套装
-     */
-    async deleteKit(id: number): Promise<boolean> {
-        const result = await this.kitRepository.delete(id);
-        return result.affected > 0;
-    }
+  private async change(id: number | null, apply: (manager: EntityManager, kit: Kit) => Promise<void>) {
+    return this.kitRepository.manager.transaction(async manager => {
+      const kit = id === null ? manager.create(Kit, { status: 'active', reconciliation_requires_approval: false })
+        : await manager.findOne(Kit, { where: { id }, ...writeLock(manager) });
+      if (!kit) throw new Error('套账不存在');
+      await apply(manager, kit);
+      await ensureApprovers(manager, kit);
+      return kit;
+    });
+  }
 
-    /**
-     * 获取用户授权的套装列表
-     */
-    async getKitsByUserId(userId: number): Promise<Kit[]> {
-        const userKits = await this.userKitRepository.find({
-            where: { user_id: userId },
-            relations: ['kit'],
-            order: { is_default: 'DESC', created_at: 'ASC' },
-        });
+  createKit(data: KitInput) {
+    return this.saveKit(null, data);
+  }
 
-        return userKits
-            .filter(uk => uk.kit && uk.kit.status === 'active')
-            .map(uk => ({
-                ...uk.kit,
-                is_default: uk.is_default,
-            })) as Kit[];
-    }
+  updateKit(id: number, data: KitInput) {
+    return this.saveKit(id, data);
+  }
 
-    /**
-     * 获取用户的默认套装
-     */
-    async getUserDefaultKit(userId: number): Promise<Kit | null> {
-        const userKit = await this.userKitRepository.findOne({
-            where: { user_id: userId, is_default: true },
-            relations: ['kit'],
-        });
-
-        if (userKit && userKit.kit) {
-            return userKit.kit;
+  private saveKit(id: number | null, data: KitInput) {
+    return this.change(id, async (manager, kit) => {
+      if (id === null) kit.code = data.code?.trim();
+      if (data.name !== undefined) kit.name = data.name.trim();
+      if (!kit.code || kit.code.length > 50 || !kit.name || kit.name.length > 100) {
+        throw new Error('请填写有效的套账名称和编码');
+      }
+      if (data.description !== undefined) kit.description = data.description.trim();
+      if (data.status !== undefined) {
+        if (!['active', 'inactive'].includes(data.status)) throw new Error('套账状态无效');
+        kit.status = data.status;
+      }
+      if (data.reconciliation_requires_approval !== undefined) {
+        if (typeof data.reconciliation_requires_approval !== 'boolean') throw new Error('审批开关无效');
+        kit.reconciliation_requires_approval = data.reconciliation_requires_approval;
+      }
+      await manager.save(Kit, kit);
+      if (data.userIds === undefined && data.approverIds === undefined) return;
+      const members = ids(data.userIds);
+      const approvers = ids(data.approverIds);
+      const users = await manager.find(User, { where: { id: In([...members]) }, select: ['id', 'status'] });
+      const active = new Set(users.filter(u => u.status === 'active').map(u => u.id));
+      if (users.length !== members.size || [...approvers].some(uid => !active.has(uid))) {
+        throw new Error('审批人必须是已启用且有套账访问权限的用户');
+      }
+      const existing = await manager.findBy(UserKit, { kit_id: kit.id });
+      const removed = existing.filter(row => !members.has(row.user_id));
+      if (removed.length) await manager.remove(UserKit, removed);
+      const updates: UserKit[] = [];
+      for (const row of existing) {
+        if (!members.delete(row.user_id)) continue;
+        const approve = approvers.has(row.user_id);
+        if (row.can_approve !== approve) {
+          row.can_approve = approve;
+          updates.push(row);
         }
+      }
+      for (const uid of members) {
+        if (!active.has(uid)) throw new Error('不能向停用用户授权');
+        updates.push(manager.create(UserKit, { kit_id: kit.id, user_id: uid, can_approve: approvers.has(uid) }));
+      }
+      if (updates.length) await manager.save(UserKit, updates);
+    });
+  }
 
-        // 如果没有默认套装，返回用户的第一个授权套装
-        const firstKit = await this.userKitRepository.findOne({
-            where: { user_id: userId },
-            relations: ['kit'],
-            order: { created_at: 'ASC' },
-        });
+  async assignUserToKit(userId: number, kitId: number, isDefault?: boolean, canApprove?: boolean) {
+    let result: UserKit;
+    await this.change(kitId, async (manager, kit) => {
+      const user = await manager.findOne(User, { where: { id: userId, status: 'active' }, ...writeLock(manager) });
+      if (!user) throw new Error('用户不存在或已停用');
+      if ([isDefault, canApprove].some(v => v !== undefined && typeof v !== 'boolean')) throw new Error('授权参数无效');
+      const key = { user_id: userId, kit_id: kitId };
+      const grant = await manager.findOneBy(UserKit, key) ?? manager.create(UserKit, key);
+      if (isDefault) {
+        if (kit.status !== 'active') throw new Error('不能默认选择停用套账');
+        await manager.update(UserKit, { user_id: userId }, { is_default: false });
+      }
+      if (isDefault !== undefined) grant.is_default = isDefault;
+      if (canApprove !== undefined) grant.can_approve = canApprove;
+      result = await manager.save(UserKit, grant);
+    });
+    return result;
+  }
 
-        return firstKit?.kit || null;
-    }
+  removeUserFromKit(userId: number, kitId: number) {
+    return this.change(kitId, async manager => {
+      await manager.delete(UserKit, { user_id: userId, kit_id: kitId });
+    });
+  }
 
-    /**
-     * 授权用户访问套装
-     */
-    async assignUserToKit(
-        userId: number,
-        kitId: number,
-        isDefault = false
-    ): Promise<UserKit> {
-        // 如果设置为默认，先取消其他默认
-        if (isDefault) {
-            await this.userKitRepository.update(
-                { user_id: userId },
-                { is_default: false }
-            );
-        }
-
-        // 检查是否已存在
-        const existing = await this.userKitRepository.findOne({
-            where: { user_id: userId, kit_id: kitId },
-        });
-
-        if (existing) {
-            existing.is_default = isDefault;
-            return this.userKitRepository.save(existing);
-        }
-
-        const userKit = this.userKitRepository.create({
-            user_id: userId,
-            kit_id: kitId,
-            is_default: isDefault,
-        });
-
-        return this.userKitRepository.save(userKit);
-    }
-
-    /**
-     * 移除用户的套装访问权限
-     */
-    async removeUserFromKit(userId: number, kitId: number): Promise<boolean> {
-        const result = await this.userKitRepository.delete({
-            user_id: userId,
-            kit_id: kitId,
-        });
-        return result.affected > 0;
-    }
-
-    /**
-     * 设置用户的默认套装
-     */
-    async setUserDefaultKit(userId: number, kitId: number): Promise<boolean> {
-        // 先取消所有默认
-        await this.userKitRepository.update(
-            { user_id: userId },
-            { is_default: false }
-        );
-
-        // 设置新的默认
-        const result = await this.userKitRepository.update(
-            { user_id: userId, kit_id: kitId },
-            { is_default: true }
-        );
-
-        return result.affected > 0;
-    }
-
-    /**
-     * 检查用户是否有权访问指定套装
-     */
-    async checkUserKitAccess(userId: number, kitId: number): Promise<boolean> {
-        const userKit = await this.userKitRepository.findOne({
-            where: { user_id: userId, kit_id: kitId },
-        });
-        return !!userKit;
-    }
+  setUserDefaultKit(userId: number, kitId: number) {
+    return this.change(kitId, async (manager, kit) => {
+      const user = await manager.findOne(User, { where: { id: userId, status: 'active' }, ...writeLock(manager) });
+      const key = { user_id: userId, kit_id: kitId };
+      if (!user || kit.status !== 'active' || !(await manager.findOneBy(UserKit, key))) throw new Error('没有该套账访问权限');
+      await manager.update(UserKit, { user_id: userId }, { is_default: false });
+      await manager.update(UserKit, key, { is_default: true });
+    });
+  }
 }

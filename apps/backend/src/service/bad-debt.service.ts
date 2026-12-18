@@ -55,15 +55,15 @@ export class BadDebtService {
       // 计算未收金额
       const totalPaid =
         invoice.payments
-          ?.filter((p: any) => p.status === 'completed')
-          .reduce((sum: number, p: any) => sum + Number(p.amount || 0), 0) || 0;
-      const unpaidAmount = Number(invoice.total_amount) - totalPaid;
+          ?.filter(p => p.kit_id === kitId && p.status === 'completed')
+          .reduce((sum, p) => sum + Math.round(Number(p.amount) * 100), 0) || 0;
+      const unpaidAmount = (Math.round(Number(invoice.total_amount) * 100) - totalPaid) / 100;
 
       if (dto.bad_debt_amount <= 0) {
         throw new Error('坏账金额必须大于 0');
       }
 
-      if (dto.bad_debt_amount > unpaidAmount + 0.01) {
+      if (dto.bad_debt_amount > unpaidAmount) {
         throw new Error(`坏账金额不能超过未收金额 ¥${unpaidAmount.toFixed(2)}`);
       }
 
@@ -74,7 +74,7 @@ export class BadDebtService {
       invoice.bad_debt_marked_at = new Date();
 
       // 如果坏账金额 >= 未收金额，标记为坏账状态
-      if (dto.bad_debt_amount >= unpaidAmount - 0.01) {
+      if (Number(dto.bad_debt_amount) === unpaidAmount) {
         invoice.status = 'bad_debt';
       }
 
@@ -83,7 +83,7 @@ export class BadDebtService {
       // 级联：重新计算该发票涉及的全部开票计划
       await this.invoicePlanAllocationService.recalcPlansForInvoice(
         invoice.id,
-        manager
+        manager, kitId
       );
 
       // 级联：重新计算合同财务统计（通过 contractService）

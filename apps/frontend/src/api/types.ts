@@ -183,6 +183,8 @@ export interface Contract {
   invoicedAmount?: number
   uninvoicedAmount?: number
   paidAmount?: number
+  invoicePaidAmount?: number
+  receiptCount?: number
   overpaidAmount?: number
   unpaidAmount?: number
   badDebtAmount?: number
@@ -305,10 +307,47 @@ export interface VoidInvoiceDto {
   reason: string
 }
 
-// 支付相关类型
+export interface PaymentPlan {
+  id: number
+  kit_id?: number
+  contract_id: number
+  phase_name: string
+  due_date: string
+  planned_amount: number
+  received_amount: number
+}
+
+export interface PaymentAllocation {
+  id?: number
+  contract_id: number
+  invoice_id?: number | null
+  plan_id?: number | null
+  amount: number
+  contract?: Contract
+  invoice?: Invoice
+  plan?: PaymentPlan
+}
+
+export type PaymentCheckStatus = 'unchecked' | 'pending' | 'approved' | 'exempt' | 'rejected'
+
 export interface Payment {
   id: number
-  invoice_id: number
+  invoice_id?: number | null
+  payer_name?: string | null
+  payer_customer?: Customer | null
+  reminder_date?: string | null
+  revision: number
+  check_status: PaymentCheckStatus
+  allocations: PaymentAllocation[]
+  history?: Array<{
+    revision: number
+    changed_by: number
+    created_at: string
+    reason: string
+    previous_data: { amount: number; allocations: PaymentAllocation[] }
+  }>
+  allocated_amount?: number
+  unallocated_amount?: number
   amount: number
   payment_date: string
   payment_method: string
@@ -325,15 +364,20 @@ export interface Payment {
 export interface CreatePaymentDto {
   confirm_overpayment?: boolean
   notes?: string
-  invoice_id: number
+  invoice_id?: number | null
+  payer_name?: string | null
+  reminder_date?: string | null
+  allocations?: PaymentAllocation[]
   amount: number
   payment_date: string
   payment_method: string
   reference_number?: string
-  payer_customer_id?: number
+  payer_customer_id?: number | null
 }
 
 export interface UpdatePaymentDto extends Partial<CreatePaymentDto> {
+  revision?: number
+  correction_reason?: string
   status?: string
 }
 
@@ -576,6 +620,9 @@ export interface PaymentReportData {
     completedCount: number
     completedAmount: number
     averageAmount: number
+    allocatedAmount: number
+    uninvoicedAmount: number
+    unallocatedAmount: number
   }
   trend: ReportDataItem[]
   methodDistribution: Array<{
@@ -590,9 +637,9 @@ export interface PaymentReportData {
 export interface ReconciliationReportData {
   summary: {
     totalCount: number
-    matchedCount: number
-    unmatchedCount: number
-    totalDifference: number
+    checkedCount: number
+    pendingCount: number
+    uncheckedCount: number
   }
   trend: ReportDataItem[]
   statusDistribution: Array<{
@@ -609,10 +656,10 @@ export interface FinancialSummaryData {
   payments: PaymentReportData
   reconciliations: ReconciliationReportData
   financialHealth: {
-    contractFulfillmentRate: number
-    invoicePaymentRate: number
+    activeRate: number
+    allocationRate: number
     collectionEfficiency: number
-    reconciliationAccuracy: number
+    checkedRate: number
   }
 }
 

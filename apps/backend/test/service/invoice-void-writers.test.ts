@@ -1,9 +1,8 @@
 import { PaymentService } from '../../src/service/payment.service';
-import { ReconciliationService } from '../../src/service/reconciliation.service';
 import { BadDebtService } from '../../src/service/bad-debt.service';
 import { Invoice } from '../../src/entity/invoice.entity';
 import { Payment } from '../../src/entity/payment.entity';
-import { Reconciliation } from '../../src/entity/reconciliation.entity';
+import { PaymentAllocation } from '../../src/entity/payment-allocation.entity';
 
 function createInvoice(overrides: Record<string, unknown> = {}): Invoice {
   return Object.assign(
@@ -29,6 +28,8 @@ function createPayment(overrides: Record<string, unknown> = {}): Payment {
       id: 1,
       kit_id: 1,
       invoice_id: 10,
+      revision: 1,
+      check_status: 'unchecked',
       amount: 10000,
       status: 'completed',
       payment_date: new Date(),
@@ -38,28 +39,9 @@ function createPayment(overrides: Record<string, unknown> = {}): Payment {
   );
 }
 
-function createReconciliation(
-  overrides: Record<string, unknown> = {}
-): Reconciliation {
-  return Object.assign(
-    new Reconciliation(),
-    {
-      id: 1,
-      kit_id: 1,
-      invoice_id: 10,
-      invoice_amount: 50000,
-      paid_amount: 40000,
-      difference_amount: 10000,
-      status: 'underpaid',
-    },
-    overrides
-  );
-}
-
 function createMockManager(
   invoice: Invoice,
-  payments: Payment[] = [],
-  reconciliation?: Reconciliation
+  payments: Payment[] = []
 ) {
   return {
     findOneBy(entity: any, where: any) {
@@ -75,18 +57,18 @@ function createMockManager(
       if (entity === Payment) {
         return payments.find(p => p.id === options.where.id) || null;
       }
-      if (entity === Reconciliation) {
-        return reconciliation || null;
-      }
       return null;
     },
     find: async (entity: any, options: any) => {
+      if (entity === PaymentAllocation) return payments.map(p=>({payment_id:p.id,invoice_id:p.invoice_id,contract_id:5,kit_id:1,amount:p.amount}));
       if (entity === Payment) {
         return payments.filter(p => p.invoice_id === options.where.invoice_id);
       }
       return [];
     },
     save: async (...args: any[]) => args[args.length - 1],
+    countBy: async () => 0,
+    query: async () => [],
     delete: async () => ({ affected: 1 }),
   };
 }
@@ -121,7 +103,7 @@ describe('invoice void guards in writers', () => {
       } as any;
 
       await expect(
-        service.updatePayment(1, { amount: 20000 }, 1)
+        service.updatePayment(1, {revision:1,amount:20000,allocations:[{contract_id:5,invoice_id:10,amount:20000}]}, 1, 1)
       ).rejects.toThrow(/作废/);
     });
 
@@ -135,7 +117,7 @@ describe('invoice void guards in writers', () => {
         transaction: async (fn: any) => fn(manager),
       } as any;
 
-      await expect(service.deletePayment(1, 1)).rejects.toThrow(/作废/);
+      await expect(service.deletePayment(1, 1, 1)).rejects.toThrow(/作废/);
     });
 
     it('rejects updatePayment when invoice_id does not match', async () => {
@@ -150,53 +132,8 @@ describe('invoice void guards in writers', () => {
 
       // Attempt to inject different invoice_id should throw error
       await expect(
-        service.updatePayment(1, { amount: 20000, invoice_id: 999 } as any, 1)
+        service.updatePayment(1, { revision:1,amount: 20000, invoice_id: 999 }, 1, 1)
       ).rejects.toThrow(/不允许修改发票ID/);
-    });
-  });
-
-  describe('ReconciliationService', () => {
-    it('rejects autoReconcile when invoice is cancelled', async () => {
-      const invoice = createInvoice({ status: 'cancelled' });
-      const manager = createMockManager(invoice);
-      const service = new ReconciliationService();
-      service.dataSource = {
-        transaction: async (fn: any) => fn(manager),
-      } as any;
-
-      await expect(service.autoReconcile(10, 1, 1)).rejects.toThrow(/作废/);
-    });
-
-    it('rejects manualReconcile when invoice is cancelled', async () => {
-      const invoice = createInvoice({ status: 'cancelled' });
-      const manager = createMockManager(invoice);
-      const service = new ReconciliationService();
-      service.dataSource = {
-        transaction: async (fn: any) => fn(manager),
-      } as any;
-
-      await expect(
-        service.manualReconcile({
-          invoiceId: 10,
-          paymentIds: [1],
-          userId: 1,
-          kitId: 1,
-        })
-      ).rejects.toThrow(/作废/);
-    });
-
-    it('rejects handleDifference when invoice is cancelled', async () => {
-      const invoice = createInvoice({ status: 'cancelled' });
-      const reconciliation = createReconciliation({ invoice_id: 10 });
-      const manager = createMockManager(invoice, [], reconciliation);
-      const service = new ReconciliationService();
-      service.dataSource = {
-        transaction: async (fn: any) => fn(manager),
-      } as any;
-
-      await expect(
-        service.handleDifference(1, 'adjust_invoice', '调整金额', 1, 1)
-      ).rejects.toThrow(/作废/);
     });
   });
 

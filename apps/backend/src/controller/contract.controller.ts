@@ -39,20 +39,9 @@ export class ContractController {
     @Body() createContractDto: CreateContractDto
   ): Promise<ApiResponse> {
     try {
-      const userId = this.ctx.state?.user?.id || 1;
-
-      // 优先使用客户的 kit_id，如果没有则使用当前用户的 kit_id
-      let kitId = this.ctx.state?.kitId;
-
-      // 如果提供了 customer_id，获取客户的 kit_id
-      if (createContractDto.customer_id) {
-        const customer = await this.contractService.getCustomerById(
-          createContractDto.customer_id
-        );
-        if (customer && customer.kit_id) {
-          kitId = customer.kit_id;
-        }
-      }
+      const userId = this.ctx.state?.user?.id;
+      const kitId = this.ctx.state?.kitId;
+      if (!userId) throw new Error('请先登录');
 
       if (!kitId) {
         return {
@@ -89,8 +78,7 @@ export class ContractController {
     @Query() query: PaginationQuery & { customerId?: number; status?: string; search?: string; viewAll?: string }
   ): Promise<ApiResponse> {
     try {
-      // 如果 viewAll=true，则不传 kitId（查看全部套账）
-      const kitId = query.viewAll === 'true' ? undefined : this.ctx.state?.kitId;
+      const kitId = this.ctx.state?.kitId;
       const result = await this.contractService.getContracts(query, kitId);
       return {
         success: true,
@@ -124,7 +112,7 @@ export class ContractController {
         };
       }
 
-      const kitId = viewAll === 'true' ? undefined : this.ctx.state?.kitId;
+      const kitId = this.ctx.state?.kitId;
       const result = await this.contractService.getPreviousContractOptions(
         Number(customerId),
         currentContractId ? Number(currentContractId) : undefined,
@@ -153,7 +141,7 @@ export class ContractController {
     @Query('viewAll') viewAll?: string
   ): Promise<ApiResponse> {
     try {
-      const kitId = viewAll === 'true' ? undefined : this.ctx.state?.kitId;
+      const kitId = this.ctx.state?.kitId;
       const contract = await this.contractService.getContractById(id, kitId);
       if (!contract) {
         return {
@@ -187,7 +175,7 @@ export class ContractController {
     @Query('viewAll') viewAll?: string
   ): Promise<ApiResponse> {
     try {
-      const kitId = viewAll === 'true' ? undefined : this.ctx.state?.kitId;
+      const kitId = this.ctx.state?.kitId;
       const contract = await this.contractService.updateContract(
         id,
         updateContractDto,
@@ -223,7 +211,7 @@ export class ContractController {
     @Query('viewAll') viewAll?: string
   ): Promise<ApiResponse> {
     try {
-      const kitId = viewAll === 'true' ? undefined : this.ctx.state?.kitId;
+      const kitId = this.ctx.state?.kitId;
       const success = await this.contractService.deleteContract(id, kitId);
       if (!success) {
         return {
@@ -277,7 +265,8 @@ export class ContractController {
   ): Promise<ApiResponse> {
     try {
       const kitId = this.ctx.state?.kitId;
-      const userId = this.ctx.state?.user?.id || 1;
+      const userId = this.ctx.state?.user?.id;
+      if (!userId) throw new Error('请先登录');
 
       if (!dto?.reason) {
         return {

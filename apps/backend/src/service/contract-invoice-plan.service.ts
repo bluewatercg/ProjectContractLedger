@@ -2,6 +2,7 @@ import { Provide, Inject } from '@midwayjs/core';
 import { InjectEntityModel, InjectDataSource } from '@midwayjs/typeorm';
 import { DataSource, EntityManager, Repository } from 'typeorm';
 import { ContractInvoicePlan } from '../entity/contract-invoice-plan.entity';
+import { Contract } from '../entity/contract.entity';
 import { InvoicePlanAllocation } from '../entity/invoice-plan-allocation.entity';
 import { CreateContractInvoicePlanDto } from '../interface.contract-invoice-plan';
 
@@ -54,6 +55,10 @@ export class ContractInvoicePlanService {
     plans: CreateContractInvoicePlanDto[]
   ): Promise<void> {
     await this.dataSource.transaction(async manager => {
+      if (!kitId || !contractId || !await manager.findOne(Contract, {
+        where: { id: contractId, kit_id: kitId },
+        lock: { mode: 'pessimistic_write' },
+      })) throw new Error('请选择当前套账下的合同');
       const planRepo = manager.getRepository(ContractInvoicePlan);
       const allocationRepo = manager.getRepository(InvoicePlanAllocation);
 

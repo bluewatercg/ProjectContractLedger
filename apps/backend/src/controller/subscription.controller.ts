@@ -5,13 +5,10 @@ import { SubscriptionService } from '../service/subscription.service';
 import { SubscriptionRenewalRecordService } from '../service/subscription-renewal-record.service';
 import { SubscriptionRenewalAttachmentService } from '../service/subscription-renewal-attachment.service';
 import { KitService } from '../service/kit.service';
+import type { SubscriptionInput, SubscriptionUpdate, RenewalInput } from '../service/subscription-schedule';
 import {
-  CreateSubscriptionDto,
-  UpdateSubscriptionDto,
   SubscriptionQuery,
   ApiResponse,
-  CreateSubscriptionRenewalRecordDto,
-  UpdateSubscriptionRenewalRecordDto,
 } from '../interface';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -37,7 +34,9 @@ export class SubscriptionController {
   uploadConfig: { uploadDir: string };
 
   private getKitId(): number {
-    return this.ctx.state.kitId;
+    const id = this.ctx.state.kitId;
+    if (!Number.isSafeInteger(id) || id <= 0) throw new Error('请选择已授权的套账');
+    return id;
   }
 
   private getUserId(): number {
@@ -78,7 +77,7 @@ export class SubscriptionController {
   }
 
   @Post('/')
-  async createSubscription(@Body() dto: CreateSubscriptionDto): Promise<ApiResponse> {
+  async createSubscription(@Body() dto: SubscriptionInput): Promise<ApiResponse> {
     try {
       const subscription = await this.subscriptionService.createSubscription(dto, this.getKitId(), this.getUserId());
       return { success: true, data: subscription, message: '创建订阅成功' };
@@ -88,7 +87,7 @@ export class SubscriptionController {
   }
 
   @Put('/:id')
-  async updateSubscription(@Param('id') id: number, @Body() dto: UpdateSubscriptionDto): Promise<ApiResponse> {
+  async updateSubscription(@Param('id') id: number, @Body() dto: SubscriptionUpdate): Promise<ApiResponse> {
     try {
       const subscription = await this.subscriptionService.updateSubscription(Number(id), dto, this.getKitId(), this.getUserId());
       return { success: true, data: subscription, message: '更新订阅成功' };
@@ -138,7 +137,7 @@ export class SubscriptionController {
   }
 
   @Post('/:id/renewal-records')
-  async createRenewalRecord(@Param('id') id: number, @Body() dto: CreateSubscriptionRenewalRecordDto): Promise<ApiResponse> {
+  async createRenewalRecord(@Param('id') id: number, @Body() dto: RenewalInput): Promise<ApiResponse> {
     try {
       const record = await this.subscriptionRenewalRecordService.createRenewalRecord(Number(id), dto, this.getKitId(), this.getUserId());
       return { success: true, data: record, message: '创建续费记录成功' };
@@ -148,7 +147,7 @@ export class SubscriptionController {
   }
 
   @Put('/renewal-records/:recordId')
-  async updateRenewalRecord(@Param('recordId') recordId: number, @Body() dto: UpdateSubscriptionRenewalRecordDto): Promise<ApiResponse> {
+  async updateRenewalRecord(@Param('recordId') recordId: number, @Body() dto: RenewalInput): Promise<ApiResponse> {
     try {
       const record = await this.subscriptionRenewalRecordService.updateRenewalRecord(Number(recordId), dto, this.getKitId());
       return { success: true, data: record, message: '更新续费记录成功' };
@@ -258,6 +257,7 @@ export class SubscriptionController {
       );
     if (
       !result ||
+      result.kitId !== this.ctx.state.kitId ||
       !(await this.kitService.checkUserKitAccess(userId, result.kitId))
     ) {
       this.ctx.status = 404;
@@ -328,7 +328,7 @@ export class SubscriptionController {
   }
 
   @Post('/:id/renew')
-  async renewSubscription(@Param('id') id: number, @Body() body: { renewal_date?: string; next_reminder_date?: string; remind_days_before?: number; reminder_mode?: 'daily' | 'once'; fee?: number; renewal_method?: string; remarks?: string }): Promise<ApiResponse> {
+  async renewSubscription(@Param('id') id: number, @Body() body: RenewalInput): Promise<ApiResponse> {
     try {
       const result = await this.subscriptionService.renewSubscription(Number(id), body, this.getKitId(), this.getUserId());
       return { success: true, data: result, message: '续费成功' };

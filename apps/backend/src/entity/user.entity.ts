@@ -14,7 +14,7 @@ export class User {
   @Column({ length: 50, unique: true })
   username: string;
 
-  @Column({ length: 100, unique: true })
+  @Column({ length: 100, nullable: false, unique: true })
   email: string;
 
   @Column({ length: 255 })
@@ -27,14 +27,14 @@ export class User {
   phone: string;
 
   @Column({
-    type: 'enum',
+    type: 'simple-enum',
     enum: ['admin', 'user'],
     default: 'user',
   })
   role: string;
 
   @Column({
-    type: 'enum',
+    type: 'simple-enum',
     enum: ['active', 'inactive'],
     default: 'active',
   })
@@ -45,4 +45,20 @@ export class User {
 
   @UpdateDateColumn()
   updated_at: Date;
+}
+
+export function normalizeEmail(value: string): string {
+  const email = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (email.length > 100 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error('请输入有效的邮箱地址');
+  }
+  return email;
+}
+
+export function normalizePhone(value?: string): string {
+  if (value == null) return '';
+  if (typeof value !== 'string' || value.trim().length > 20) {
+    throw new Error('电话不能超过 20 个字符');
+  }
+  return value.trim();
 }

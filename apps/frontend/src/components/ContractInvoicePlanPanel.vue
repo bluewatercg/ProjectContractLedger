@@ -278,7 +278,6 @@ import type {
   AllocatableInvoice,
   PlanSideAllocationItem
 } from '@/api/types'
-import { useKitStore } from '@/stores/kit'
 
 interface PlanFormItem {
   id?: number
@@ -303,7 +302,6 @@ const emit = defineEmits<{
   (e: 'updated'): void
 }>()
 
-const kitStore = useKitStore()
 const router = useRouter()
 
 const saving = ref(false)
@@ -419,7 +417,6 @@ const handleDeleteRow = async (index: number, row: PlanFormItem) => {
       const res = await contractApi.deleteContractInvoicePlan(
         props.contractId,
         row.id,
-        { viewAll: kitStore.viewAllKits }
       )
       if (!res.success) {
         ElMessage.error(res.message || '删除失败')
@@ -470,7 +467,6 @@ const handleSave = async () => {
     const res = await contractApi.saveContractInvoicePlans(
       props.contractId,
       payload,
-      { viewAll: kitStore.viewAllKits }
     )
 
     if (!res.success) {
@@ -555,7 +551,6 @@ const openAllocationDialog = async (row: PlanFormItem) => {
     const res = await contractApi.getAllocatableInvoices(
       props.contractId,
       row.id,
-      { viewAll: kitStore.viewAllKits }
     )
     if (!res.success) {
       ElMessage.error(res.message || '获取可分摊发票失败')

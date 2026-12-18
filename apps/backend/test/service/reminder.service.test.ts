@@ -21,7 +21,7 @@ describe('ReminderService.getContractFulfillmentReminders', () => {
     expect(queryBuilder.andWhere).toHaveBeenCalledWith('contract.kit_id = :kitId', { kitId: 2 });
     expect(queryBuilder.andWhere).toHaveBeenCalledWith('contract.renewal_confirmed_at IS NULL');
     expect(queryBuilder.andWhere).toHaveBeenCalledWith(
-      'NOT EXISTS (SELECT 1 FROM contracts successor WHERE successor.previous_contract_id = contract.id)'
+      'NOT EXISTS (SELECT 1 FROM contracts successor WHERE successor.previous_contract_id = contract.id AND successor.kit_id = contract.kit_id)'
     );
     expect(result).toEqual([]);
   });
