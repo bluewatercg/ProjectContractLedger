@@ -678,4 +678,44 @@ async function common(page) {
   return { desktopWidths: [1280, 1440], transferDialog: 'pass', categoryKeyboardOverflow: 'pass', reportDimensions: 40, loadingEmptySuccessAndPrint: 'pass', dashboardAndPdf: 'pass', uncaughtErrors: 0 };
 }
 
-module.exports = { setup, finance, reconciliations, contracts, renewals, common, origin };
+async function attachmentPreview(page) {
+  const state = page.__ledgerFixture;
+  const grants = `/kits/user/${user.id}`;
+  const route = '/attachments/7/base64';
+  const open = type => `/simple-pdf-preview?attachmentId=7&type=${type}`;
+  const requests = () => state.requests.filter(r => r.route === route);
+  const before = requests().length;
+  const pending = state.hold('GET', grants, { body: ok([kits[1]]) });
+  try {
+    await page.goto(origin + open('invoice'), { waitUntil: 'domcontentloaded' });
+    await pending.started;
+    await textHas(page, '正在加载套账', '.simple-pdf-preview-page');
+    assert.equal(await page.$('.el-message--error'), null);
+    assert.equal(requests().length, before);
+  } finally {
+    pending.release();
+  }
+  await visible(page, '.simple-pdf-viewer iframe');
+  assert.equal(requests().length, before + 1);
+  assert.equal(requests().at(-1).headers['x-kit-id'], '2');
+  assert.equal(new URL(requests().at(-1).url).searchParams.get('type'), 'invoice');
+
+  state.reply('GET', grants, { status: 500, body: { success: false } });
+  await go(page, open('contract'), '.error-container');
+  await textHas(page, '套账加载失败', '.error-container');
+  assert.equal(requests().length, before + 1);
+
+  state.reply('GET', grants, { body: ok([]) });
+  await go(page, open('contract'), '.error-container');
+  await textHas(page, '暂无可访问的启用套账', '.error-container');
+  assert.equal(requests().length, before + 1);
+  await button(page, '重新加载', '.error-container');
+  await visible(page, '.simple-pdf-viewer iframe');
+  assert.equal(requests().length, before + 2);
+  assert.equal(requests().at(-1).headers['x-kit-id'], '1');
+  assert.equal(new URL(requests().at(-1).url).searchParams.get('type'), 'contract');
+  assert.deepEqual(state.pageErrors, []);
+  assert.deepEqual(state.unexpected, []);
+}
+
+module.exports = { setup, finance, reconciliations, contracts, renewals, common, attachmentPreview, origin };

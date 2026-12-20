@@ -75,9 +75,9 @@
       <main class="layout-main">
         <el-empty v-if="management && !authStore.isAdmin" description="仅管理员可访问此页面" />
         <el-empty v-else-if="!management && !kitStore.currentKitId && route.name !== 'Settings' && route.name !== 'Reports'"
-          :description="kitStore.isLoading ? '正在加载套账' : '暂无可访问的启用套账，请联系管理员授权'">
+          :description="kitStore.unavailableMessage">
           <el-button v-if="authStore.isAdmin" type="primary" @click="router.push('/kits')">管理套账</el-button>
-          <el-button :loading="kitStore.isLoading" @click="retryKits">重新加载</el-button>
+          <el-button :loading="kitStore.isLoading" @click="authStore.initializeAuth">重新加载</el-button>
         </el-empty>
         <router-view v-else v-slot="{ Component, route }">
           <transition :name="typeof route.meta.transition === 'string' ? route.meta.transition : 'fade'" mode="out-in">
@@ -106,9 +106,6 @@ const route = useRoute();
 const authStore = useAuthStore();
 const kitStore = useKitStore();
 const management = computed(() => /^\/(kits|user-list)(\/|$)/.test(route.path));
-const retryKits = async () => {
-  if (authStore.user) await kitStore.refreshKits(authStore.user.id);
-};
 
 // 计算属性
 const activeMenu = computed(() => route.path.split("/").slice(0, 2).join("/") || route.path);

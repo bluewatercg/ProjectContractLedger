@@ -7,45 +7,41 @@
       </el-button>
     </div>
     
-    <SimplePdfViewer 
-      v-if="attachmentId" 
+    <div v-if="!attachmentId" class="error-container">
+      <p>未提供有效的附件 ID。</p>
+      <el-button type="primary" @click="closePreview">返回</el-button>
+    </div>
+    <div v-else-if="kitStore.isLoading || !kitStore.currentKitId" class="error-container" role="status">
+      <p>{{ kitStore.unavailableMessage }}</p>
+      <el-button v-if="!kitStore.isLoading" type="primary" @click="authStore.initializeAuth">重新加载</el-button>
+    </div>
+    <SimplePdfViewer
+      v-else
+      :key="`${kitStore.currentKitId}:${attachmentType}:${attachmentId}`"
       :attachment-id="attachmentId"
       :attachment-type="attachmentType"
       class="preview-content"
     />
-    
-    <div v-else class="error-container">
-      <p>未提供有效的附件 ID。</p>
-      <el-button type="primary" @click="closePreview">返回</el-button>
-    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import SimplePdfViewer from '@/components/SimplePdfViewer.vue'
+import { useAuthStore } from '@/stores/auth'
+import { useKitStore } from '@/stores/kit'
 
 const route = useRoute()
 const router = useRouter()
-const attachmentId = ref<number | null>(null)
-const attachmentType = ref<'contract' | 'invoice'>('contract')
-
-onMounted(() => {
-  const idFromQuery = route.query.attachmentId
-  const typeFromQuery = route.query.type
-  
-  if (typeof idFromQuery === 'string' && idFromQuery) {
-    const parsedId = Number(idFromQuery)
-    if (Number.isInteger(parsedId) && parsedId > 0) {
-      attachmentId.value = parsedId
-    }
-  }
-  
-  if (typeof typeFromQuery === 'string' && (typeFromQuery === 'contract' || typeFromQuery === 'invoice')) {
-    attachmentType.value = typeFromQuery
-  }
+const authStore = useAuthStore()
+const kitStore = useKitStore()
+const attachmentId = computed(() => {
+  const value = route.query.attachmentId
+  const id = typeof value === 'string' ? Number(value) : NaN
+  return Number.isSafeInteger(id) && id > 0 ? id : null
 })
+const attachmentType = computed(() => route.query.type === 'invoice' ? 'invoice' : 'contract')
 
 const closePreview = () => {
   if (window.opener) {
