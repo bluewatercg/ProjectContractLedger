@@ -797,6 +797,19 @@ async function annualReports(page) {
   await button(page, '重置', '.payment-report .report-filter');
   await visible(page, '.payment-report .report-table');
   assert.deepEqual(request(), ['/reports/payments', ...current.slice(1)]);
+  const receipt = { paidDate: `${year}-01-01`, method: '银行转账', received: 50000, customer: '合同客户甲' };
+  s.reply('GET', '/reports/operations', { body: ok({ today: receipt.paidDate, rows: [
+    { ...receipt, paymentId: 1, payer: null, reference: '' },
+    { ...receipt, paymentId: 2, payer: '代付单位乙', reference: 'BANK-002' },
+    { ...receipt, paymentId: 3, payer: '  ', customer: '甲公司、乙公司', reference: 'BANK-003' },
+    { ...receipt, paymentId: 4, payer: null, customer: '', reference: '  ', method: '现金' },
+  ] }) });
+  await button(page, '回款流水 →');
+  const payerCell = '.operations .grid tbody td.payer';
+  await visible(page, payerCell);
+  assert.deepEqual(await page.$$eval(payerCell, cells => cells.map(cell => cell.innerText.trim().replace(/\s+/g, ' '))), [
+    '合同客户：合同客户甲 银行转账', '代付单位乙 BANK-002', '合同客户：甲公司、乙公司 BANK-003', '付款方未登记 现金',
+  ]);
   assert.deepEqual(s.pageErrors, []);
   assert.deepEqual(s.unexpected, []);
 }

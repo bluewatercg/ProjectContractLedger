@@ -26,10 +26,13 @@
               <td v-for="c in columns" :key="c.key" :class="[c.key, { numeric: c.money, late: ['overdue','over90','unallocated'].includes(c.key) && Number(row[c.key]) > 0 }]">
                 <router-link v-if="c.link && row[c.link[1]]" :to="`/${c.link[0]}/${row[c.link[1]]}`" target="_blank" rel="noopener">{{ reportValue(row, c.key) || (c.key === 'contractNumber' ? '查看合同' : '查看发票') }}</router-link>
                 <span v-else-if="c.key === 'status'" class="status-pill">{{ display(row[c.key], false) }}</span>
+                <template v-else-if="c.key === 'payer'">
+                  {{ receiptParty(row) }}
+                  <small>{{ row.reference?.toString().trim() || row.method || '流水号未登记' }}</small>
+                </template>
                 <template v-else>{{ display(row[c.key], c.money) }}</template>
                 <small v-if="c.key === 'contractNumber' && row.title">{{ row.title }}</small>
                 <small v-if="c.key === 'customer' && row.category">{{ row.category }}</small>
-                <small v-if="c.key === 'payer'">{{ display(row.reference, false) }}</small>
                 <small v-if="c.key === 'paymentId'">{{ row.paidDate }}</small>
               </td>
             </tr>
@@ -109,6 +112,13 @@ watch(query, () => {
   dirty.value = !!scope.value
   printing.value = loading.value = false
 }, { flush: 'sync' })
+function receiptParty(row: Row) {
+  const payer = row.payer?.toString().trim()
+  if (payer) return payer
+  const customer = row.customer?.toString().trim()
+  return customer ? `合同客户：${customer}` : '付款方未登记'
+}
+
 async function load() {
   const current = ++request
   const id = kit.currentKitId, kind = props.kind
