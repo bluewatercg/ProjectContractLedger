@@ -226,7 +226,15 @@ export class PaymentService {
   async getPaymentById(id: number, kitId: number) {
     const p=await this.query(kitId).andWhere('payment.id=:id',{id:receiptId(id)}).orderBy('a.id','ASC').getOne();
     if(!p) return null;
-    const history=await this.dataSource.query('SELECT revision,changed_by,created_at,reason,previous_data FROM payment_changes WHERE kit_id=? AND payment_id=? ORDER BY revision DESC',[kitId,id]);
+    const history = await this.dataSource.query(
+      `SELECT h.revision, h.changed_by, h.created_at, h.reason, h.previous_data,
+              COALESCE(NULLIF(TRIM(u.full_name), ''), NULLIF(TRIM(u.username), '')) AS changed_by_name
+       FROM payment_changes h
+       LEFT JOIN user_kits uk ON uk.user_id = h.changed_by AND uk.kit_id = h.kit_id
+       LEFT JOIN users u ON u.id = uk.user_id
+       WHERE h.kit_id = ? AND h.payment_id = ? ORDER BY h.revision DESC`,
+      [kitId, id]
+    );
     for (const change of history) {
       if (typeof change.previous_data === 'string') change.previous_data = JSON.parse(change.previous_data);
     }

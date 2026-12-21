@@ -5,7 +5,7 @@
         <h2 class="page-title">{{ allocating ? '分配收款' : id ? '编辑收款' : '登记收款' }}<el-tag v-if="allocating" :type="totals.remaining ? 'warning' : 'success'">{{ totals.remaining < 0 ? '超额分配' : !totals.remaining ? '已分配' : totals.allocated ? '部分分配' : '待分配' }}</el-tag>
           <small v-if="original">PAY-{{ id }}</small>
         </h2>
-        <p v-if="original" class="page-description">{{ payerName(original) }} ／ 银行流水号 {{ original.reference_number || '—' }} · {{ checks[original.check_status] }}</p>
+        <p v-if="original && !error" class="page-description">{{ payerName(original, kitId) }} ／ 银行流水号 {{ original.reference_number || '—' }} · {{ checks[original.check_status] }}</p>
         <p v-else class="page-description">先记下实际到账，合同和发票可以后补。</p>
       </div>
       <el-button @click="router.back()">返回</el-button>
@@ -71,14 +71,16 @@
               <el-table-column label="发票（选填）" min-width="170">
                 <template #default="{ row }">
                   <el-select v-model="row.invoice_id" clearable filterable :disabled="!choices[row.contract_id]" placeholder="暂不关联发票">
-                    <el-option v-for="bill in choices[row.contract_id]?.invoices" :key="bill.id" :label="bill.invoice_number" :value="bill.id" />
+                    <el-option v-if="row.invoice_id && !choices[row.contract_id]?.invoices.some(bill => bill.id === row.invoice_id)" :value="row.invoice_id" label="原发票不可用，请重新选择" disabled />
+                    <el-option v-for="bill in choices[row.contract_id]?.invoices" :key="bill.id" :label="bill.invoice_number?.trim() || '发票编号缺失'" :value="bill.id" />
                   </el-select>
                 </template>
               </el-table-column>
               <el-table-column label="收款计划（选填）" min-width="170">
                 <template #default="{ row }">
                   <el-select v-model="row.plan_id" clearable filterable :disabled="!choices[row.contract_id]" placeholder="不选期次">
-                    <el-option v-for="plan in choices[row.contract_id]?.plans" :key="plan.id" :value="plan.id" :label="`${plan.phase_name} · ${plan.due_date}`" />
+                    <el-option v-if="row.plan_id && !choices[row.contract_id]?.plans.some(plan => plan.id === row.plan_id)" :value="row.plan_id" label="原计划不可用，请重新选择" disabled />
+                    <el-option v-for="plan in choices[row.contract_id]?.plans" :key="plan.id" :value="plan.id" :label="`${plan.phase_name?.trim() || '计划名称缺失'} · ${plan.due_date}`" />
                   </el-select>
                 </template>
               </el-table-column>

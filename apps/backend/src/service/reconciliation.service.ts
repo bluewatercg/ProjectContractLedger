@@ -40,6 +40,11 @@ const eligible = `payment.status = 'completed' AND (payment.invoice_id IS NULL O
   EXISTS (SELECT 1 FROM invoices i WHERE i.id = payment.invoice_id
     AND i.kit_id = payment.kit_id AND i.status <> 'cancelled'))`;
 
+const actorName = (field: 'submitted_by' | 'reviewed_by' | 'revoked_by') =>
+  `(SELECT COALESCE(NULLIF(TRIM(u.full_name), ''), NULLIF(TRIM(u.username), ''))
+    FROM users u JOIN user_kits uk ON uk.user_id=u.id
+    WHERE uk.kit_id=h.kit_id AND u.id=h.${field})`;
+
 async function policy(manager: EntityManager, kitId: number, userId: number, lock = false) {
   const suffix = lock ? lockRows(manager) : '';
   const [kit] = await manager.query(
@@ -149,13 +154,9 @@ export class ReconciliationService {
 
   async getHistory(kitId: number, paymentId: number) {
     return this.dataSource.query(
-      `SELECT h.*, COALESCE(NULLIF(s.full_name,''), s.username) AS submitter,
-          COALESCE(NULLIF(r.full_name,''), r.username) AS reviewer,
-          COALESCE(NULLIF(v.full_name,''), v.username) AS revoker
+      `SELECT h.*, ${actorName('submitted_by')} AS submitter,
+          ${actorName('reviewed_by')} AS reviewer, ${actorName('revoked_by')} AS revoker
        FROM payment_checks h JOIN payments p ON p.kit_id=h.kit_id AND p.id=h.payment_id
-       LEFT JOIN users s ON s.id=h.submitted_by
-       LEFT JOIN users r ON r.id=h.reviewed_by
-       LEFT JOIN users v ON v.id=h.revoked_by
        WHERE h.kit_id=? AND h.payment_id=? ORDER BY h.id DESC`,
       [receiptId(kitId), receiptId(paymentId)]
     );
@@ -229,8 +230,7 @@ export class ReconciliationService {
         payment.check_status, payment.revision, payment.reference_number, payment.notes,
         COALESCE(NULLIF(TRIM(payment.payer_name),''),NULLIF(TRIM(payer.name),'')) AS payer_name,
         h.id AS check_id, h.submitted_by, h.reviewed_by, h.notes AS check_notes, h.review_notes,
-        (SELECT COALESCE(NULLIF(s.full_name,''), s.username) FROM users s WHERE s.id=h.submitted_by) AS submitter,
-        (SELECT COALESCE(NULLIF(r.full_name,''), r.username) FROM users r WHERE r.id=h.reviewed_by) AS reviewer
+        ${actorName('submitted_by')} AS submitter, ${actorName('reviewed_by')} AS reviewer
        ${from} ORDER BY payment.payment_date DESC, payment.id DESC LIMIT ? OFFSET ?`,
       [...params, limit, offset]
     );

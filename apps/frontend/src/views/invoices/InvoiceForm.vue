@@ -16,7 +16,7 @@
         <div class="form-section">
           <h3 class="section-title">关联合同
           </h3>
-          <div class="form-grid">
+          <div class="form-grid" :inert="submitting">
             <el-form-item
               label="客户"
               prop="customer_id"
@@ -223,6 +223,8 @@ import { useRouter, useRoute } from "vue-router";
 import { ElMessage, type FormInstance, type FormRules } from "element-plus";
 import { invoiceApi, contractApi } from "@/api";
 import { attachmentApi } from "@/api/attachment";
+import { useKitStore } from "@/stores/kit";
+import { contractLabel, customerName, matchesRecord } from "@/views/contracts/labels";
 import type {
   CreateInvoiceDto,
   InvoicePlanAllocationItem,
@@ -238,6 +240,8 @@ import AttachmentList from "@/components/AttachmentList.vue";
 
 const router = useRouter();
 const route = useRoute();
+const kitStore = useKitStore();
+const kitId = kitStore.currentKitId;
 
 // 表单引用
 const formRef = ref<FormInstance>();
@@ -246,8 +250,14 @@ const formRef = ref<FormInstance>();
 const loading = ref(false);
 const submitting = ref(false);
 const selectedCustomerId = ref<number | null>(null);
-const linkedCustomer = ref('');
-const linkedContract = ref('');
+const selectedCustomer = ref<Customer | null>(null);
+const selectedContract = ref<Contract>();
+const linkedContract = computed(() => contractLabel(selectedContract.value));
+const linkedCustomer = computed(() => {
+  const contract = selectedContract.value;
+  if (!contract) return "客户信息不可用";
+  return customerName(contract) || customerName(contract, selectedCustomer.value) || "客户信息不可用";
+});
 const invoiceReady = ref(!route.params.id);
 const allocationsChanged = ref(false);
 let planRequest = 0;
@@ -334,7 +344,7 @@ const buildAllocationRows = (
     const amount = existingMap.get(plan.id) || 0;
     return {
       plan_id: plan.id,
-      phase_name: plan.phase_name,
+      phase_name: plan.phase_name?.trim() || "开票计划名称不可用",
       planned_amount: Number(plan.planned_amount || 0),
       allocated_this_plan: Number(plan.actual_invoiced_amount || 0),
       enabled: amount > 0,
@@ -375,6 +385,8 @@ const handleCustomerChange = (
   customer: Customer | null
 ) => {
   selectedCustomerId.value = customerId;
+  selectedCustomer.value = customer;
+  selectedContract.value = undefined;
   ++planRequest;
   contractInvoicePlans.value = [];
   planAllocationRows.value = [];
@@ -383,7 +395,16 @@ const handleCustomerChange = (
     form.contract_id = 0;
     ElMessage.info("已重置合同选择，请重新选择该客户下的合同");
   }
-  console.log("Selected customer:", customer);
+};
+
+const rememberContract = (contract: Contract | null | undefined) => {
+  if (!contract || kitId !== kitStore.currentKitId || !matchesRecord(contract, form.contract_id, kitId)) return;
+  selectedContract.value = contract;
+  if (!isEdit.value) selectedCustomerId.value = contract.customer_id;
+  if (customerName(contract)) selectedCustomer.value = contract.customer ?? null;
+  return contract.invoice_plans?.filter(plan =>
+    plan.contract_id === contract.id && (plan.kit_id == null || plan.kit_id === kitId)
+  );
 };
 
 // 处理合同选择变化
@@ -396,26 +417,23 @@ const handleContractChange = async (
   contractInvoicePlans.value = [];
   planAllocationRows.value = [];
 
-  // 如果选择了合同，自动设置客户
-  if (contract && contract.customer) {
-    selectedCustomerId.value = contract.customer.id;
-  }
+  selectedContract.value = undefined;
+  if (contractId) rememberContract(contract);
 
   // 加载该合同下的开票计划列表（用于绑定发票）
   if (contractId) {
     try {
       const res = await contractApi.getContractById(contractId);
       if (request !== planRequest || contractId !== form.contract_id) return;
-      if (res.success && res.data && Array.isArray(res.data.invoice_plans)) {
-        contractInvoicePlans.value = res.data.invoice_plans;
-        buildAllocationRows(res.data.invoice_plans);
+      const plans = res.success && rememberContract(res.data);
+      if (plans) {
+        contractInvoicePlans.value = plans;
+        buildAllocationRows(plans);
       }
     } catch (error) {
       console.error("Failed to fetch contract invoice plans:", error);
     }
   }
-
-  console.log("Selected contract:", contract);
 };
 
 // 计算总额
@@ -459,6 +477,7 @@ const fetchInvoice = async () => {
 
     if (response.success && response.data) {
       const invoiceData = response.data;
+      if (kitId !== kitStore.currentKitId || !matchesRecord(invoiceData, invoiceId.value, kitId)) return;
 
       // 检查是否已作废（后端终态：status === 'cancelled'）
       if (invoiceData.status === "cancelled") {
@@ -470,15 +489,13 @@ const fetchInvoice = async () => {
 
       // 仅取 DTO 允许字段，防止伪造 id/kit_id/void/bad_debt
       form.contract_id = invoiceData.contract_id || 0;
-      const plans = invoiceData.contract?.invoice_plans;
+      const plans = rememberContract(invoiceData.contract);
       const existing = invoiceData.plan_allocations;
       if (!Array.isArray(plans) || !Array.isArray(existing) ||
           existing.some(row => !plans.some(plan => plan.id === row.plan_id))) {
         ElMessage.error('开票计划或分摊未完整加载，请刷新后再编辑');
         return;
       }
-      linkedCustomer.value = invoiceData.contract?.customer?.name || '';
-      linkedContract.value = invoiceData.contract?.title || '';
       contractInvoicePlans.value = plans;
       buildAllocationRows(plans, existing);
       invoiceReady.value = true;
@@ -488,11 +505,6 @@ const fetchInvoice = async () => {
       form.due_date = parseDate(invoiceData.due_date) || "";
       form.description = invoiceData.description || "";
       form.notes = invoiceData.notes || "";
-
-      // 设置客户信息
-      if (invoiceData.contract && invoiceData.contract.customer) {
-        selectedCustomerId.value = invoiceData.contract.customer.id;
-      }
     }
   } catch (error) {
     console.error("Failed to fetch invoice:", error);
@@ -543,6 +555,7 @@ const handleSubmit = async () => {
       response = await invoiceApi.createInvoice(submitData);
     }
 
+    if (kitId !== kitStore.currentKitId) return;
     if (response.success) {
       if (isEdit.value) {
         ElMessage.success("更新成功");
@@ -554,8 +567,12 @@ const handleSubmit = async () => {
       // 避免「保存 → 回列表 → 再点编辑 → 才能传附件」的往返
       const newId = Number((response.data as any)?.id || 0);
       if (newId) {
-        linkedCustomer.value = response.data?.contract?.customer?.name || String(selectedCustomerId.value);
-        linkedContract.value = response.data?.contract?.title || String(form.contract_id);
+        // 创建接口通常只返回发票，保留选择或预填时加载的同一合同和客户。
+        const saved = response.data?.contract;
+        if (saved && matchesRecord(saved, submitData.contract_id, kitId)) {
+          if (saved.title?.trim() || !selectedContract.value) selectedContract.value = saved;
+          if (customerName(saved)) selectedCustomer.value = saved.customer ?? null;
+        }
         allocationsChanged.value = false;
         createdInvoiceId.value = newId;
         await fetchAttachments();
@@ -641,19 +658,18 @@ onMounted(async () => {
     if (contractId) {
       const id = Number(contractId);
       form.contract_id = id;
+      const request = ++planRequest;
 
       // 获取合同详情以自动填充客户信息和开票计划
       try {
         loading.value = true;
         const response = await contractApi.getContractById(id);
-        if (response.success && response.data) {
-          const contract = response.data;
-          if (contract.customer) {
-            selectedCustomerId.value = contract.customer.id;
-          }
-          if (Array.isArray(contract.invoice_plans)) {
-            contractInvoicePlans.value = contract.invoice_plans;
-            buildAllocationRows(contract.invoice_plans);
+        if (request !== planRequest || form.contract_id !== id) return;
+        if (response.success && response.data && kitId === kitStore.currentKitId && matchesRecord(response.data, id, kitId)) {
+          const plans = rememberContract(response.data);
+          if (plans) {
+            contractInvoicePlans.value = plans;
+            buildAllocationRows(plans);
           }
 
           // 从开票计划行「开票」进入：预填该期分摊与开票日期

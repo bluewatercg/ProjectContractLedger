@@ -6,7 +6,7 @@
           <CheckStatus v-if="row" :status="row.check_status" />
           <el-tag v-else-if="record" type="info">只读</el-tag>
         </h2>
-        <p v-if="row" class="page-description">{{ checkParty(row) }} · PAY-{{ row.id }}{{ row.check_id ? ` · 核对单 #${row.check_id}` : '' }}</p>
+        <p v-if="row" class="page-description">{{ checkParty(row) }} · PAY-{{ row.id }}</p>
       </div>
       <div class="buttons">
         <el-button @click="router.push(isPayment ? '/reconciliations' : '/reconciliations?view=legacy')">返回</el-button>
@@ -28,10 +28,10 @@
         <section class="panel summary">
           <h3>本笔核对 <router-link :to="`/payments/${row.id}`">查看收款</router-link></h3>
           <dl>
-            <div><dt>实际付款方</dt><dd>{{ row.payer_name || '未登记' }}</dd></div>
+            <div><dt>实际付款方</dt><dd>{{ row.payer_name?.trim() || '未登记' }}</dd></div>
             <div><dt>合同客户</dt><dd>{{ contractCustomers(row) || (row.links.length ? '未登记' : '未关联合同') }}</dd></div>
             <div><dt>银行流水号</dt><dd>{{ row.reference_number || '未登记' }}</dd></div>
-            <div><dt>提交人</dt><dd>{{ row.submitter || (row.check_status === 'unchecked' ? '尚未提交' : '未记录') }}</dd></div>
+            <div><dt>提交人</dt><dd>{{ row.submitter?.trim() || (row.check_status === 'unchecked' ? '尚未提交' : '提交人姓名缺失') }}</dd></div>
             <div v-if="row.notes"><dt>收款备注</dt><dd>{{ row.notes }}</dd></div>
             <div v-if="row.check_notes"><dt>核对备注</dt><dd>{{ row.check_notes }}</dd></div>
             <div v-if="row.review_notes"><dt>审批意见</dt><dd>{{ row.review_notes }}</dd></div>
@@ -45,12 +45,12 @@
         <el-table :data="row.links" empty-text="尚未关联合同或发票，仍可核对本笔到账">
           <el-table-column label="合同 / 客户" min-width="180">
             <template #default="{ row: link }">
-              <router-link :to="`/contracts/${link.contract_id}`">{{ link.contract_number }}</router-link>
-              <div>{{ link.title }}</div>
-              <small>{{ link.customer_name }}</small>
+              <router-link :to="`/contracts/${link.contract_id}`">{{ checkContract(link) }}</router-link>
+              <div v-if="link.title?.trim()">{{ link.contract_number }}</div>
+              <small>{{ link.customer_name?.trim() || '合同客户信息缺失' }}</small>
             </template>
           </el-table-column>
-          <el-table-column label="发票编号" min-width="115"><template #default="{ row: link }"><router-link v-if="link.invoice_id" :to="`/invoices/${link.invoice_id}`">{{ link.invoice_number }}</router-link><span v-else>未关联发票</span></template></el-table-column>
+          <el-table-column label="发票编号" min-width="115"><template #default="{ row: link }"><router-link v-if="link.invoice_id" :to="`/invoices/${link.invoice_id}`">{{ link.invoice_number?.trim() || '发票编号缺失' }}</router-link><span v-else>未关联发票</span></template></el-table-column>
           <el-table-column label="本笔分配（元）" min-width="136" align="right"><template #default="{ row: link }">{{ money(link.amount) }}</template></el-table-column>
           <el-table-column label="票面金额（元）" min-width="136" align="right"><template #default="{ row: link }">{{ link.invoice_id ? money(link.total_amount) : '—' }}</template></el-table-column>
           <el-table-column label="累计到账（元）" min-width="136" align="right"><template #default="{ row: link }">{{ link.invoice_id ? money(link.received || 0) : '—' }}</template></el-table-column>
@@ -100,7 +100,7 @@ import { useKitStore } from '@/stores/kit'
 import { reconciliationApi, type CheckPage } from '@/api/reconciliation'
 import type { Reconciliation } from '@/api/types'
 import { cents, methods, money } from '../payments/receipt'
-import { approvalText, canCorrect, canSubmit, checkParty, contractCustomers, dateText, legacyApproval, legacyStatus, outstanding } from './checks'
+import { approvalText, canCorrect, canSubmit, checkContract, checkParty, contractCustomers, dateText, legacyApproval, legacyStatus, outstanding } from './checks'
 import CheckDialog from './CheckDialog.vue'
 import CheckHistory from './CheckHistory.vue'
 import CheckStatus from './CheckStatus.vue'

@@ -39,7 +39,7 @@
     </el-table>
     <div class="toolbar">
       <p>关联已有流水后，在对应合同的分配行选择收款期次。已有收款的期次不可删除。</p>
-      <LinkPayment :contract-id="contractId" />
+      <LinkPayment :contract-id="contractId" :contract-label="contractLabel" />
     </div>
     <el-dialog v-model="visible" :title="current ? '编辑收款计划' : '新增收款计划'" width="min(460px, 95vw)" append-to-body :close-on-click-modal="false">
       <el-form label-position="top" :disabled="busy">
@@ -71,7 +71,7 @@ import { useKitStore } from '@/stores/kit'
 import { cents, money, validatePlan } from '@/views/payments/receipt'
 import LinkPayment from '@/views/payments/LinkPayment.vue'
 
-const props = defineProps<{ contractId: number }>()
+const props = defineProps<{ contractId: number; contractLabel?: string }>()
 const kit = useKitStore()
 const kitId = kit.currentKitId
 const today = dayjs().format('YYYY-MM-DD')

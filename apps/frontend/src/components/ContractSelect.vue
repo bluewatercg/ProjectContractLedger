@@ -1,6 +1,8 @@
 <template>
   <el-select
-    v-model="selectedValue"
+    :key="scope"
+    :model-value="selectedValue"
+    :disabled="disabled || !kitId"
     :placeholder="placeholder"
     :style="{ width: width }"
     filterable
@@ -10,12 +12,12 @@
     :loading="loading"
     clearable
     @change="handleChange"
-    @visible-change="handleVisibleChange"
   >
+    <template #label><span :title="selectedLabel">{{ selectedLabel }}</span></template>
     <el-option
       v-for="contract in contracts"
       :key="contract.id"
-      :label="contract.title"
+      :label="contractLabel(contract)"
       :value="contract.id"
     >
       <div class="contract-option">
@@ -26,7 +28,7 @@
     
     <!-- 加载更多指示器 -->
     <el-option
-      v-if="hasMore && contracts.length > 0"
+      v-if="hasMore"
       :value="'loading'"
       disabled
       style="text-align: center; color: #999;"
@@ -39,7 +41,7 @@
     
     <!-- 无数据提示 -->
     <el-option
-      v-if="!loading && contracts.length === 0 && searchKeyword"
+      v-if="!loading && !hasMore && contracts.length === 0 && searchKeyword"
       :value="'no-data'"
       disabled
       style="text-align: center; color: #999;"
@@ -49,9 +51,15 @@
   </el-select>
 </template>
 
-<script setup lang="ts">
-import { ref, watch, defineProps, defineEmits } from 'vue'
+<script lang="ts">
 import { contractApi } from '@/api'
+import { shareLookup, useRemoteSelect } from './CustomerSelect.vue'
+
+const lookupContract = shareLookup(id => contractApi.getContractById(id))
+</script>
+
+<script setup lang="ts">
+import { computed, watch } from 'vue'
 import type { Contract } from '@/api/types'
 
 // Props
@@ -76,180 +84,48 @@ const emit = defineEmits<{
   'change': [value: number | null, contract: Contract | null]
 }>()
 
-// 状态
-const selectedValue = ref<number | null>(props.modelValue || null)
-const contracts = ref<Contract[]>([])
-const loading = ref(false)
-const loadingMore = ref(false)
-const searchKeyword = ref('')
-const currentPage = ref(1)
-const hasMore = ref(true)
-const pageSize = 10
-
-// 防抖定时器
-let searchTimer: number | null = null
-
-// 格式化货币
-const formatCurrency = (amount: number) => {
-  return new Intl.NumberFormat('zh-CN').format(amount)
-}
-
-// 监听外部值变化
-watch(() => props.modelValue, async (newValue) => {
-  selectedValue.value = newValue || null
-  // 如果有新值且当前合同列表中没有该合同，则加载该合同信息
-  if (newValue && !contracts.value.find(c => c.id === newValue)) {
-    await loadContractById(newValue)
-  }
+const filters = () => ({ customerId: props.customerId || undefined })
+const {
+  kitId, scope, selectedValue, selected, resolving, options: contracts,
+  loading, loadingMore, searchKeyword, hasMore, handleSearch, loadMore
+} = useRemoteSelect<Contract>(props, {
+  lookup: lookupContract,
+  filters,
+  search: query => contractApi.getContracts({ ...query, ...filters(), sortBy: 'created_at', sortOrder: 'DESC' }),
+  matches: item => !props.customerId || item.customer_id === props.customerId,
+  inKit: (item, kit) => item.customer?.kit_id == null || item.customer.kit_id === kit
 })
 
-// 监听客户ID变化，重置列表
-watch(() => props.customerId, async (newCustomerId) => {
-  // 先检查当前选中的合同是否属于新客户
-  if (selectedValue.value) {
-    const selectedContract = contracts.value.find(c => c.id === selectedValue.value)
-    if (selectedContract) {
-      if (selectedContract.customer_id !== newCustomerId) {
-        selectedValue.value = null
-        emit('change', null, null)
-      }
-    } else {
-      // 如果不在当前列表中，需要通过API检查
-      try {
-        const response = await contractApi.getContractById(selectedValue.value)
-        if (response.success && response.data && response.data.customer_id !== newCustomerId) {
-          selectedValue.value = null
-          emit('change', null, null)
-        }
-      } catch (error) {
-        console.error('Failed to verify contract loyalty:', error)
-      }
-    }
-  }
-
-  // 重置列表
-  contracts.value = []
-  currentPage.value = 1
-  hasMore.value = true
+const formatCurrency = new Intl.NumberFormat('zh-CN').format
+const contractLabel = (contract: Contract) => [contract.title?.trim(), contract.contract_number?.trim()]
+  .filter(Boolean).join(' | ') || '合同信息不可用'
+const selectedLabel = computed(() => {
+  const contract = selected.value
+  if (!contract) return resolving.value ? '正在加载合同…' : '合同信息不可用'
+  if (props.customerId && contract.customer_id && contract.customer_id !== props.customerId) return '合同与客户不匹配'
+  return contractLabel(contract)
 })
 
-// 监听内部值变化
-watch(selectedValue, (newValue) => {
-  emit('update:modelValue', newValue)
-})
-
-// 根据ID加载单个合同信息
-const loadContractById = async (contractId: number) => {
-  try {
-    const response = await contractApi.getContractById(contractId)
-    if (response.success && response.data) {
-      // 检查合同是否已存在于列表中
-      const existingIndex = contracts.value.findIndex(c => c.id === contractId)
-      if (existingIndex === -1) {
-        // 将合同添加到列表开头
-        contracts.value.unshift(response.data)
-      } else {
-        // 更新现有合同信息
-        contracts.value[existingIndex] = response.data
-      }
+// 仅在切换客户后确认原合同归属不符时清空；回填和查询失败不改变关联。
+let verifyCustomer = false
+watch([kitId, selectedValue, () => props.customerId, selected],
+  ([kit, id, customer, contract], [oldKit, oldId, oldCustomer]) => {
+    if (kit !== oldKit || id !== oldId) verifyCustomer = false
+    else if (customer !== oldCustomer) verifyCustomer = !!customer
+    if (!verifyCustomer || !contract || contract.id !== id || !contract.customer_id) return
+    verifyCustomer = false
+    if (contract.customer_id !== customer) {
+      emit('update:modelValue', null)
+      emit('change', null, null)
     }
-  } catch (error) {
-    console.error('Failed to load contract by id:', error)
-  }
+  })
+
+function handleChange(value: number | null) {
+  const contract = contracts.value.find(item => item.id === value) || null
+  if (props.disabled || !kitId.value || (value != null && !contract)) return
+  emit('update:modelValue', value ?? null)
+  emit('change', value ?? null, contract)
 }
-
-// 搜索合同
-const searchContracts = async (keyword: string = '', page: number = 1, append: boolean = false) => {
-  try {
-    if (page === 1) {
-      loading.value = true
-    } else {
-      loadingMore.value = true
-    }
-
-    const params: any = {
-      page,
-      limit: pageSize,
-      search: keyword.trim(),
-      sortBy: 'created_at',
-      sortOrder: 'DESC',
-    }
-
-    // 如果指定了客户ID，添加筛选条件
-    if (props.customerId) {
-      params.customerId = props.customerId
-    }
-
-    const response = await contractApi.getContracts(params)
-
-    if (response.success && response.data) {
-      const newContracts = response.data.items
-      
-      if (append) {
-        contracts.value = [...contracts.value, ...newContracts]
-      } else {
-        contracts.value = newContracts
-      }
-      
-      currentPage.value = page
-      hasMore.value = page < response.data.totalPages
-    }
-  } catch (error) {
-    console.error('Failed to search contracts:', error)
-  } finally {
-    loading.value = false
-    loadingMore.value = false
-  }
-}
-
-// 处理搜索输入（带防抖）
-const handleSearch = (keyword: string) => {
-  searchKeyword.value = keyword
-  
-  // 清除之前的定时器
-  if (searchTimer) {
-    clearTimeout(searchTimer)
-  }
-  
-  // 设置新的防抖定时器
-  searchTimer = window.setTimeout(() => {
-    currentPage.value = 1
-    hasMore.value = true
-    searchContracts(keyword, 1, false)
-  }, 300) // 300ms 防抖
-}
-
-// 加载更多
-const loadMore = async () => {
-  if (hasMore.value && !loadingMore.value) {
-    await searchContracts(searchKeyword.value, currentPage.value + 1, true)
-  }
-}
-
-// 处理选择变化
-const handleChange = (value: number | null) => {
-  const contract = contracts.value.find(c => c.id === value) || null
-  emit('change', value, contract)
-}
-
-// 处理下拉框显示/隐藏
-const handleVisibleChange = async (visible: boolean) => {
-  if (visible && contracts.value.length === 0) {
-    // 首次打开时加载默认数据
-    await searchContracts('', 1, false)
-  }
-}
-
-// 组件初始化
-const initialize = async () => {
-  // 如果有预设值，先加载对应的合同信息
-  if (props.modelValue) {
-    await loadContractById(props.modelValue)
-  }
-}
-
-// 组件挂载时初始化
-initialize()
 </script>
 
 <style scoped>

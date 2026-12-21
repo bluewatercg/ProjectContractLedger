@@ -210,7 +210,8 @@
     @opened="locateReceipt"
     append-to-body
   >
-    <h3>{{ contract.title }}</h3>
+    <h3>{{ contractLabel(contract) }}</h3>
+    <p>{{ context }}</p>
     <div class="line sum amounts">
       <span>合同已收 {{ money(contract.paidAmount) }}</span
       ><span>发票待收 {{ money(contract.unpaidAmount) }}</span>
@@ -263,11 +264,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { Calendar, Delete, Edit, User, Wallet } from '@element-plus/icons-vue'
-import type { Contract } from '@/api/types'
+import type { Contract, Customer } from '@/api/types'
 import { getStatusType, getStatusText } from '@/utils/contract-status'
+import { contractLabel, customerName } from '@/views/contracts/labels'
 import ContractRenewalButton from '@/components/ContractRenewalButton.vue'
 
-const props = defineProps<{ contract: Contract; kitName?: string }>()
+const props = defineProps<{ contract: Contract; customer?: Customer; kitName?: string }>()
 const emit = defineEmits<{
   view: [id: number]
   edit: [id: number]
@@ -304,7 +306,7 @@ function locateReceipt() {
 }
 const context = computed(() =>
   [
-    props.contract.customer?.name || '客户未填写',
+    customerName(props.contract, props.customer) || '客户未填写',
     props.contract.businessCategory?.name,
     props.kitName,
   ]

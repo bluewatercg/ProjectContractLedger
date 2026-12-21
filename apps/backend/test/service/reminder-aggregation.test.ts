@@ -113,9 +113,10 @@ it('uses the contract plan instead of its overdue invoice and deducts invoice de
   const service = reminders();
   const due = await service.getAllReminders(1, 'payment');
   expect(due.items.map(i => [i.type, i.amount])).toEqual([['payment_plan', 69.99], ['payment_collection', 79.99]]);
+  expect(due.items[0]).toMatchObject({ customerName: '甲公司', contractTitle: '运维合同', description: 'A · 首款' });
   expect(due.counts).toMatchObject({ invoice_needed: 1, payment_check: 2, subscription: 23, payment_unallocated: 3 });
   const invoice = await service.getAllReminders(1, 'invoice');
-  expect(invoice.items[0]).toMatchObject({ amount: 70, targetId: 1 });
+  expect(invoice.items[0]).toMatchObject({ amount: 70, targetId: 1, customerName: '甲公司', contractTitle: '运维合同' });
   const page = await service.getAllReminders(1, 'subscription', 4, 6);
   expect(page).toMatchObject({ total: 23, totalPages: 4, page: 4 });
   expect(page.items.map(i => i.id)).toEqual([19, 20, 21, 22, 23]);

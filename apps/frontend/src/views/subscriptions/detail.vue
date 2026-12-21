@@ -122,7 +122,11 @@
         </el-form-item>
         <el-form-item label="事项类型" prop="type_id">
           <el-select v-model="subscriptionForm.type_id" placeholder="请选择事项类型" style="width: 100%">
-            <el-option v-for="type in store.subscriptionTypes" :key="type.id" :label="type.name" :value="type.id" />
+            <el-option
+              v-if="subscriptionForm.type_id != null && !store.subscriptionTypes.some(type => type.id === subscriptionForm.type_id)"
+              :value="subscriptionForm.type_id" :label="subscription?.type?.name?.trim() || '原事项类型不可用'" disabled
+            />
+            <el-option v-for="type in store.subscriptionTypes" :key="type.id" :label="type.name?.trim() || '未命名类型'" :value="type.id" />
           </el-select>
         </el-form-item>
         <el-form-item label="所属主体" prop="subject">

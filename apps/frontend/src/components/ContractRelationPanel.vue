@@ -37,6 +37,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { ContractTimeline as ContractTimelineType } from '@/api/types'
+import { contractLabel } from '@/views/contracts/labels'
 import ContractTimeline from '@/components/ContractTimeline.vue'
 
 const props = defineProps<{
@@ -62,7 +63,7 @@ const relationText = computed(() => {
     return '该合同为一次性合同，暂无续签关系'
   }
   if (nextItem.value) {
-    return `已续签至 ${nextItem.value.contract_number}`
+    return `已续签至 ${contractLabel(nextItem.value)}`
   }
   return '当前为最新合同'
 })

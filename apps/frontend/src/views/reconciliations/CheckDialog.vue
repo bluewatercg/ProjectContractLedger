@@ -2,14 +2,14 @@
   <el-dialog :model-value="true" :title="review ? '审批对账' : '核对收款'" :width="review ? 'min(560px, 96%)' : 'min(760px, 96%)'"
     :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving" @close="close">
     <template v-if="review">
-      <div class="line"><b>核对单 #{{ first.check_id }}</b><el-tag>{{ self ? '本人审批' : '指定审批人' }}</el-tag></div>
+      <div class="line"><b>待审批核对记录</b><el-tag>{{ self ? '本人审批' : '指定审批人' }}</el-tag></div>
       <section class="summary">
         <div class="line">收款编号 <b>PAY-{{ first.id }}</b></div>
-        <div class="line">实际付款方 <b>{{ first.payer_name || '未登记' }}</b></div>
+        <div class="line">实际付款方 <b>{{ first.payer_name?.trim() || '未登记' }}</b></div>
         <div v-if="first.links.length" class="line">合同客户 <b>{{ contractCustomers(first) || '未登记' }}</b></div>
         <div class="line">本笔金额 <strong>{{ money(first.amount) }}</strong></div>
         <div class="line">到账日 / 流水号 <b>{{ dateText(first.payment_date) }} / {{ first.reference_number || '—' }}</b></div>
-        <div class="line">提交人 <b>{{ first.submitter || '—' }}</b></div>
+        <div class="line">提交人 <b>{{ first.submitter?.trim() || '提交人姓名缺失' }}</b></div>
         <div v-if="first.check_notes" class="line">核对备注 <b>{{ first.check_notes }}</b></div>
         <div class="line">当前审批人 <b>{{ user?.full_name || user?.username }}{{ self ? '（本人）' : '' }}</b></div>
       </section>
@@ -20,7 +20,7 @@
       </el-form-item>
     </template>
     <template v-else>
-      <div class="line"><b>{{ invoice ? invoice.invoice_number : `已选 ${rows.length} 笔收款` }}</b>
+      <div class="line"><b>{{ invoice ? invoice.invoice_number?.trim() || '发票编号缺失' : `已选 ${rows.length} 笔收款` }}</b>
         <span>{{ rows.length === 1 ? checkParty(first) : '逐笔记录核对结果' }}</span>
       </div>
       <section class="summary amounts">

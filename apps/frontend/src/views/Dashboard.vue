@@ -55,7 +55,24 @@
           <div v-for="group in groups" :key="group.key" class="row">
             <el-icon class="badge" :class="group.tone"><component :is="group.icon" /></el-icon>
             <div class="record"><b>{{ group.label }} · {{ group.count }} 项</b>
-              <small>{{ group.first.description }}<template v-if="group.first.receiptContracts"> · {{ group.first.customerName || (group.first.receiptContracts.length ? `${group.first.receiptContracts.length} 份合同` : '未关联合同') }} {{ group.first.contractNumber }}</template>{{ group.count > 1 ? ' 等' : '' }} · {{ money(group.amount) }}</small>
+              <template v-if="group.invoices">
+                <div v-for="invoice in group.invoices" :key="invoice.id">
+                  {{ invoice.customerName?.trim() || '单位未登记' }}
+                  <small>{{ invoice.invoiceNumber || invoice.description }} · {{ money(invoice.amount) }}</small>
+                </div>
+                <small v-if="group.count > 1">共 {{ group.count }} 张，合计 {{ money(group.amount) }}</small>
+              </template>
+              <template v-else>
+                <div v-if="group.first.receiptContracts?.length">
+                  {{ group.first.type === 'payment_unallocated' ? '已分配部分：' : '' }}{{ group.first.receiptContracts[0].customerName }}
+                  <template v-if="group.first.receiptContracts.length > 1">等，共 {{ group.first.receiptContracts.length }} 份合同</template>
+                  <template v-else> · {{ group.first.contractTitle || group.first.contractNumber }}</template>
+                </div>
+                <div v-else-if="group.first.receiptContracts">未关联合同</div>
+                <div v-else-if="group.first.customerName">{{ group.first.customerName }}</div>
+                <small v-if="group.first.contractTitle && !group.first.receiptContracts && group.first.contractTitle !== group.first.description">{{ group.first.contractTitle }}</small>
+                <small>{{ group.first.description }}{{ group.first.receiptContracts && group.first.contractNumber ? ' · ' + group.first.contractNumber : '' }}{{ group.count > 1 ? ' 等 · 合计 ' : ' · ' }}{{ money(group.amount) }}</small>
+              </template>
             </div>
             <button @click="group.count === 1 ? router.push(group.first.actionUrl!) : go('tasks', group.key)">{{ group.count === 1 ? action[group.first.type] : '查看明细' }} 〉</button>
           </div>
@@ -81,7 +98,10 @@
                 <small>{{ contract.contractTitle }}</small>
               </div>
             </template>
-            <template v-else>{{ row.description }}{{ row.customerName ? ' · ' + row.customerName : '' }}</template>
+            <template v-else>
+              {{ row.description }}{{ row.customerName ? ' · ' + row.customerName : '' }}
+              <small v-if="row.contractTitle && row.contractTitle !== row.description">{{ row.contractTitle }}</small>
+            </template>
           </template>
         </el-table-column>
         <el-table-column label="日期 / 进度" min-width="138"><template #default="{ row }"><span :class="{red: row.type !== 'payment_unallocated' && row.daysUntilDue < 0}">{{ row.dueDate ? `${row.dueDate} · ${countdown(row)}` : row.type === 'payment_unallocated' ? '未设提醒日期' : row.title }}</span></template></el-table-column>
@@ -170,7 +190,7 @@ const action: Record<ReminderItem['type'], string> = {
 const category = computed(() => tabs.find(t => t.key === route.query.type)?.key || 'all')
 const meta = (item: ReminderItem) => labels.find(t => t.key === item.type)!
 const matching = computed(() => all.value.filter(item =>
-  [item.title, item.description, item.contractNumber, item.customerName, item.dueDate].join(' ').toLowerCase().includes(keyword.value.toLowerCase()) ||
+  [item.title, item.description, item.contractNumber, item.contractTitle, item.customerName, item.dueDate].join(' ').toLowerCase().includes(keyword.value.toLowerCase()) ||
   item.receiptContracts?.some(c => [c.customerName, c.contractNumber, c.contractTitle].join(' ').toLowerCase().includes(keyword.value.toLowerCase()))))
 const counts = computed(() => {
   const result: Record<string, number> = { all: matching.value.length }
@@ -183,7 +203,8 @@ const renewals = computed(() => all.value.filter(row => row.type === 'contract_r
 const groups = computed(() => labels.filter(t => t.key !== 'contract_renewal').map(t => {
   const rows = all.value.filter(row => row.type === t.key)
   const amount = rows.some(row => row.amount == null) ? undefined : rows.reduce((sum, row) => sum + Math.round((row.amount || 0) * 100), 0) / 100
-  return { ...t, count: rows.length, first: rows[0], amount }
+  const invoices = t.key === 'payment_collection' ? rows.slice(0, 2) : undefined
+  return { ...t, count: rows.length, first: rows[0], amount, invoices }
 }).filter(group => group.count))
 const currency = new Intl.NumberFormat('zh-CN', {style: 'currency', currency: 'CNY'})
 const money = (value?: number) => value == null ? '—' : currency.format(value)

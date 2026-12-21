@@ -44,8 +44,11 @@
           </el-table-column>
           <el-table-column label="合同 / 客户" min-width="185">
             <template #default="{ row }">
-              <span class="contract-title" :title="row.contract?.title">{{ row.contract?.title || '—' }}</span>
-              <div class="customer">{{ row.contract?.customer?.name || '—' }}</div>
+              <template v-if="matchesRecord(row.contract, row.contract_id, kitStore.currentKitId)">
+                <span class="contract-title" :title="row.contract?.title">{{ contractLabel(row.contract) }}</span>
+                <div class="customer">{{ customerName(row.contract) || '—' }}</div>
+              </template>
+              <span v-else>合同信息不可用</span>
             </template>
           </el-table-column>
           <el-table-column label="票面金额" min-width="150" align="right">
@@ -110,6 +113,7 @@ import { type TagProps, ElMessage, ElMessageBox } from "element-plus";
 import { invoiceApi } from "@/api";
 import { useKitStore } from "@/stores/kit";
 import type { Invoice } from "@/api/types";
+import { contractLabel, customerName, matchesRecord } from "@/views/contracts/labels";
 import ContractSelect from "@/components/ContractSelect.vue";
 import SkeletonLoader from "@/components/SkeletonLoader.vue";
 

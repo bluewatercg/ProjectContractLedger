@@ -16,11 +16,12 @@
         <div>累计签约<strong>¥{{ formatCurrency(contractHistoryStats.totalAmount) }}</strong>共 {{ contractHistoryStats.total }} 份合同</div>
         <div>履约中<strong>{{ contractHistoryStats.activeCount }} 份</strong></div>
         <div>续签链<strong>{{ contractHistoryStats.chainCount }} 条</strong>一次性合同 {{ contractHistoryStats.standaloneCount }} 份</div>
-        <div>最近合同到期日<strong>{{ customer.nearest_contract_end_date ? formatDateOnly(customer.nearest_contract_end_date) : '-' }}</strong>{{ customer.nearest_contract_number }}</div>
+        <div>最近合同到期日<strong>{{ customer.nearest_contract_end_date ? formatDateOnly(customer.nearest_contract_end_date) : '-' }}</strong>{{ contractHistoryStats.nearestContract }}</div>
       </div>
       <el-tabs class="profile">
         <el-tab-pane label="合同历史">
         <CustomerContractGroups
+          :customer="customer"
           :contract-chains="customer.contractChains || []"
           :standalone-contracts="customer.standaloneContracts || []"
           @view="viewContract"
@@ -71,6 +72,7 @@ import { customerApi, contractApi } from '@/api'
 import type { Customer } from '@/api/types'
 import { cooperation } from './cooperation'
 import CustomerContractGroups from '@/components/CustomerContractGroups.vue'
+import { contractLabel } from '@/views/contracts/labels'
 
 const router = useRouter()
 const route = useRoute()
@@ -90,11 +92,11 @@ const contractHistoryStats = computed(() => {
     return sum + Number(contract.total_amount || 0)
   }, 0)
   const activeCount = customer.value?.active_contract_count ?? 0
-  const end = customer.value?.nearest_contract_end_date
   const number = customer.value?.nearest_contract_number
-  const nearestEndLabel = end
-    ? number ? `${number}（${formatDateOnly(end)}）` : formatDateOnly(end)
-    : '-'
+  const nearest = number && contracts.find(contract =>
+    contract.contract_number === number && contract.customer_id === customer.value?.id &&
+    contract.kit_id === customer.value?.kit_id
+  )
 
   return {
     total: contracts.length,
@@ -102,7 +104,7 @@ const contractHistoryStats = computed(() => {
     standaloneCount: customer.value?.standaloneContracts?.length || 0,
     activeCount,
     totalAmount,
-    nearestEndLabel
+    nearestContract: nearest ? contractLabel(nearest) : number
   }
 })
 

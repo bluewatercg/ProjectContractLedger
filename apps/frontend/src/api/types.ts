@@ -342,6 +342,7 @@ export interface Payment {
   history?: Array<{
     revision: number
     changed_by: number
+    changed_by_name?: string | null
     created_at: string
     reason: string
     previous_data: { amount: number; allocations: PaymentAllocation[] }

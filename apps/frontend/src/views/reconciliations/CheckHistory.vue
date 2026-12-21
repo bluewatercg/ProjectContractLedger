@@ -6,17 +6,17 @@
     <el-timeline v-else>
       <template v-for="item in history" :key="item.id">
         <el-timeline-item v-if="item.revoked_at" type="warning" :timestamp="dateText(item.revoked_at, true)">
-          <b>{{ actor(item.revoker, item.revoked_by) }} 更正收款，撤销本次核对</b>
+          <b>{{ item.revoker?.trim() || '更正人姓名缺失' }} 更正收款，撤销本次核对</b>
           <p>{{ item.revoke_reason }}</p>
         </el-timeline-item>
         <el-timeline-item v-if="item.reviewed_at" :type="item.status === 'approved' ? 'success' : 'danger'"
           :timestamp="dateText(item.reviewed_at, true)">
-          <b>{{ actor(item.reviewer, item.reviewed_by) }} {{ item.status === 'approved' ? '审批通过' : '退回核对' }}</b>
+          <b>{{ item.reviewer?.trim() || '审批人姓名缺失' }} {{ item.status === 'approved' ? '审批通过' : '退回核对' }}</b>
           <span v-if="item.reviewed_by && item.reviewed_by === item.submitted_by">（本人审批）</span>
           <p v-if="item.review_notes">{{ item.review_notes }}</p>
         </el-timeline-item>
         <el-timeline-item type="primary" :timestamp="dateText(item.submitted_at, true)">
-          <b>{{ actor(item.submitter, item.submitted_by) }} 提交核对</b>
+          <b>{{ item.submitter?.trim() || '提交人姓名缺失' }} 提交核对</b>
           <span v-if="item.status === 'exempt'"> · 免审批，直接生效</span>
           <span v-if="item.status === 'pending' && !item.revoked_at"> · 待审批</span>
           <p>{{ dateText(item.payment_date) }} · {{ money(item.amount) }} · 流水号 {{ item.reference_number || '—' }}</p>
@@ -40,7 +40,6 @@ const kit = useKitStore()
 const history = ref<CheckHistoryItem[]>([])
 const loading = ref(false)
 const failed = ref(false)
-const actor = (name: string | null, id: number | null) => name || (id ? `用户 #${id}` : '原经办人')
 watch([() => props.paymentId, () => props.revision, () => kit.currentKitId], async ([id, , kitId], _, onCleanup) => {
   let stale = false
   onCleanup(() => { stale = true })

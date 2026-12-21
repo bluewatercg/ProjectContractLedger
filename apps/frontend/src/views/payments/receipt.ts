@@ -13,25 +13,47 @@ export const cents = (amount: number) => Math.round(amount * 100)
 const validAmount = (amount: number) => Number.isFinite(amount) && amount > 0 && amount < 1e13 && cents(amount) / 100 === amount
 export const protectedReceipt = (payment: Payment) => ['approved', 'exempt', 'pending'].includes(payment.check_status)
 
-export function actualPayer(payment: Payment) {
-  const name = payment.payer_name?.trim() || payment.payer_customer?.name?.trim() || payment.payerCustomer?.name?.trim()
-  if (name) return name
-  const id = payment.payer_customer_id
-  if (!id) return undefined
-  const contract = payment.allocations?.find(row => row.contract?.customer_id === id)?.contract || payment.invoice?.contract
-  if (contract?.customer_id === id && contract.customer?.name) return contract.customer.name
-  return `客户 #${id}`
+export function contractLabel(contract?: PaymentAllocation['contract']) {
+  const title = contract?.title?.trim()
+  const number = contract?.contract_number?.trim()
+  return title && number ? `${title} · ${number}` : title || number || '合同信息缺失'
 }
 
-export function payerName(payment: Payment) {
-  const payer = actualPayer(payment)
+function customerName(contract: PaymentAllocation['contract'], kitId?: number | null, payerId?: number) {
+  const customer = contract?.customer
+  if (!contract || !customer || (payerId && contract.customer_id !== payerId)) return
+  if (customer.id != null && customer.id !== contract.customer_id) return
+  if (kitId && contract.kit_id != null && contract.kit_id !== kitId) return
+  const expectedKit = kitId ?? contract.kit_id
+  if (expectedKit && customer.kit_id != null && customer.kit_id !== expectedKit) return
+  return customer.name?.trim()
+}
+
+export function actualPayer(payment: Payment, kitId?: number | null) {
+  const name = payment.payer_name?.trim()
+  if (name) return name
+  const id = payment.payer_customer_id
+  if (!id) return
+  const payer = payment.payer_customer || payment.payerCustomer
+  if (payer && (payer.id == null || payer.id === id) && (!kitId || payer.kit_id == null || payer.kit_id === kitId) && payer.name?.trim()) return payer.name.trim()
+  for (const row of payment.allocations || []) {
+    if (row.contract?.id != null && row.contract.id !== row.contract_id) continue
+    const match = customerName(row.contract, kitId, id)
+    if (match) return match
+  }
+  return customerName(payment.invoice?.contract, kitId, id) || '付款方名称缺失'
+}
+
+export function payerName(payment: Payment, kitId?: number | null) {
+  const payer = actualPayer(payment, kitId)
   if (payer) return payer
   const customers = new Set<string>()
   for (const row of payment.allocations || []) {
-    const name = row.contract?.customer?.name?.trim()
+    if (row.contract?.id != null && row.contract.id !== row.contract_id) continue
+    const name = customerName(row.contract, kitId)
     if (name) customers.add(name)
   }
-  const names = customers.size ? [...customers].join('、') : payment.invoice?.contract?.customer?.name?.trim()
+  const names = customers.size ? [...customers].join('、') : customerName(payment.invoice?.contract, kitId)
   return names ? `合同客户：${names}` : '付款方未登记'
 }
 

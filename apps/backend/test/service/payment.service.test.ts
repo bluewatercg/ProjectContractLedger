@@ -154,6 +154,11 @@ describe('payment corrections', () => {
   beforeAll(async () => {
     await db.initialize();
     await db.query('CREATE TABLE payment_changes (kit_id INTEGER,payment_id INTEGER,revision INTEGER,changed_by INTEGER,reason TEXT,previous_data TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP)');
+    await db.query('CREATE TABLE users (id INTEGER PRIMARY KEY, full_name TEXT, username TEXT, email TEXT)');
+    await db.query('CREATE TABLE user_kits (user_id INTEGER, kit_id INTEGER, UNIQUE(user_id, kit_id))');
+    await db.query(`INSERT INTO users VALUES (9,' 陈会计 ','chen','private@example.com'),
+      (10,'  ','cashier',NULL),(11,'其他套账操作人','foreign',NULL)`);
+    await db.query('INSERT INTO user_kits VALUES (9,1),(9,2),(10,1),(11,2)');
     await db.query(`CREATE VIEW invoice_receipts AS
       SELECT p.id,p.kit_id,a.invoice_id,SUM(a.amount) amount,p.status,p.payment_date
       FROM payments p JOIN payment_allocations a ON p.id=a.payment_id AND p.kit_id=a.kit_id
@@ -208,6 +213,18 @@ describe('payment corrections', () => {
     payment_date: '2025-01-01',
     payment_method: 'cash',
   };
+
+  it('keeps history but only resolves display names for members of the receipt kit', async () => {
+    await db.query(`INSERT INTO payment_changes (kit_id,payment_id,revision,changed_by,reason,previous_data) VALUES
+      (1,1,1,99,'已删除','{}'), (1,1,2,11,'其他套账','{}'), (1,1,3,10,'用户名','{}'),
+      (1,1,4,9,'更正','{"amount":100}'), (2,1,5,11,'其他变更','{}')`);
+    const { history } = await service.getPaymentById(1, 1);
+    expect(history.map((change: { changed_by_name: string | null }) => change.changed_by_name)).toEqual(['陈会计', 'cashier', null, null]);
+    expect(history[0]).toEqual({
+      revision: 4, changed_by: 9, changed_by_name: '陈会计', created_at: expect.any(String),
+      reason: '更正', previous_data: { amount: 100 },
+    });
+  });
 
   it.each([0, -1, Infinity, NaN, 0.001])(
     'rejects invalid amount %s',

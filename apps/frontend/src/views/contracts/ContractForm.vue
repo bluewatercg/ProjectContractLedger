@@ -4,8 +4,8 @@
       <div class="page-header">
         <div>
           <h2 class="page-title">{{ isEdit ? '编辑合同' : step === 2 ? (form.contract_type === 'renewal' ? '核对续签资料' : '核对合同资料') : step === 1 ? `新建${contractTypeText}` : '新建合同' }}</h2>
-          <p v-if="isEdit">{{ contractData?.contract_number }}</p>
-          <p v-else-if="selectedCustomer">客户：{{ selectedCustomer.name }}</p>
+          <p v-if="isEdit && contractData">{{ contractLabel(contractData) }} · 客户：{{ customerDisplayName }}</p>
+          <p v-else-if="form.customer_id">客户：{{ customerDisplayName }}</p>
         </div>
         <el-button v-if="isEdit" @click="$router.push(`/contracts/${contractId}`)">返回合同详情</el-button>
         <el-button v-else-if="step === 0" @click="$router.push('/contracts')">返回合同列表</el-button>
@@ -605,6 +605,7 @@ import {
 import { contractApi, customerApi } from "@/api";
 import { attachmentApi } from "@/api/attachment";
 import { useKitStore } from "@/stores/kit";
+import { contractLabel, matchesRecord } from "./labels";
 import type {
   BusinessCategory,
   CreateContractDto,
@@ -716,10 +717,11 @@ const renewalOldContractTitle = computed(() => {
 });
 
 const customerDisplayName = computed(() => {
-  if (selectedCustomer.value?.name) return selectedCustomer.value.name;
-  if (contractData.value?.customer?.name)
-    return contractData.value.customer.name;
-  return form.customer_id ? `客户 #${form.customer_id}` : "-";
+  const id = form.customer_id;
+  if (!id) return "-";
+  const customer = selectedCustomer.value;
+  return matchesRecord(customer, id, kitStore.currentKitId) && customer?.name?.trim()
+    ? customer.name : "客户信息不可用";
 });
 
 const businessCategoryName = computed(() => {
@@ -823,6 +825,7 @@ const fetchContract = async () => {
     const response = await contractApi.getContractById(contractId.value);
     if (response.success && response.data) {
       const contract = response.data;
+      if (!matchesRecord(contract, contractId.value, kitStore.currentKitId)) return;
       contractData.value = contract;
       selectedCustomer.value = contract.customer || null;
       Object.assign(form, {

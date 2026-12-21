@@ -19,7 +19,7 @@
           <div class="chain-summary">
             <div>
               <div class="chain-title">
-                {{ chain.items[0]?.title }}
+                {{ chain.items[0]?.title || chain.items[0]?.contract_number }}
               </div>
               <div class="chain-meta">
                 {{ chain.contractCount }} 份合同 · 累计 ¥{{ formatCurrency(chain.totalAmount) }} · 履约中 ¥{{ formatCurrency(chain.activeAmount) }}
@@ -27,7 +27,7 @@
             </div>
             <div class="chain-tags">
               <el-tag v-if="chain.latestContractId" size="small" type="info">
-                最新 #{{ chain.latestContractId }}
+                最新：{{ contractLabel(chain.items.find(item => item.id === chain.latestContractId)) }}
               </el-tag>
               <el-tag v-if="chain.hasBrokenLink || chain.hasCycle" size="small" type="warning">
                 需检查
@@ -49,6 +49,7 @@
           v-for="contract in standaloneContracts"
           :key="contract.id"
           :contract="contract"
+          :customer="customer"
           @view="id => emit('view', id)"
           @edit="id => emit('edit', id)"
           @invoice="id => emit('invoice', id)"
@@ -68,11 +69,13 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { Contract, ContractChain } from '@/api/types'
+import type { Contract, ContractChain, Customer } from '@/api/types'
+import { contractLabel } from '@/views/contracts/labels'
 import ContractCard from '@/components/ContractCard.vue'
 import ContractTimeline from '@/components/ContractTimeline.vue'
 
 const props = defineProps<{
+  customer?: Customer
   contractChains: ContractChain[]
   standaloneContracts: Contract[]
 }>()
@@ -166,7 +169,15 @@ const formatCurrency = (amount: number) => {
   display: flex;
   gap: 6px;
   align-items: flex-start;
-  flex-shrink: 0;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.chain-tags .el-tag {
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+  line-height: 1.5;
 }
 
 .standalone-grid {

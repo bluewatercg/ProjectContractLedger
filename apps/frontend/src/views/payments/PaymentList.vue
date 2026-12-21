@@ -18,7 +18,7 @@
     </ReceiptSummary>
     <div class="ledger">
       <div class="filters">
-          <el-tag v-if="filters.contractId" closable @close="filters.contractId = undefined; search()">合同 #{{ filters.contractId }}</el-tag>
+          <el-tag v-if="filters.contractId" closable @close="filters.contractId = undefined; search()">合同：{{ filterLabel }}</el-tag>
           <el-input v-model="filters.keyword" clearable placeholder="付款方、收款编号或流水号" style="width: 230px" @keyup.enter="search" @clear="search" />
           <el-select v-model="filters.unallocated" clearable placeholder="全部分配状态" @change="search">
             <el-option label="待分配（含部分）" :value="true" />
@@ -41,19 +41,19 @@
           </template>
         </el-table-column>
         <el-table-column label="付款方 / 流水号" min-width="165">
-          <template #default="{ row }">{{ payerName(row) }}<small>{{ row.reference_number || methods[row.payment_method] }}</small></template>
+          <template #default="{ row }">{{ payerName(row, kit.currentKitId) }}<small>{{ row.reference_number || methods[row.payment_method] }}</small></template>
         </el-table-column>
         <el-table-column label="到账金额" min-width="135" align="right">
           <template #default="{ row }"><strong>{{ money(row.amount) }}</strong><small v-if="row.status !== 'completed'">{{ statusText[row.status] }}</small></template>
         </el-table-column>
-        <el-table-column label="关联业务" min-width="132">
+        <el-table-column label="关联业务" min-width="190">
           <template #default="{ row }">
             <span v-if="!row.allocations?.length">未分配</span>
-            <template v-else>
-              <el-link type="primary" @click="router.push(`/contracts/${row.allocations[0].contract_id}`)">{{ row.allocations[0].contract?.contract_number || `合同 #${row.allocations[0].contract_id}` }}</el-link>
-              <small v-if="row.allocations.length > 1">共 {{ row.allocations.length }} 条分配</small>
-              <small v-else>{{ row.allocations[0].invoice?.invoice_number || (row.allocations[0].invoice_id ? `发票 #${row.allocations[0].invoice_id}` : '未关联发票') }}</small>
-            </template>
+            <div v-for="(line, index) in row.allocations" :key="line.id ?? index">
+              <el-link v-if="line.contract" type="primary" @click="router.push(`/contracts/${line.contract_id}`)">{{ contractLabel(line.contract) }}</el-link>
+              <span v-else>合同信息缺失</span>
+              <small>{{ line.invoice_id ? line.invoice?.invoice_number?.trim() || '发票编号缺失' : '未关联发票' }}</small>
+            </div>
           </template>
         </el-table-column>
         <el-table-column label="待分配" min-width="134" align="right">
@@ -87,12 +87,13 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { paymentApi } from '@/api/payment'
+import { contractApi } from '@/api/contract'
 import type { Payment } from '@/api/types'
 import { useKitStore } from '@/stores/kit'
 import InvoiceSelect from '@/components/InvoiceSelect.vue'
 import ReceiptSummary from './ReceiptSummary.vue'
 import CheckStatus from '@/views/reconciliations/CheckStatus.vue'
-import { allocationTotals, cents, checks, methods, money, payerName, statusText } from './receipt'
+import { allocationTotals, cents, checks, contractLabel, methods, money, payerName, statusText } from './receipt'
 
 const router = useRouter()
 const { query } = useRoute()
@@ -107,6 +108,21 @@ const filters = ref<Parameters<typeof paymentApi.getPayments>[0]>({
   contractId: Number(query.contractId) || undefined,
   unallocated: query.unallocated === 'true' || undefined
 })
+const filterLabel = ref('正在加载合同…')
+watch(() => filters.value.contractId, async (id, _, onCleanup) => {
+  const kitId = kit.currentKitId
+  if (!id || !kitId) return
+  let stale = false
+  onCleanup(() => { stale = true })
+  try {
+    const { data } = await contractApi.getContractById(id)
+    if (stale || kit.currentKitId !== kitId) return
+    filterLabel.value = data?.id === id && (data.kit_id == null || data.kit_id === kitId)
+      ? contractLabel(data) : '合同信息缺失'
+  } catch {
+    if (!stale) filterLabel.value = '合同信息加载失败'
+  }
+}, { immediate: true })
 const summary = computed(() => {
   const settled = payments.value.filter(p => p.status === 'completed')
   const amount = settled.reduce((sum, p) => sum + cents(p.amount), 0) / 100
@@ -168,6 +184,8 @@ load()
 .filters, .operations { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
 .filters { margin-bottom: 16px; }
 .filters > * { max-width: 100%; }
+.filters .el-tag { height: auto; white-space: normal; padding-block: 5px; }
+.filters :deep(.el-tag__content) { min-width: 0; }
 .filters :deep(.el-select) { width: 144px; }
 .filters .el-button, .operations .el-button { margin: 0; }
 .operations { gap: 4px 8px; }

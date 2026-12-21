@@ -23,7 +23,6 @@
         <el-table-column prop="username" label="用户名" min-width="148">
           <template #default="{ row }">
             <div class="user"><span class="initial">{{ (row.full_name || row.username).slice(0, 1) }}</span>{{ row.username }}</div>
-            <small>ID：{{ row.id }}</small>
           </template>
         </el-table-column>
         <el-table-column prop="full_name" label="姓名" min-width="110" />

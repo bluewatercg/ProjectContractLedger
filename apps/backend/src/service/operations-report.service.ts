@@ -100,19 +100,25 @@ export class OperationsReportService {
         JOIN contracts c ON c.id=f.contract_id AND c.kit_id=f.kit_id ${customers}
         WHERE f.payment_id=p.id AND f.kit_id=p.kit_id AND ${filtersWhere.join(' AND ')})`);
       const records = await this.contractRepository.query(`SELECT p.id paymentId,p.amount paid,p.payment_date paidDate,
-        p.payment_method method,p.reference_number refNo,p.check_status checkStatus,COALESCE(NULLIF(p.payer_name,''),r.name) payer,
-        a.amount allocated,c.id contractId,c.contract_number contractNumber,i.id invoiceId,i.invoice_number invoiceNumber
+        p.payment_method method,p.reference_number refNo,p.check_status checkStatus,COALESCE(NULLIF(TRIM(p.payer_name),''),r.name) payer,
+        a.amount allocated,c.id contractId,c.contract_number contractNumber,c.title,u.name customer,
+        i.id invoiceId,i.invoice_number invoiceNumber
         FROM payments p LEFT JOIN customers r ON r.id=p.payer_customer_id AND r.kit_id=p.kit_id
         LEFT JOIN payment_allocations a ON a.payment_id=p.id AND a.kit_id=p.kit_id
         LEFT JOIN contracts c ON c.id=a.contract_id AND c.kit_id=p.kit_id
+        LEFT JOIN customers u ON u.id=c.customer_id AND u.kit_id=c.kit_id
         LEFT JOIN invoices i ON i.id=a.invoice_id AND i.contract_id=c.id AND i.kit_id=p.kit_id
         WHERE ${where.join(' AND ')} ORDER BY p.payment_date DESC,p.id DESC,c.id,i.id`, values);
       const rows: Row[] = [];
-      const contracts = new Map<number, string>(), invoices = new Map<number, string>();
+      const contracts = new Map<number, { contractNumber: string; title: string; customer: string | null }>();
+      const invoices = new Map<number, string>();
       let row: Row;
       const finish = () => {
         if (!row) return;
-        row.contractNumber = Array.from(contracts.values()).join('、');
+        const linked = Array.from(contracts.values());
+        row.contractNumber = linked.map(c => c.contractNumber).join('、');
+        row.title = linked.map(c => c.title).join('、');
+        row.customer = Array.from(new Set(linked.map(c => c.customer).filter(Boolean))).join('、');
         row.invoiceNumber = Array.from(invoices.values()).join('、');
         if (contracts.size === 1) row.contractId = contracts.keys().next().value;
         if (invoices.size === 1) row.invoiceId = invoices.keys().next().value;
@@ -126,7 +132,7 @@ export class OperationsReportService {
           row = { paymentId: item.paymentId, payer: item.payer, reference: item.refNo, method: labels[item.method] || item.method,
             paidDate: day(item.paidDate), received: cents(item.paid), unallocated: cents(item.paid), status: checkLabels[checkGroup(item.checkStatus)] };
         }
-        if (item.contractId) contracts.set(item.contractId, item.contractNumber);
+        if (item.contractId) contracts.set(item.contractId, item);
         if (item.invoiceId) invoices.set(item.invoiceId, item.invoiceNumber);
         row.unallocated = Number(row.unallocated) - cents(item.allocated);
       }

@@ -108,7 +108,7 @@
           @current-change="changePage" @size-change="changeSize" />
       </section>
       <section v-for="link in selectedInvoices" :key="link.invoice_id!" class="panel progress">
-        <div class="selection"><b>所选发票收款进度</b><router-link :to="`/invoices/${link.invoice_id}`">{{ link.invoice_number }} ›</router-link></div>
+        <div class="selection"><b>所选发票收款进度</b><router-link :to="`/invoices/${link.invoice_id}`">{{ link.invoice_number?.trim() || '发票编号缺失' }} ›</router-link></div>
         <div class="totals">
           <div>票面金额<strong>{{ money(link.total_amount) }}</strong></div>
           <div>累计到账 · {{ link.receipts?.length || 0 }} 笔<strong>{{ money(link.received || 0) }}</strong></div>
@@ -130,7 +130,7 @@ import { reconciliationApi, type CheckLink, type CheckPage, type CheckRow, type 
 import type { Reconciliation } from '@/api/types'
 import { useKitStore } from '@/stores/kit'
 import { cents, methods, money } from '../payments/receipt'
-import { approvalText, canCorrect, canSubmit, checkParty, dateText, legacyApproval, legacyStatus, outstanding, selectedTotal } from './checks'
+import { approvalText, canCorrect, canSubmit, checkContract, checkParty, dateText, legacyApproval, legacyStatus, outstanding, selectedTotal } from './checks'
 import CheckDialog from './CheckDialog.vue'
 import CheckStatus from './CheckStatus.vue'
 
@@ -167,13 +167,12 @@ const selectedInvoices = computed(() => {
 function contracts(row: CheckRow) {
   const labels = new Map<number, string>()
   for (const link of row.links) {
-    labels.set(link.contract_id, `${link.title} · ${link.business_category_name || '未分类'}`)
+    labels.set(link.contract_id, checkContract(link))
   }
   return [...labels.values()].join('；') || '未关联'
 }
 function invoices(row: CheckRow) {
-  const links = row.links.filter(link => link.invoice_id)
-  return links.length > 1 ? `${links.length} 张发票` : links[0]?.invoice_number || '未关联发票'
+  return row.links.filter(link => link.invoice_id).map(link => link.invoice_number?.trim() || '发票编号缺失').join('、') || '未关联发票'
 }
 function isTail(row: CheckRow) {
   const link = row.links[0]

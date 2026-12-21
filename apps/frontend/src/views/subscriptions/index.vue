@@ -112,12 +112,11 @@
         </el-form-item>
         <el-form-item label="事项类型" prop="type_id">
           <el-select v-model="form.type_id" placeholder="请选择事项类型" style="width: 100%">
-            <el-option 
-              v-for="type in store.subscriptionTypes" 
-              :key="type.id" 
-              :label="type.name" 
-              :value="type.id"
+            <el-option
+              v-if="form.type_id != null && !store.subscriptionTypes.some(type => type.id === form.type_id)"
+              :value="form.type_id" :label="originalTypeName || '原事项类型不可用'" disabled
             />
+            <el-option v-for="type in store.subscriptionTypes" :key="type.id" :label="type.name?.trim() || '未命名类型'" :value="type.id" />
           </el-select>
         </el-form-item>
         <el-form-item label="订阅起始日期">
@@ -190,6 +189,7 @@ const store = useSubscriptionStore()
 const dialogVisible = ref(false)
 const isEditing = ref(false)
 const editingSubscriptionId = ref<number | null>(null)
+const originalTypeName = ref('')
 const formSubmitting = ref(false)
 const formRef = ref()
 
@@ -262,6 +262,7 @@ const originalExpiry = ref<string | null>(null)
 const showEditDialog = (row: Subscription) => {
   isEditing.value = true
   editingSubscriptionId.value = row.id
+  originalTypeName.value = row.type?.name?.trim() || ''
   originalExpiry.value = row.current_expiry_date ?? null
   const defaults = defaultForm()
   for (const key of Object.keys(defaults) as (keyof SubscriptionForm)[]) {
@@ -283,7 +284,7 @@ const submitForm = async () => {
     let response
     if (isEditing.value) {
       if (!editingSubscriptionId.value) {
-        throw new Error('缺少正在编辑的订阅ID')
+        throw new Error('无法确定要更新的订阅，请重新打开编辑窗口')
       }
       response = await store.updateSubscription(editingSubscriptionId.value, { ...form, previous_expiry_date: originalExpiry.value })
     } else {

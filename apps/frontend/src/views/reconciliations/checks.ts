@@ -6,19 +6,26 @@ import { cents } from '../payments/receipt'
 export const dateText = (date?: string | null, time = false) =>
   date ? dayjs(date).format(time ? 'YYYY-MM-DD HH:mm:ss' : 'YYYY-MM-DD') : '—'
 
+export function checkContract(link: CheckLink) {
+  const name = link.title?.trim() || link.contract_number?.trim() || '合同信息缺失'
+  return `${name} · ${link.business_category_name?.trim() || '未分类'}`
+}
+
 export function contractCustomers(row: CheckRow) {
   const names = new Set<string>()
   for (const link of row.links) {
-    if (link.customer_name) names.add(link.customer_name)
+    const name = link.customer_name?.trim()
+    if (name) names.add(name)
   }
   return [...names].join('、')
 }
 
 export function checkParty(row: CheckRow) {
   const customers = contractCustomers(row)
-  if (!row.payer_name) return customers ? `合同客户：${customers}` : '付款方未登记'
-  return customers && customers !== row.payer_name
-    ? `付款方：${row.payer_name} · 合同客户：${customers}` : row.payer_name
+  const payer = row.payer_name?.trim()
+  if (!payer) return customers ? `合同客户：${customers}` : '付款方未登记'
+  return customers && customers !== payer
+    ? `付款方：${payer} · 合同客户：${customers}` : payer
 }
 
 export const legacyStatus: Record<Reconciliation['status'], string> = {

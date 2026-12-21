@@ -23,6 +23,18 @@ it('labels legacy contract customers without inferring a payer from the first al
   strictEqual(payerName({ ...legacy, allocations: [] }), '付款方未登记')
 })
 
+it('does not borrow another payer or a customer from another kit when the payer is unavailable', () => {
+  const payer = { id: 9, kit_id: 2, name: '其他套账公司' }
+  const payment = {
+    ...original, payer_customer: payer,
+    allocations: [{ contract_id: 4, amount: 10, contract: { id: 4, kit_id: 2, customer_id: 9, customer: payer } }]
+  } as Payment
+  strictEqual(actualPayer(payment, 1), '付款方名称缺失')
+  strictEqual(payerName({ ...payment, payer_customer_id: null }, 1), '付款方未登记')
+  strictEqual(payerName({ ...payment, payer_customer_id: 8 }, 2), '付款方名称缺失')
+  strictEqual(actualPayer(payment, 2), '其他套账公司')
+})
+
 it('registers a manual payer without creating a contract, invoice or customer', () => {
   const dto = preparePayment({ ...fields, payer_customer_id: null, payer_name: ' 甲 ' }, [], '2026-11-11')
   strictEqual(dto.payer_name, '甲')

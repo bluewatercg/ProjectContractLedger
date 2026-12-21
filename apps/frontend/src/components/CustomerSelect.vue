@@ -1,6 +1,8 @@
 <template>
   <el-select
-    v-model="selectedValue"
+    :key="scope"
+    :model-value="selectedValue"
+    :disabled="disabled || !kitId"
     :placeholder="placeholder"
     :style="{ width: width }"
     filterable
@@ -10,23 +12,23 @@
     :loading="loading"
     clearable
     @change="handleChange"
-    @visible-change="handleVisibleChange"
   >
+    <template #label><span :title="selectedLabel">{{ selectedLabel }}</span></template>
     <el-option
       v-for="customer in customers"
       :key="customer.id"
-      :label="customer.name"
+      :label="customerLabel(customer)"
       :value="customer.id"
     >
       <div class="customer-option">
-        <div class="customer-name">{{ customer.name }}</div>
+        <div class="customer-name">{{ customerLabel(customer) }}</div>
         <div class="customer-info">{{ customer.contact_person }} | {{ customer.phone }}</div>
       </div>
     </el-option>
     
     <!-- 加载更多指示器 -->
     <el-option
-      v-if="hasMore && customers.length > 0"
+      v-if="hasMore"
       :value="'loading'"
       disabled
       style="text-align: center; color: #999;"
@@ -39,7 +41,7 @@
     
     <!-- 无数据提示 -->
     <el-option
-      v-if="!loading && customers.length === 0 && searchKeyword"
+      v-if="!loading && !hasMore && customers.length === 0 && searchKeyword"
       :value="'no-data'"
       disabled
       style="text-align: center; color: #999;"
@@ -49,9 +51,131 @@
   </el-select>
 </template>
 
-<script setup lang="ts">
-import { ref, watch, defineProps, defineEmits } from 'vue'
+<script lang="ts">
+import { computed, ref, shallowRef, watch } from 'vue'
 import { customerApi } from '@/api'
+import { useKitStore } from '@/stores/kit'
+import type { ApiResponse, PaginationQuery, PaginationResult } from '@/api/types'
+
+// 同一套账的多行回填只共享在途请求，不长期缓存详情。
+export function shareLookup<T>(load: (id: number) => Promise<T>) {
+  const pending = new Map<string, Promise<T>>()
+  return (kitId: number, id: number) => {
+    const key = `${kitId}:${id}`
+    const request = pending.get(key)
+    if (request) return request
+    const result = load(id).finally(() => pending.delete(key))
+    pending.set(key, result)
+    return result
+  }
+}
+
+export function useRemoteSelect<T extends { id: number; kit_id?: number }>(
+  props: { modelValue?: number | null; disabled: boolean },
+  source: {
+    lookup: (kitId: number, id: number) => Promise<ApiResponse<T>>
+    search: (query: PaginationQuery & { search: string }) => Promise<ApiResponse<PaginationResult<T>>>
+    filters: () => object
+    initial?: () => T | null | undefined
+    inKit?: (item: T, kitId: number) => boolean
+    matches?: (item: T) => boolean
+  }
+) {
+  const store = useKitStore()
+  const kitId = computed(() => store.currentKitId)
+  const scope = computed(() => JSON.stringify([kitId.value, source.filters()]))
+  const selectedValue = computed(() => props.modelValue || null)
+  const selected = shallowRef<T | null>(null)
+  const options = shallowRef<T[]>([])
+  const resolving = ref(false)
+  const loading = ref(false)
+  const loadingMore = ref(false)
+  const searchKeyword = ref('')
+  const hasMore = ref(false)
+  let page = 0
+  let request = 0
+
+  const inKit = (item: T, id: number) => (item.kit_id == null || item.kit_id === id)
+    && (!source.inKit || source.inKit(item, id))
+
+  watch(scope, () => {
+    request++
+    options.value = []
+    searchKeyword.value = ''
+    loading.value = loadingMore.value = hasMore.value = false
+  })
+
+  const initialKit = kitId.value
+  watch([kitId, selectedValue, () => source.initial?.()], async ([kit, id, initial], [previousKit], onCleanup) => {
+    resolving.value = false
+    if (kit !== previousKit || selected.value?.id !== id) selected.value = null
+    if (!kit || !id) return
+    if (initial && initial.id === id && (initial.kit_id != null || initialKit === kit) && inKit(initial, kit)) {
+      selected.value = initial
+      return
+    }
+    if (selected.value) return
+    const option = options.value.find(item => item.id === id)
+    if (option) {
+      selected.value = option
+      return
+    }
+    let current = true
+    onCleanup(() => { current = false })
+    resolving.value = true
+    try {
+      const { success, data } = await source.lookup(kit, id)
+      if (current && success && data && data.id === id && inKit(data, kit)) selected.value = data
+    } catch (error) {
+      if (current) console.error('Failed to load selected item:', error)
+    } finally {
+      if (current) resolving.value = false
+    }
+  }, { immediate: true })
+
+  async function fetchPage(keyword: string, nextPage: number) {
+    const kit = kitId.value
+    if (!kit || props.disabled) return
+    const token = ++request
+    loading.value = nextPage === 1
+    loadingMore.value = !loading.value
+    if (loading.value) {
+      options.value = []
+      hasMore.value = false
+      searchKeyword.value = keyword
+    }
+    try {
+      const { success, data } = await source.search({ page: nextPage, limit: 10, search: keyword.trim() })
+      if (token !== request || !success || !data) return
+      const items = data.items.filter(item => inKit(item, kit) && (!source.matches || source.matches(item)))
+      options.value = nextPage === 1 ? items : options.value.concat(items)
+      if (selectedValue.value && !selected.value) {
+        selected.value = items.find(item => item.id === selectedValue.value) ?? null
+      }
+      page = nextPage
+      hasMore.value = page < data.totalPages
+    } catch (error) {
+      if (token === request) console.error('Failed to load options:', error)
+    } finally {
+      if (token === request) loading.value = loadingMore.value = false
+    }
+  }
+
+  function handleSearch(keyword: string) {
+    return fetchPage(keyword, 1)
+  }
+
+  function loadMore() {
+    if (hasMore.value && !loadingMore.value) return fetchPage(searchKeyword.value, page + 1)
+  }
+
+  return { kitId, scope, selectedValue, selected, resolving, options, loading, loadingMore, searchKeyword, hasMore, handleSearch, loadMore }
+}
+
+const lookupCustomer = shareLookup(id => customerApi.getCustomerById(id))
+</script>
+
+<script setup lang="ts">
 import type { Customer } from '@/api/types'
 
 // Props
@@ -80,152 +204,30 @@ const emit = defineEmits<{
   'change': [value: number | null, customer: Customer | null]
 }>()
 
-// 状态
-const selectedValue = ref<number | null>(props.modelValue || null)
-const customers = ref<Customer[]>([])
-const loading = ref(false)
-const loadingMore = ref(false)
-const searchKeyword = ref('')
-const currentPage = ref(1)
-const hasMore = ref(true)
-const pageSize = 10
-
-// 防抖定时器
-let searchTimer: NodeJS.Timeout | null = null
-
-// 监听外部值变化
-watch(() => props.modelValue, async (newValue) => {
-  selectedValue.value = newValue || null
-  // 如果有新值且当前客户列表中没有该客户，则加载该客户信息
-  if (newValue && !customers.value.find(c => c.id === newValue)) {
-    await loadCustomerById(newValue)
-  }
+const filters = () => ({
+  hasUnpaidInvoices: props.onlyWithUnpaidInvoices || undefined,
+  hasActiveContracts: props.onlyWithActiveContracts || undefined
+})
+const {
+  kitId, scope, selectedValue, selected, resolving, options: customers,
+  loading, loadingMore, searchKeyword, hasMore, handleSearch, loadMore
+} = useRemoteSelect<Customer>(props, {
+  lookup: lookupCustomer,
+  filters,
+  search: query => customerApi.getCustomers({ ...query, ...filters(), sortBy: 'name', sortOrder: 'ASC' }),
+  initial: () => props.initialCustomer?.name?.trim() ? props.initialCustomer : null
 })
 
-// 监听内部值变化
-watch(selectedValue, (newValue) => {
-  emit('update:modelValue', newValue)
-})
+const customerLabel = (customer: Customer) => customer.name?.trim() || '客户名称不可用'
+const selectedLabel = computed(() => selected.value ? customerLabel(selected.value)
+  : resolving.value ? '正在加载客户…' : '客户名称不可用')
 
-// 根据ID加载单个客户信息
-const loadCustomerById = async (customerId: number) => {
-  try {
-    const response = await customerApi.getCustomerById(customerId)
-    if (response.success && response.data) {
-      // 检查客户是否已存在于列表中
-      const existingIndex = customers.value.findIndex(c => c.id === customerId)
-      if (existingIndex === -1) {
-        // 将客户添加到列表开头
-        customers.value.unshift(response.data)
-      } else {
-        // 更新现有客户信息
-        customers.value[existingIndex] = response.data
-      }
-    }
-  } catch (error) {
-    console.error('Failed to load customer by id:', error)
-  }
+function handleChange(value: number | null) {
+  const customer = customers.value.find(item => item.id === value) || null
+  if (props.disabled || !kitId.value || (value != null && !customer)) return
+  emit('update:modelValue', value ?? null)
+  emit('change', value ?? null, customer)
 }
-
-// 搜索客户
-const searchCustomers = async (keyword: string = '', page: number = 1, append: boolean = false) => {
-  try {
-    if (page === 1) {
-      loading.value = true
-    } else {
-      loadingMore.value = true
-    }
-
-    const params: any = {
-      page,
-      limit: pageSize,
-      search: keyword.trim(),
-      sortBy: 'name',
-      sortOrder: 'ASC',
-    }
-
-    // 如果只显示有未完全收款发票的客户
-    if (props.onlyWithUnpaidInvoices) {
-      params.hasUnpaidInvoices = true
-    }
-
-    // 如果只显示有活跃合同的客户
-    if (props.onlyWithActiveContracts) {
-      params.hasActiveContracts = true
-    }
-
-    const response = await customerApi.getCustomers(params)
-
-    if (response.success && response.data) {
-      const newCustomers = response.data.items
-
-      if (append) {
-        customers.value = [...customers.value, ...newCustomers]
-      } else {
-        customers.value = newCustomers
-      }
-
-      currentPage.value = page
-      hasMore.value = page < response.data.totalPages
-    }
-  } catch (error) {
-    console.error('Failed to search customers:', error)
-  } finally {
-    loading.value = false
-    loadingMore.value = false
-  }
-}
-
-// 处理搜索输入（带防抖）
-const handleSearch = (keyword: string) => {
-  searchKeyword.value = keyword
-  
-  // 清除之前的定时器
-  if (searchTimer) {
-    clearTimeout(searchTimer)
-  }
-  
-  // 设置新的防抖定时器
-  searchTimer = setTimeout(() => {
-    currentPage.value = 1
-    hasMore.value = true
-    searchCustomers(keyword, 1, false)
-  }, 300) // 300ms 防抖
-}
-
-// 加载更多
-const loadMore = async () => {
-  if (hasMore.value && !loadingMore.value) {
-    await searchCustomers(searchKeyword.value, currentPage.value + 1, true)
-  }
-}
-
-// 处理选择变化
-const handleChange = (value: number | null) => {
-  const customer = customers.value.find(c => c.id === value) || null
-  emit('change', value, customer)
-}
-
-// 处理下拉框显示/隐藏
-const handleVisibleChange = async (visible: boolean) => {
-  if (visible && customers.value.length === 0) {
-    // 首次打开时加载默认数据
-    await searchCustomers('', 1, false)
-  }
-}
-
-// 组件初始化
-const initialize = async () => {
-  // 如果有预设值，先加载对应的客户信息
-  if (props.initialCustomer && props.initialCustomer.id === props.modelValue) {
-    customers.value = [props.initialCustomer]
-  } else if (props.modelValue) {
-    await loadCustomerById(props.modelValue)
-  }
-}
-
-// 组件挂载时初始化
-initialize()
 </script>
 
 <style scoped>

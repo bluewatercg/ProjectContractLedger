@@ -26,7 +26,7 @@
 
     <template v-if="contract">
       <div class="meta">
-        <b>{{ contract.customer?.name || '-' }}</b>
+        <b>{{ customerName(contract) || '-' }}</b>
         <span>业务分类：{{ contract.businessCategory?.name || '-' }}</span>
         <span>项目负责人：{{ contract.project_owner || '未填写' }}</span>
         <span>合同期限：{{ contract.start_date }} 至 {{ contract.end_date }}</span>
@@ -76,7 +76,7 @@
                 <label><input type="radio" name="balance" value="due" />待收款 {{ dueCount }}</label>
                 <label><input type="radio" name="balance" value="paid" />已结清 {{ contract.invoices.filter(i => balances.get(i.id)?.unpaidAmount === 0).length }}</label>
               </div>
-              <LinkPayment :contract-id="contract.id" />
+              <LinkPayment :contract-id="contract.id" :contract-label="contract.title?.trim() || contract.contract_number" />
               <el-button @click="goToCreatePayment()">登记新收款</el-button>
               <label v-if="contract.invoices?.length"><input type="checkbox" checked /> 待收款优先</label>
               <el-button v-if="!contract.invoices?.length || (contract.uninvoicedAmount ?? 0) > 0" type="primary" @click="goToCreateInvoice">开票</el-button>
@@ -130,7 +130,7 @@
             />
           </el-tab-pane>
           <el-tab-pane label="收款计划" name="paymentPlans" lazy>
-            <ContractPaymentPlanPanel :key="contract.id" :contract-id="contract.id" />
+            <ContractPaymentPlanPanel :key="contract.id" :contract-id="contract.id" :contract-label="contract.title?.trim() || contract.contract_number" />
           </el-tab-pane>
           <el-tab-pane label="合同资料" name="info">
             <h3>基本信息</h3>
@@ -138,7 +138,7 @@
               <div>合同编号<b>{{ contract.contract_number }}</b></div>
               <div>合同用途<b>{{ contract.previous_contract_id ? '续签合同' : contract.is_renewable ? '可续签合同' : '一次性合同' }}</b></div>
               <div>业务分类<b>{{ contract.businessCategory?.name || '-' }}</b></div>
-              <div>所属客户<b>{{ contract.customer?.name || '-' }}</b></div>
+              <div>所属客户<b>{{ customerName(contract) || '-' }}</b></div>
               <div>项目负责人<b>{{ contract.project_owner || '未填写' }}</b></div>
               <div>创建时间<b>{{ formatDate(contract.created_at) }}</b></div>
               <div>开始日期<b>{{ contract.start_date }}</b></div>
@@ -201,6 +201,7 @@ import { contractApi } from "@/api";
 import { attachmentApi } from "@/api/attachment";
 import { useKitStore } from "@/stores/kit";
 import type { Contract } from "@/api/types";
+import { matchesRecord, customerName } from "./labels";
 import type { Attachment } from "@/api/attachment";
 import FileUpload from "@/components/FileUpload.vue";
 import AttachmentList from "@/components/AttachmentList.vue";
@@ -370,7 +371,7 @@ const fetchContract = async () => {
     const response = await contractApi.getContractById(id);
 
     if (response.success && response.data && kitId === kitStore.currentKitId && id === contractId.value) {
-      contract.value = response.data;
+      if (matchesRecord(response.data, id, kitId)) contract.value = response.data;
     }
   } catch (error) {
     console.error("Failed to fetch contract:", error);

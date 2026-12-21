@@ -112,7 +112,8 @@ async function setup(page, login = true) {
     if (/^\/invoices\/\d+$/.test(route)) return ok(method === 'PUT' ? { id: Number(route.split('/').pop()), ...body } : invoice(Number(route.split('/').pop())));
     if (/^\/payments\/\d+$/.test(route)) {
       const id = Number(route.split('/').pop());
-      return ok({ ...receipt(id, 201), invoice: invoice(201), payer_customer_id: id === 303 ? null : id === 302 ? 21 : 22, ...(id === 301 ? { payer_customer: { id: 22, name: '实际付款方乙' } } : {}) });
+      const history = [{ revision: 1, changed_by: 91, changed_by_name: '经办人甲', reason: '补充流水号', created_at: stamp, previous_data: { amount: 100, allocations: [] } }];
+      return ok({ ...receipt(id, 201), history, invoice: invoice(201), payer_customer_id: id === 303 ? null : id === 302 ? 21 : 22, ...(id === 301 ? { payer_customer: { id: 22, name: '实际付款方乙' } } : {}) });
     }
     if (route === '/payments') return ok(pageOf(Array.from({ length: 40 }, (_, i) => ({ ...receipt(301 + i, 201), invoice: invoice(201) })), url));
     if (route === '/reconciliations/stats/summary') return ok({ total: 4, checked: 1, pending: 1, unchecked: 2, thisYear: 4 });
@@ -158,7 +159,7 @@ async function setup(page, login = true) {
     if (route === '/statistics/customers/contribution') return ok([{ name: customer.name, total: 1000 }]);
     if (route.endsWith('/status') && route.startsWith('/statistics/')) return ok([{ status: 'active', count: 1 }]);
     if (route === '/statistics/aging-analysis') return ok({ totalInvoices: 1, summary: [{ bucket: 'current', bucketLabel: '未到期', amount: 900, percentage: 100 }] });
-    if (route === '/reminders') return ok({ total: 2, high: 1, medium: 0, low: 1, items: [{ id: 101, type: 'contract_renewal', occurrence: 'renewal-101', dueDate: '2026-12-31', actionUrl: '/contracts/101', category: 'fulfillment', targetId: 101, targetType: 'contract', title: '合同即将到期', description: '联系续签', priority: 'low', daysUntilDue: 17, contractNumber: 'CT-101', customerName: customer.name, amount: 1000 }, { id: 201, type: 'payment_collection', occurrence: 'invoice-201', dueDate: '2026-12-16', actionUrl: '/invoices/201', category: 'payment', targetId: 201, targetType: 'invoice', title: '需要跟进收款', description: '收取剩余金额', priority: 'high', daysUntilDue: 2, customerName: customer.name, amount: 900 }] });
+    if (route === '/reminders') return ok({ total: 2, high: 1, medium: 0, low: 1, items: [{ id: 101, type: 'contract_renewal', occurrence: 'renewal-101', dueDate: '2026-12-31', actionUrl: '/contracts/101', category: 'fulfillment', targetId: 101, targetType: 'contract', title: '合同即将到期', description: '联系续签', priority: 'low', daysUntilDue: 17, contractNumber: 'CT-101', customerName: customer.name, amount: 1000 }, { id: 201, type: 'payment_collection', occurrence: 'invoice-201', dueDate: '2026-12-16', actionUrl: '/invoices/201', category: 'payment', targetId: 201, targetType: 'invoice', title: '需要跟进收款', description: 'INV-201', invoiceNumber: 'INV-201', priority: 'high', daysUntilDue: 2, customerName: customer.name, amount: 900 }] });
     if (/^\/attachments\/\d+\/base64$/.test(route)) return ok({ base64: Buffer.from('%PDF-1.4\n1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj\n2 0 obj <</Type/Pages/Count 0/Kids []>> endobj\ntrailer <</Root 1 0 R>>\n%%EOF').toString('base64'), file_name: 'fixture.pdf' });
     state.unexpected.push(`${method} ${route}`);
     return { success: false, message: `未配置隔离接口 ${method} ${route}` };
@@ -221,6 +222,9 @@ async function checkDashboard(page) {
   const sections = await page.$$eval('.dashboard .pair h3', els => els.map(el => el.textContent.trim()));
   assert.deepEqual(sections.map(s => s.split(' ')[0]), ['开票与到账趋势', '发票应收账龄', '合同续签提醒', '待处理事项']);
   assert.equal(await page.$eval('.dashboard .date + .record + a', el => el.pathname), '/contracts/101');
+  const dueInvoice = await page.$$eval('.dashboard .row .record',
+    rows => rows.find(row => row.textContent.includes('到期发票'))?.innerText);
+  assert(dueInvoice?.includes(customer.name) && dueInvoice.includes('INV-201') && dueInvoice.includes('900.00'));
   assert.equal(await page.$eval('.layout-main', el => el.scrollWidth <= el.clientWidth), true);
 }
 
@@ -323,10 +327,11 @@ async function finance(page) {
       assert.equal(new URL(page.url()).searchParams.get('invoiceId'), '201');
     }
   }
-  for (const [id, payer] of [[301, '实际付款方乙'], [302, '合同客户甲'], [303, '未登记'], [304, '客户 #22']]) {
+  for (const [id, payer] of [[301, '实际付款方乙'], [302, '合同客户甲'], [303, '未登记'], [304, '付款方名称缺失']]) {
     await go(page, `/payments/${id}`, '.el-descriptions');
     await textHas(page, '合同客户甲', '.sheet .el-table__body');
     assert.equal(await description(page, '实际付款方'), payer);
+    await textHas(page, '经办人甲', '.page-container');
   }
   await go(page, '/payments', '.el-table__body tr');
   await page.hover('.ledger .el-table');

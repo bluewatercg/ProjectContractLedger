@@ -121,7 +121,7 @@
               </template>
             </el-table-column>
             <el-table-column label="客户 / 负责人" min-width="155">
-              <template #default="{ row }">{{ row.customer?.name }}<small>负责人：{{ row.project_owner || '未填写' }}</small><small>{{ row.businessCategory?.name }}</small></template>
+              <template #default="{ row }">{{ customerName(row) || '—' }}<small>负责人：{{ row.project_owner || '未填写' }}</small><small>{{ row.businessCategory?.name }}</small></template>
             </el-table-column>
             <el-table-column label="合同总额" align="right" min-width="108">
               <template #default="{ row }"><strong>{{ formatCurrency(row.total_amount) }}</strong></template>
@@ -219,6 +219,7 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { Plus, Search } from "@element-plus/icons-vue";
 import { contractApi } from "@/api";
 import { useKitStore } from "@/stores/kit";
+import { customerName } from "./labels";
 import CustomerSelect from "@/components/CustomerSelect.vue";
 import { getStatusType, getStatusText, getBillingStatusType } from "@/utils/contract-status";
 import ContractCard from "@/components/ContractCard.vue";

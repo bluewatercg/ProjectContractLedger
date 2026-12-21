@@ -20,11 +20,11 @@
       <header><strong>{{ report.label }}{{ kind === 'aging' ? '明细' : '' }}</strong><span>{{ scope.slice(report.label.length + 3) }}</span></header>
       <div v-loading="loading" class="grid">
         <table>
-          <thead><tr><th v-for="c in columns" :key="c.key" :style="{ minWidth: c.money ? '108px' : c.width >= 178 ? '152px' : '98px' }" :class="[c.key, { numeric: c.money }]">{{ c.key === 'paymentId' ? '回款 / 日期' : c.key === 'payer' ? '实际付款方 / 流水号' : c.key === 'contractNumber' && kind !== 'receipts' ? '合同编号 / 名称' : c.label }}</th></tr></thead>
+          <thead><tr><th v-for="c in columns" :key="c.key" :style="{ minWidth: c.money ? '108px' : c.width >= 178 ? '152px' : '98px' }" :class="[c.key, { numeric: c.money }]">{{ c.key === 'paymentId' ? '收款编号 / 日期' : c.key === 'payer' ? '实际付款方 / 流水号' : c.key === 'contractNumber' ? '合同编号 / 名称' : c.label }}</th></tr></thead>
           <tbody>
             <tr v-for="(row, i) in visible" :key="i">
               <td v-for="c in columns" :key="c.key" :class="[c.key, { numeric: c.money, late: ['overdue','over90','unallocated'].includes(c.key) && Number(row[c.key]) > 0 }]">
-                <router-link v-if="c.link && row[c.link[1]]" :to="`/${c.link[0]}/${row[c.link[1]]}`" target="_blank" rel="noopener">{{ row[c.key] || `#${row[c.link[1]]}` }}</router-link>
+                <router-link v-if="c.link && row[c.link[1]]" :to="`/${c.link[0]}/${row[c.link[1]]}`" target="_blank" rel="noopener">{{ reportValue(row, c.key) || (c.key === 'contractNumber' ? '查看合同' : '查看发票') }}</router-link>
                 <span v-else-if="c.key === 'status'" class="status-pill">{{ display(row[c.key], false) }}</span>
                 <template v-else>{{ display(row[c.key], c.money) }}</template>
                 <small v-if="c.key === 'contractNumber' && row.title">{{ row.title }}</small>
@@ -48,7 +48,7 @@
     </div>
     <PrintPreview v-if="!locked && printing" v-model="printing" :report-title="report.label" :date-range="scope">
       <table class="print-grid"><thead><tr><th v-for="c in columns" :key="c.key">{{ c.label }}</th></tr></thead>
-        <tbody><tr v-for="(row, i) in rows" :key="i"><td v-for="c in columns" :key="c.key">{{ display(row[c.key], c.money) }}</td></tr></tbody>
+        <tbody><tr v-for="(row, i) in rows" :key="i"><td v-for="c in columns" :key="c.key">{{ display(reportValue(row, c.key), c.money) }}</td></tr></tbody>
         <tfoot><tr><td v-for="(value, i) in totals" :key="i">{{ value }}</td></tr></tfoot>
       </table>
     </PrintPreview>
@@ -59,7 +59,7 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { operationsApi, type Filters, type ReportKind, type Row } from '@/api/operations'
 import { useKitStore } from '@/stores/kit'
-import { columnsFor, display, reportCsv, reports } from './operations'
+import { columnsFor, display, reportCsv, reports, reportValue } from './operations'
 import PrintPreview from '@/components/PrintPreview.vue'
 import { downloadFile, formatPercentage } from '@/utils/export'
 import ReportDates from './ReportDates.vue'

@@ -254,7 +254,7 @@ export class ReminderService {
       items.push({
         ...due, id: plan.id, type: 'invoice_needed', category: 'invoice', title: '计划开票',
         description: `${contract.contract_number} · ${plan.phase_name}`, contractNumber: contract.contract_number,
-        customerName: contract.customer?.name, targetId: contract.id, targetType: 'contract', amount,
+        customerName: contract.customer?.name, contractTitle: contract.title, targetId: contract.id, targetType: 'contract', amount,
         actionUrl: `/invoices/create?contractId=${contract.id}&planId=${plan.id}&amount=${amount}&issueDate=${due.dueDate}`,
       });
     }
@@ -270,12 +270,13 @@ export class ReminderService {
         .leftJoin(Payment, 'payment', `payment.id = a.payment_id AND payment.kit_id = plan.kit_id AND payment.status = 'completed' AND ${validReceipt}`)
         .select('plan.id', 'id').addSelect('plan.contract_id', 'contractId')
         .addSelect('contract.contract_number', 'contractNumber').addSelect('customer.name', 'customerName')
+        .addSelect('contract.title', 'contractTitle')
         .addSelect('plan.phase_name', 'phase').addSelect('plan.due_date', 'due')
         .addSelect('plan.planned_amount', 'amount')
         .addSelect('SUM(CASE WHEN payment.id IS NOT NULL THEN a.amount ELSE 0 END)', 'received')
         .where('plan.kit_id = :kitId AND plan.due_date <= :today', { kitId, today })
         .andWhere("contract.status NOT IN ('draft','cancelled')")
-        .groupBy('plan.id').addGroupBy('contract.contract_number').addGroupBy('customer.name').getRawMany(),
+        .groupBy('plan.id').addGroupBy('contract.contract_number').addGroupBy('contract.title').addGroupBy('customer.name').getRawMany(),
       this.invoiceRepository.createQueryBuilder('invoice')
         .innerJoinAndSelect('invoice.contract', 'contract', 'contract.kit_id = invoice.kit_id')
         .leftJoinAndSelect('contract.customer', 'customer', 'customer.kit_id = invoice.kit_id')
@@ -293,7 +294,7 @@ export class ReminderService {
         ...deadline(day(plan.due), today), id: plan.id, type: 'payment_plan', category: 'payment',
         title: '收款期次到期', description: `${plan.contractNumber} · ${plan.phase}`,
         targetId: plan.contractId, targetType: 'contract', amount: balance / 100,
-        customerName: plan.customerName, contractNumber: plan.contractNumber,
+        customerName: plan.customerName, contractNumber: plan.contractNumber, contractTitle: plan.contractTitle,
         actionUrl: `/contracts/${plan.contractId}`,
       });
     }

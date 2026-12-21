@@ -6,7 +6,7 @@
           <el-tag :type="payment.status === 'completed' ? 'success' : 'info'">{{ statusText[payment.status || ''] }}</el-tag>
           <small>PAY-{{ payment.id }}</small>
         </template></h2>
-        <p v-if="payment" class="page-description">{{ payerName(payment) }} ／ 银行流水号 {{ payment.reference_number || '未填写流水号' }}</p>
+        <p v-if="payment" class="page-description">{{ payerName(payment, kit.currentKitId) }} ／ 银行流水号 {{ payment.reference_number || '未填写流水号' }}</p>
       </div>
       <div class="header-actions">
         <el-button @click="router.back()">返回</el-button>
@@ -28,18 +28,19 @@
         <el-table :data="payment.allocations" empty-text="尚未分配到合同">
           <el-table-column label="合同 / 客户" min-width="180">
             <template #default="{ row }">
-              <el-link type="primary" @click="router.push(`/contracts/${row.contract_id}`)">{{ row.contract?.title || `合同 #${row.contract_id}` }}</el-link>
-              <small>{{ row.contract?.contract_number }} {{ row.contract?.customer?.name }}</small>
+              <el-link v-if="row.contract" type="primary" @click="router.push(`/contracts/${row.contract_id}`)">{{ contractLabel(row.contract) }}</el-link>
+              <span v-else>合同信息缺失</span>
+              <small>{{ row.contract?.customer?.name?.trim() || '合同客户信息缺失' }}</small>
             </template>
           </el-table-column>
           <el-table-column label="关联发票" min-width="155">
             <template #default="{ row }">
-              <el-link v-if="row.invoice_id" type="primary" @click="router.push(`/invoices/${row.invoice_id}`)">{{ row.invoice?.invoice_number || `发票 #${row.invoice_id}` }}</el-link>
-              <span v-else>未关联</span>
+              <el-link v-if="row.invoice_id && row.invoice?.invoice_number?.trim()" type="primary" @click="router.push(`/invoices/${row.invoice_id}`)">{{ row.invoice.invoice_number }}</el-link>
+              <span v-else>{{ row.invoice_id ? '发票编号缺失' : '未关联发票' }}</span>
             </template>
           </el-table-column>
           <el-table-column label="收款计划" min-width="130">
-            <template #default="{ row }">{{ row.plan?.phase_name || (row.plan_id ? `计划 #${row.plan_id}` : '未指定') }}</template>
+            <template #default="{ row }">{{ row.plan_id ? row.plan?.phase_name?.trim() || '计划名称缺失' : '未指定' }}</template>
           </el-table-column>
           <el-table-column label="分配金额" align="right" min-width="130">
             <template #default="{ row }">{{ money(row.amount) }}</template>
@@ -62,7 +63,7 @@
         <section class="sheet">
           <h3>收款信息</h3>
           <el-descriptions :column="2">
-            <el-descriptions-item label="实际付款方">{{ actualPayer(payment) || '未登记' }}</el-descriptions-item>
+            <el-descriptions-item label="实际付款方">{{ actualPayer(payment, kit.currentKitId) || '未登记' }}</el-descriptions-item>
             <el-descriptions-item label="所属套账">{{ kit.currentKit?.name }}</el-descriptions-item>
             <el-descriptions-item label="到账日期">{{ payment.payment_date?.slice(0, 10) }}</el-descriptions-item>
             <el-descriptions-item label="收款方式">{{ methods[payment.payment_method] }}</el-descriptions-item>
@@ -82,7 +83,9 @@
         <h3>修改记录</h3>
         <el-table :data="payment.history">
           <el-table-column prop="created_at" label="修改时间" min-width="180" />
-          <el-table-column prop="changed_by" label="操作人 ID" width="110" />
+          <el-table-column label="操作人" min-width="130">
+            <template #default="{ row }">{{ row.changed_by_name?.trim() || '操作人姓名缺失' }}</template>
+          </el-table-column>
           <el-table-column label="修改前到账" align="right" min-width="120">
             <template #default="{ row }">{{ money(row.previous_data.amount) }}</template>
           </el-table-column>
@@ -106,7 +109,7 @@ import { useKitStore } from '@/stores/kit'
 import CheckHistory from '@/views/reconciliations/CheckHistory.vue'
 import ReceiptSummary from './ReceiptSummary.vue'
 import CheckStatus from '@/views/reconciliations/CheckStatus.vue'
-import { actualPayer, allocationTotals, methods, money, payerName, statusText } from './receipt'
+import { actualPayer, allocationTotals, contractLabel, methods, money, payerName, statusText } from './receipt'
 
 const router = useRouter()
 const kit = useKitStore()

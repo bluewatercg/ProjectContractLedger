@@ -119,9 +119,9 @@ function reset() {
   keyword.value = status.value = approval.value = ''
   search()
 }
-const display = computed(() => new Map(users.value.map(u => [u.id, u.full_name || u.username])))
+const display = computed(() => new Map(users.value.map(u => [u.id, u.full_name?.trim() || u.username?.trim()])))
 function names(ids: number[]) {
-  return ids.map(id => display.value.get(id) || `用户 ${id}`).join('、') || '—'
+  return ids.map(id => display.value.get(id) || '未知审批人').join('、') || '—'
 }
 async function load() {
   loading.value = true

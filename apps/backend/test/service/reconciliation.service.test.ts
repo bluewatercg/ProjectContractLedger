@@ -81,6 +81,19 @@ it('shows an outstanding final check on a paid invoice without counting earlier 
   expect(await service.listChecks(1, 2, { paymentId: 4 })).toMatchObject({ total: 0, items: [] });
 });
 
+it('keeps the check but does not display an actor from a different kit', async () => {
+  await service.submitChecks(1, 1, { items: [item(1)] });
+  await db.query('SAVEPOINT actor');
+  try {
+    await db.query('DELETE FROM user_kits WHERE kit_id=1 AND user_id=1');
+    expect(await service.getHistory(1, 1)).toMatchObject([{ submitted_by: 1, submitter: null }]);
+    expect((await service.listChecks(1, 2, { paymentId: 1 })).items).toMatchObject([{ submitted_by: 1, submitter: null }]);
+  } finally {
+    await db.query('ROLLBACK TO actor');
+    await db.query('RELEASE actor');
+  }
+});
+
 it('keeps the payer separate from each allocated customer and excludes other kits', async () => {
   await db.query('SAVEPOINT parties');
   try {

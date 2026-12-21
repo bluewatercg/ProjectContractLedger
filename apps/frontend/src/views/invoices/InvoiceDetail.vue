@@ -5,13 +5,14 @@
         <h2 class="page-title">{{ invoice?.invoice_number || '发票详情' }}
           <el-tag v-if="invoice" :type="getStatusType(invoice.status)">{{ getStatusText(invoice.status) }}</el-tag>
         </h2>
-        <p v-if="invoice">{{ invoice.contract?.customer?.name }} · {{ invoice.contract?.title }} · 开票日：{{ invoice.issue_date }}</p>
+        <p v-if="invoice">{{ (linkedContract && customerName(linkedContract)) || '客户信息不可用' }} · {{ contractLabel(linkedContract) }} · 开票日：{{ invoice.issue_date }}</p>
       </div>
       <div class="actions">
         <el-button link @click="goBack">返回</el-button>
         <el-button v-if="!isVoided" @click="editInvoice">编辑</el-button>
         <template v-if="invoice && !isVoided && invoice.status !== 'draft'">
-          <LinkPayment :contract-id="invoice.contract_id" :invoice-id="invoice.id" />
+          <LinkPayment :contract-id="invoice.contract_id" :invoice-id="invoice.id"
+            :contract-label="linkedContract?.title?.trim() || linkedContract?.contract_number" />
           <el-button type="primary" @click="createPayment">登记收款</el-button>
         </template>
         <el-dropdown v-if="!isVoided" trigger="click">
@@ -59,7 +60,7 @@
         <section>
           <h3>开票计划分摊</h3>
           <div v-for="item in invoice.plan_allocations" :key="item.plan_id" class="allocation">
-            <span>{{ invoice.contract?.invoice_plans?.find(plan => plan.id === item.plan_id)?.phase_name || `计划 #${item.plan_id}` }}</span>
+            <span>{{ planNames.get(item.plan_id) || '开票计划名称不可用' }}</span>
             <strong>¥{{ formatCurrency(Number(item.allocated_amount)) }}</strong>
           </div>
           <p v-if="!invoice.plan_allocations?.length">暂无分摊记录</p>
@@ -229,6 +230,7 @@ import { attachmentApi } from "@/api/attachment";
 import { badDebtApi } from "@/api/badDebt";
 import { useKitStore } from "@/stores/kit";
 import type { Invoice, Payment } from "@/api/types";
+import { contractLabel, customerName, matchesRecord } from "@/views/contracts/labels";
 import LinkPayment from "@/views/payments/LinkPayment.vue";
 import { checks, cents } from "@/views/payments/receipt";
 const checkLabel = (payment: Payment) => checks[payment.check_status];
@@ -243,6 +245,20 @@ const kitStore = useKitStore();
 // 状态
 const loading = ref(false);
 const invoice = ref<Invoice>();
+const linkedContract = computed(() => {
+  const bill = invoice.value;
+  if (bill && matchesRecord(bill.contract, bill.contract_id, kitStore.currentKitId)) return bill.contract;
+});
+const planNames = computed(() => {
+  const names = new Map<number, string>();
+  const contract = linkedContract.value;
+  for (const plan of contract?.invoice_plans || []) {
+    if (plan.contract_id === contract?.id && (plan.kit_id == null || plan.kit_id === kitStore.currentKitId)) {
+      names.set(plan.id, plan.phase_name?.trim());
+    }
+  }
+  return names;
+});
 const attachments = ref<Attachment[]>([]);
 const attachmentsLoading = ref(false);
 
@@ -455,7 +471,7 @@ const fetchInvoice = async () => {
     const response = await invoiceApi.getInvoiceById(id);
 
     if (response.success && response.data && kitId === kitStore.currentKitId && id === invoiceId.value) {
-      invoice.value = response.data;
+      if (matchesRecord(response.data, id, kitId)) invoice.value = response.data;
     }
   } catch (error) {
     console.error("Failed to fetch invoice:", error);

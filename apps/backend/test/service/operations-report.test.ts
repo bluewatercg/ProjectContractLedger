@@ -80,8 +80,9 @@ describe('operations reports', () => {
       endDate: '2023-03-01',
     });
     expect(receipts.map(row => row.paymentId)).toEqual([6, 3, 2, 1]);
-    expect(receipts[0]).toMatchObject({ received: 99900, unallocated: 96870, contractNumber: 'C01', status: '待核对' });
-    expect(receipts[1].received).toBe(1);
+    expect(receipts[0]).toMatchObject({ received: 99900, unallocated: 96870, contractNumber: 'C01',
+      title: '测试合同', customer: '客户', payer: '代付方', status: '待核对' });
+    expect(receipts[1]).toMatchObject({ received: 1, customer: '客户', payer: null });
   });
   it('keeps the five aging boundaries distinct and totals by customer', async () => {
     const service = new OperationsReportService();

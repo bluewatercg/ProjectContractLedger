@@ -1,6 +1,8 @@
 <template>
   <el-select
-    v-model="selectedValue"
+    :key="scope"
+    :model-value="selectedValue"
+    :disabled="disabled || !kitId"
     :placeholder="placeholder"
     :style="{ width: width }"
     filterable
@@ -10,23 +12,23 @@
     :loading="loading"
     clearable
     @change="handleChange"
-    @visible-change="handleVisibleChange"
   >
+    <template #label><span :title="selectedLabel">{{ selectedLabel }}</span></template>
     <el-option
       v-for="invoice in invoices"
       :key="invoice.id"
-      :label="`${getCustomerName(invoice)} | ${formatDate(invoice.issue_date)} | ¥${formatCurrency(invoice.amount)}`"
+      :label="invoiceLabel(invoice)"
       :value="invoice.id"
     >
       <div class="invoice-option">
-        <div class="invoice-number">{{ getCustomerName(invoice) }} | {{ formatDate(invoice.issue_date) }} | ¥{{ formatCurrency(invoice.amount) }}</div>
-        <div class="invoice-info">{{ invoice.invoice_number }}</div>
+        <div class="invoice-number">{{ invoice.invoice_number }}</div>
+        <div class="invoice-info">{{ invoiceInfo(invoice) }}</div>
       </div>
     </el-option>
     
     <!-- 加载更多指示器 -->
     <el-option
-      v-if="hasMore && invoices.length > 0"
+      v-if="hasMore"
       :value="'loading'"
       disabled
       style="text-align: center; color: #999;"
@@ -39,7 +41,7 @@
     
     <!-- 无数据提示 -->
     <el-option
-      v-if="!loading && invoices.length === 0 && searchKeyword"
+      v-if="!loading && !hasMore && invoices.length === 0 && searchKeyword"
       :value="'no-data'"
       disabled
       style="text-align: center; color: #999;"
@@ -49,9 +51,15 @@
   </el-select>
 </template>
 
-<script setup lang="ts">
-import { ref, watch, defineProps, defineEmits } from 'vue'
+<script lang="ts">
 import { invoiceApi } from '@/api'
+import { shareLookup, useRemoteSelect } from './CustomerSelect.vue'
+
+const lookupInvoice = shareLookup(id => invoiceApi.getInvoiceById(id))
+</script>
+
+<script setup lang="ts">
+import { computed } from 'vue'
 import type { Invoice } from '@/api/types'
 
 // Props
@@ -78,176 +86,45 @@ const emit = defineEmits<{
   'change': [value: number | null, invoice: Invoice | null]
 }>()
 
-// 状态
-const selectedValue = ref<number | null>(props.modelValue || null)
-const invoices = ref<Invoice[]>([])
-const loading = ref(false)
-const loadingMore = ref(false)
-const searchKeyword = ref('')
-const currentPage = ref(1)
-const hasMore = ref(true)
-const pageSize = 10
-
-// 防抖定时器
-let searchTimer: number | null = null
-
-// 格式化货币
-const formatCurrency = (amount: number) => {
-  return new Intl.NumberFormat('zh-CN').format(amount)
-}
-
-// 格式化日期
-const formatDate = (dateString: string) => {
-  if (!dateString) return ''
-  const date = new Date(dateString)
-  return date.toLocaleDateString('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit'
-  })
-}
-
-// 获取客户名称
-const getCustomerName = (invoice: Invoice) => {
-  return invoice.contract?.customer?.name || '未知客户'
-}
-
-// 监听外部值变化
-watch(() => props.modelValue, async (newValue) => {
-  selectedValue.value = newValue || null
-  // 如果有新值且当前发票列表中没有该发票，则加载该发票信息
-  if (newValue && !invoices.value.find(i => i.id === newValue)) {
-    await loadInvoiceById(newValue)
-  }
+const filters = () => ({
+  contractId: props.contractId || undefined,
+  customerId: props.customerId || undefined,
+  status: props.status || undefined
+})
+const {
+  kitId, scope, selectedValue, selected, resolving, options: invoices,
+  loading, loadingMore, searchKeyword, hasMore, handleSearch, loadMore
+} = useRemoteSelect<Invoice>(props, {
+  lookup: lookupInvoice,
+  filters,
+  search: query => invoiceApi.getInvoices({ ...query, ...filters(), sortBy: 'created_at', sortOrder: 'DESC' }),
+  matches: item => (!props.contractId || item.contract_id === props.contractId)
+    && (!props.customerId || item.contract?.customer_id === props.customerId)
+    && (!props.status || props.status.split(',').some(status => status.trim() === item.status)),
+  inKit: (item, kit) => (item.contract?.kit_id == null || item.contract.kit_id === kit)
+    && (item.contract?.customer?.kit_id == null || item.contract.customer.kit_id === kit)
 })
 
-// 监听内部值变化
-watch(selectedValue, (newValue) => {
-  emit('update:modelValue', newValue)
-})
-
-// 根据ID加载单个发票信息
-const loadInvoiceById = async (invoiceId: number) => {
-  try {
-    const response = await invoiceApi.getInvoiceById(invoiceId)
-    if (response.success && response.data) {
-      // 检查发票是否已存在于列表中
-      const existingIndex = invoices.value.findIndex(i => i.id === invoiceId)
-      if (existingIndex === -1) {
-        // 将发票添加到列表开头
-        invoices.value.unshift(response.data)
-      } else {
-        // 更新现有发票信息
-        invoices.value[existingIndex] = response.data
-      }
-    }
-  } catch (error) {
-    console.error('Failed to load invoice by id:', error)
-  }
+const formatCurrency = new Intl.NumberFormat('zh-CN').format
+function invoiceInfo(invoice: Invoice) {
+  const date = invoice.issue_date ? new Date(invoice.issue_date).toLocaleDateString('zh-CN', {
+    year: 'numeric', month: '2-digit', day: '2-digit'
+  }) : ''
+  const amount = invoice.amount == null ? '' : `¥${formatCurrency(invoice.amount)}`
+  return [invoice.contract?.customer?.name?.trim(), date, amount].filter(Boolean).join(' | ')
 }
 
-// 搜索发票
-const searchInvoices = async (keyword: string = '', page: number = 1, append: boolean = false) => {
-  try {
-    if (page === 1) {
-      loading.value = true
-    } else {
-      loadingMore.value = true
-    }
+const invoiceLabel = (invoice: Invoice) => [invoice.invoice_number?.trim(), invoiceInfo(invoice)]
+  .filter(Boolean).join(' | ') || '发票信息不可用'
+const selectedLabel = computed(() => selected.value ? invoiceLabel(selected.value)
+  : resolving.value ? '正在加载发票…' : '发票信息不可用')
 
-    const params: any = {
-      page,
-      limit: pageSize,
-      search: keyword.trim(),
-      sortBy: 'created_at',
-      sortOrder: 'DESC',
-    }
-
-    // 如果指定了合同ID，添加筛选条件
-    if (props.contractId) {
-      params.contractId = props.contractId
-    }
-
-    // 如果指定了客户ID，添加筛选条件
-    if (props.customerId) {
-      params.customerId = props.customerId
-    }
-
-    // 如果指定了状态，添加筛选条件
-    if (props.status) {
-      params.status = props.status
-    }
-
-    const response = await invoiceApi.getInvoices(params)
-
-    if (response.success && response.data) {
-      const newInvoices = response.data.items
-      
-      if (append) {
-        invoices.value = [...invoices.value, ...newInvoices]
-      } else {
-        invoices.value = newInvoices
-      }
-      
-      currentPage.value = page
-      hasMore.value = page < response.data.totalPages
-    }
-  } catch (error) {
-    console.error('Failed to search invoices:', error)
-  } finally {
-    loading.value = false
-    loadingMore.value = false
-  }
+function handleChange(value: number | null) {
+  const invoice = invoices.value.find(item => item.id === value) || null
+  if (props.disabled || !kitId.value || (value != null && !invoice)) return
+  emit('update:modelValue', value ?? null)
+  emit('change', value ?? null, invoice)
 }
-
-// 处理搜索输入（带防抖）
-const handleSearch = (keyword: string) => {
-  searchKeyword.value = keyword
-  
-  // 清除之前的定时器
-  if (searchTimer) {
-    clearTimeout(searchTimer)
-  }
-  
-  // 设置新的防抖定时器
-  searchTimer = window.setTimeout(() => {
-    currentPage.value = 1
-    hasMore.value = true
-    searchInvoices(keyword, 1, false)
-  }, 300) // 300ms 防抖
-}
-
-// 加载更多
-const loadMore = async () => {
-  if (hasMore.value && !loadingMore.value) {
-    await searchInvoices(searchKeyword.value, currentPage.value + 1, true)
-  }
-}
-
-// 处理选择变化
-const handleChange = (value: number | null) => {
-  const invoice = invoices.value.find(i => i.id === value) || null
-  emit('change', value, invoice)
-}
-
-// 处理下拉框显示/隐藏
-const handleVisibleChange = async (visible: boolean) => {
-  if (visible && invoices.value.length === 0) {
-    // 首次打开时加载默认数据
-    await searchInvoices('', 1, false)
-  }
-}
-
-// 组件初始化
-const initialize = async () => {
-  // 如果有预设值，先加载对应的发票信息
-  if (props.modelValue) {
-    await loadInvoiceById(props.modelValue)
-  }
-}
-
-// 组件挂载时初始化
-initialize()
 </script>
 
 <style scoped>
