@@ -24,6 +24,7 @@ const db = new DataSource({
     new EntitySchema<Contract>({ name: 'Contract', tableName: 'contracts', target: Contract,
       columns: {
         ...key, status, contract_number: status, start_date: status, end_date: status,
+        title: { type: String, nullable: true },
         previous_contract_id: { type: Number, nullable: true }, renewal_confirmed_at: { type: String, nullable: true },
       },
       relations: { customer: { type: 'many-to-one', target: 'Customer', joinColumn: { name: 'customer_id' } } },
@@ -80,8 +81,10 @@ function reminders() {
 beforeAll(async () => {
   await db.initialize();
   await db.query(readFileSync(join(__dirname, '../../../../database/migrations/010-reminder-events.sql'), 'utf8'));
-  await db.query(`INSERT INTO contracts(id,kit_id,status,contract_number,start_date,end_date) VALUES
-    (1,1,'active','A','2020-01-01','2999-01-01'),(2,1,'active','B','2020-01-01','2999-01-01')`);
+  await db.query(`INSERT INTO customer(id,kit_id,name) VALUES (1,1,'甲公司'),(2,1,'乙公司'),(3,2,'其他套账客户')`);
+  await db.query(`INSERT INTO contracts(id,kit_id,status,contract_number,title,customer_id,start_date,end_date) VALUES
+    (1,1,'active','A','运维合同',1,'2020-01-01','2999-01-01'),
+    (2,1,'active','B','设备合同',2,'2020-01-01','2999-01-01')`);
   await db.query(`INSERT INTO invoices(id,kit_id,status,invoice_number,total_amount,bad_debt_amount,contract_id,due_date,issue_date) VALUES
     (1,1,'sent','A1',100,0,1,'2020-02-01','2020-01-01'),
     (2,1,'sent','B1',100,10.01,2,'2020-02-01','2020-01-01'),
@@ -99,6 +102,8 @@ beforeAll(async () => {
     (5,1,'pending',100,NULL,'unchecked',?,'2024-01-01'),
     (6,2,'completed',200,NULL,'unchecked',?,'2024-01-01'),
     (7,1,'completed',10,2,'rejected',NULL,'2023-01-01')`, [today, today, today, today]);
+  await db.query(`UPDATE payments SET payer_customer_id=1 WHERE id=2`);
+  await db.query(`UPDATE payments SET payer_name='代付公司', reference_number='BANK-7' WHERE id=7`);
   await db.query(`INSERT INTO payment_allocations(id,kit_id,payment_id,contract_id,plan_id,amount) VALUES
     (1,1,1,1,1,30.01),(2,1,1,1,2,10),(3,1,5,1,1,100),(4,1,7,2,0,10)`);
 });
@@ -116,8 +121,22 @@ it('uses the contract plan instead of its overdue invoice and deducts invoice de
   expect(page.items.map(i => i.id)).toEqual([19, 20, 21, 22, 23]);
 });
 
-it('keeps dashboard balances visible without a date but delivers only the dated one once', async () => {
+it('identifies legacy receipts by contract, keeping the payer and unallocated balance separate', async () => {
   const service = reminders();
+  const checks = await service.getAllReminders(1, 'payment_check');
+  expect(checks.items).toMatchObject([
+    { id: 1, amount: 80, customerName: '甲公司', contractNumber: 'A', contractTitle: '运维合同',
+      actionUrl: '/reconciliations?paymentId=1', receiptContracts: [{ customerName: '甲公司', contractNumber: 'A' }] },
+    { id: 7, amount: 10, customerName: '乙公司', contractNumber: 'B', title: '核对退回' },
+  ]);
+  const balances = await service.getAllReminders(1, 'payment_unallocated');
+  expect(balances.items.find(item => item.id === 1)).toMatchObject({ amount: 39.99 });
+  expect(balances.items.find(item => item.id === 2)).toMatchObject({
+    amount: 40, description: 'PAY-2 · 付款方：甲公司', receiptContracts: [],
+  });
+});
+
+function capturePush(service: ReminderService) {
   const wecom = new WecomService();
   Object.assign(wecom, {
     app: { getApplicationContext: () => ({ getAsync: async () => service }) },
@@ -125,14 +144,46 @@ it('keeps dashboard balances visible without a date but delivers only the dated 
   });
   const messages: string[] = [];
   Object.assign(wecom, { pushToWeCom: async (text: string) => { messages.push(text); } });
+  return { wecom, messages };
+}
+
+it('keeps dashboard balances visible without a date but delivers only the dated one once', async () => {
+  const { wecom, messages } = capturePush(reminders());
   await wecom.triggerPush(1);
   await wecom.triggerPush(1);
-  expect(messages[0]).toContain('收款待分配** | PAY-1');
-  expect(messages[0]).toContain('¥39.99');
+  expect(messages[0]).toContain('收款待核对** | PAY-1 | 甲公司 | A · 运维合同 | ¥80.00');
+  expect(messages[0]).toContain('收款待分配** | PAY-1 | 已分配部分：甲公司 | A · 运维合同 | ¥39.99');
+  expect(messages[0]).toContain('核对退回** | PAY-7 · BANK-7 · 付款方：代付公司 | 乙公司 | B · 设备合同 | ¥10.00');
   expect(messages[0]).not.toContain('PAY-2');
   expect(messages[0]).not.toContain('PAY-3');
   expect(messages[1]).not.toContain('收款待分配');
   expect(await reminders().getReminderCount('unallocated', 1)).toBe(3);
+});
+
+it('keeps a split receipt together by payment, pairing each contract with its own customer across WeCom messages', async () => {
+  await db.query(`INSERT INTO customer(id,kit_id,name) VALUES (11,3,'东公司'),(12,3,'西公司')`);
+  await db.query(`INSERT INTO payments(id,kit_id,status,amount,check_status,payment_date) VALUES
+    (8,3,'completed',180,'unchecked','2024-01-01'),(9,3,'completed',20,'unchecked','2024-01-01')`);
+  for (let i = 0; i < 18; i++) {
+    await db.query(`INSERT INTO contracts(id,kit_id,status,contract_number,title,customer_id,start_date,end_date)
+      VALUES (?,3,'active',?,?,?,'2020-01-01','2999-01-01')`, [20 + i, `CT-${i}`, '服务'.repeat(50), 11 + i % 2]);
+    await db.query(`INSERT INTO payment_allocations(id,kit_id,payment_id,contract_id,plan_id,amount)
+      VALUES (?,3,8,?,0,10)`, [20 + i, 20 + i]);
+  }
+  await db.query(`INSERT INTO payment_allocations(id,kit_id,payment_id,contract_id,plan_id,amount)
+    VALUES (40,1,8,1,0,1),(41,3,9,2,0,10)`);
+  const { wecom, messages } = capturePush(reminders());
+  await wecom.triggerPush(3);
+  expect(messages.length).toBeGreaterThan(1);
+  for (const message of messages) expect(Buffer.byteLength(message)).toBeLessThanOrEqual(4000);
+  const text = messages.join('\n');
+  expect(text.match(/收款待核对/g)).toHaveLength(2);
+  expect(text.match(/¥180\.00/g)).toHaveLength(1);
+  expect(text).toContain('PAY-9 | 未关联合同 | ¥20.00');
+  expect(text).not.toMatch(/甲公司|乙公司|其他套账客户/);
+  for (let i = 0; i < 18; i++) {
+    expect(text).toContain(`PAY-8 | ${i % 2 ? '西' : '东'}公司 | CT-${i} · ${'服务'.repeat(50)}`);
+  }
 });
 
 it('ignores a single occurrence across requests and keeps the same id in other categories', async () => {

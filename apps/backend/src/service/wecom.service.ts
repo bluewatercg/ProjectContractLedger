@@ -276,10 +276,23 @@ export class WecomService {
   private buildTasksSection(lines: string[], items: ReminderItem[]) {
     lines.push(`**待处理事项（${items.length}项）**`, '');
     for (const item of items) {
+      const suffix = item.dueDate ? ' | ' + item.dueDate : '';
+      const contracts = item.receiptContracts;
+      if (contracts) {
+        const contractLabel = (c: typeof contracts[number]) =>
+          `${c.customerName} | ${c.contractNumber}${c.contractTitle ? ' · ' + c.contractTitle : ''}`;
+        const linked = contracts.length === 1 ? contractLabel(contracts[0]) : `${contracts.length} 份合同`;
+        const context = !contracts.length ? '未关联合同' : item.type === 'payment_unallocated' ? `已分配部分：${linked}` : linked;
+        lines.push(`- **${item.title}** | ${item.description} | ${context} | ${this.fmt(item.amount)}${suffix}`);
+        if (contracts.length > 1) {
+          for (const contract of contracts) lines.push(`> PAY-${item.id} | ${contractLabel(contract)}`);
+        }
+        continue;
+      }
       const progress = item.progress;
       const details = progress
         ? ` | 实际到账${progress.receivedCount}笔（${this.fmt(progress.receivedCents / 100)}），发票待收${this.fmt(progress.outstandingCents / 100)}` : '';
-      lines.push(`- **${item.title}** | ${item.description} | ${item.customerName || '-'} | ${this.fmt(item.amount)}${details}${item.dueDate ? ' | ' + item.dueDate : ''}`);
+      lines.push(`- **${item.title}** | ${item.description} | ${item.customerName || '-'} | ${this.fmt(item.amount)}${details}${suffix}`);
     }
   }
 

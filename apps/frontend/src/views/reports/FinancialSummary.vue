@@ -1,4 +1,20 @@
 <template>
+  <section v-if="!printing" class="report-stats" aria-label="所选期间合计">
+    <div>合同总额<strong>{{ money(data.contracts.summary.totalAmount) }}</strong><small>按开始日 · {{ data.contracts.summary.totalCount }} 份有效合同</small></div>
+    <div>开票金额<strong>{{ money(data.invoices.summary.totalAmount) }}</strong><small>按开票日 · {{ data.invoices.summary.totalCount }} 张有效发票</small></div>
+    <div>实际到账<strong>{{ money(data.payments.summary.totalAmount) }}</strong><small>按到账日 · {{ data.payments.summary.totalCount }} 笔收款</small></div>
+    <div>发票待收<strong>{{ money(data.invoices.summary.unpaidAmount) }}</strong><small>所选发票当前未收余额</small></div>
+  </section>
+  <ReportChart v-if="!printing" title="合同、开票与到账趋势（元）" :data="data.trend"
+    :amount-series="series" :supported-types="['bar', 'line']" height="245px" />
+  <table v-else class="periods">
+    <thead><tr><th>统计周期</th><th v-for="item in series" :key="item.key">{{ item.name }}（元）</th></tr></thead>
+    <tbody>
+      <tr v-for="row in data.trend" :key="row.period">
+        <td>{{ row.periodLabel }}</td><td v-for="item in series" :key="item.key">{{ formatAmount(row[item.key]) }}</td>
+      </tr>
+    </tbody>
+  </table>
   <div class="modules">
     <article v-for="item in modules" :key="item.kind">
       <header><h3>{{ item.title }}</h3><el-button v-if="!printing" link type="primary" @click="emit('open', item.kind)">明细 →</el-button></header>
@@ -12,6 +28,13 @@
 import { computed } from 'vue'
 import type { FinancialSummaryData } from '@/api/types'
 import { formatAmount, formatPercentage } from '@/utils/export'
+import ReportChart from '@/components/ReportChart.vue'
+
+const series = [
+  { key: 'contractAmount', name: '合同金额', color: '#543bf5' },
+  { key: 'invoiceAmount', name: '开票金额', color: '#3287db' },
+  { key: 'paymentAmount', name: '实际到账', color: '#008969' }
+] as const
 const props = defineProps<{ data: FinancialSummaryData; printing?: boolean }>()
 const emit = defineEmits<{ open: [key: 'contract' | 'invoice' | 'payment' | 'reconciliation'] }>()
 const money = (amount: number) => `¥${formatAmount(amount)}`
@@ -26,6 +49,11 @@ const modules = computed(() => {
 })
 </script>
 <style scoped>
+.report-stats > div:nth-child(3) strong { color: var(--color-success); }
+.report-stats > div:last-child strong { color: var(--color-danger); }
+.periods { width: 100%; margin-bottom: 20px; border-collapse: collapse; }
+.periods :is(td, th) { text-align: right; padding: 6px 10px; border-bottom: 1px solid var(--color-border-base); }
+.periods :is(td, th):first-child { text-align: left; }
 .modules { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; }
 article { background: var(--el-bg-color); border: 1px solid var(--color-border-base); border-radius: 14px; padding: 22px; display: flex; flex-direction: column; }
 header,footer { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: space-between; }

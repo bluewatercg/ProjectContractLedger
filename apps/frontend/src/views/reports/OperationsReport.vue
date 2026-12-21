@@ -1,9 +1,7 @@
 <template>
   <section v-if="report" class="operations">
     <form class="filters" @submit.prevent="load">
-      <label>{{ report.date }}
-        <el-date-picker v-model="dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" range-separator="至" />
-      </label>
+      <ReportDates :dates="period.dates" :label="report.date" @change="period.dates = $event" @pick="pick" />
       <el-input v-for="(label, field) in filterNames" :key="field" v-model="filters[field]" :placeholder="label" :aria-label="label" clearable />
       <el-button type="primary" native-type="submit" :loading="loading">查询</el-button>
       <el-button @click="reset">重置</el-button>
@@ -64,17 +62,19 @@ import { useKitStore } from '@/stores/kit'
 import { columnsFor, display, reportCsv, reports } from './operations'
 import PrintPreview from '@/components/PrintPreview.vue'
 import { downloadFile, formatPercentage } from '@/utils/export'
-const emit = defineEmits<{ open: [key: 'followup'] }>()
+import ReportDates from './ReportDates.vue'
+import { reportPeriod, type ReportPeriod } from './period'
+const emit = defineEmits<{ open: [key: 'followup']; applied: [period: ReportPeriod] }>()
 const printing = ref(false)
-const props = defineProps<{ kind: ReportKind | null }>()
+const props = defineProps<{ kind: ReportKind | null; initialPeriod: ReportPeriod }>()
 const kit = useKitStore()
 const report = computed(() => props.kind && reports[props.kind])
 const columns = computed(() => props.kind ? columnsFor(props.kind) : [])
 const filterNames = { customer: '客户', contract: '合同编号或名称', owner: '负责人', category: '业务类别' }
 const filters = ref<Filters>({})
-const dates = ref<string[] | null>(null)
+const period = ref({ ...props.initialPeriod })
 const query = computed(() => {
-  const params: Filters = { startDate: dates.value?.[0], endDate: dates.value?.[1] }
+  const params: Filters = { startDate: period.value.dates?.[0], endDate: period.value.dates?.[1] }
   for (const field of Object.keys(filterNames) as (keyof typeof filterNames)[]) {
     params[field] = filters.value[field]?.trim() || undefined
   }
@@ -124,6 +124,7 @@ async function load() {
     if (current !== request || id !== kit.currentKitId) return
     if (!success || !data) throw new Error(message || '报表加载失败')
     rows.value = data.rows
+    emit('applied', { ...period.value })
     const range = params.startDate ? `${params.startDate} 至 ${params.endDate}（含首尾）` : '全部时间'
     const conditions = (Object.keys(filterNames) as (keyof typeof filterNames)[]).filter(key => params[key]).map(key => `${filterNames[key]}：${params[key]}`)
     const note = { ledger: '合同累计已收含未开票分配，待收按发票计算', aging: '逐票按应收日计算逾期天数，无应收日归入未到期', receipts: '每笔已完成收款一行，含无票和未分配款；合同筛选展示整笔到账', plans: '按期次统计', renewals: '按到期日升序', followup: '按客户和负责人汇总当前未结清发票' }
@@ -136,8 +137,11 @@ async function load() {
 }
 watch([() => props.kind, () => kit.currentKitId], load, { immediate: true })
 function reset() {
-  dates.value = null
   filters.value = {}
+  pick(reportPeriod())
+}
+function pick(value: ReportPeriod) {
+  period.value = value
   load()
 }
 function download() {
@@ -155,7 +159,6 @@ function download() {
 .operations { min-width: 0; color: var(--el-text-color-primary); }
 footer, .filters, header, label { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 14px; }
 .filters .el-input { flex: 1 1 118px; max-width: 165px; }
-label :deep(.el-date-editor) { max-width: 265px; }
 .sheet { margin-top: 20px; background: var(--el-bg-color); border: 1px solid var(--color-border-base); border-radius: 14px; overflow: hidden; }
 .el-alert { margin-top: 16px; }
 header span { flex: 1 1 300px; text-align: right; line-height: 1.6; overflow-wrap: anywhere; }

@@ -38,12 +38,27 @@ const pageOf = (items, url) => {
   const page = Number(url.searchParams.get('page') || 1);
   return { items: items.slice((page - 1) * size, page * size), total: items.length, page, limit: size, totalPages: Math.ceil(items.length / size) };
 };
-const report = type => ({
-  summary: { totalCount: 1, totalAmount: 1000, activeCount: 1, completedCount: 1, averageAmount: 1000, paidCount: 1, paidAmount: 100, unpaidAmount: 900, overdueCount: 0, overdueAmount: 0, completedAmount: 1000, matchedCount: 1, unmatchedCount: 0, totalDifference: 0 },
-  trend: [{ period: '2026-12', periodLabel: '2026年12月', count: 1, amount: 1000, completedCount: 1, matchedCount: 1, difference: 0, paidAmount: 100, invoiceAmount: 1000 }],
-  statusDistribution: [{ status: type === 'reconciliations' ? 'matched' : 'active', statusLabel: '正常', count: 1, amount: 1000, percentage: 100 }],
-  methodDistribution: [{ method: 'bank_transfer', methodLabel: '银行转账', count: 1, amount: 1000, percentage: 100 }],
-});
+const report = (type, url) => {
+  const start = url.searchParams.get('startDate');
+  const group = url.searchParams.get('groupBy');
+  const fullYear = group === 'month' && start?.endsWith('-01-01') && url.searchParams.get('endDate') === `${start.slice(0, 4)}-12-31`;
+  const year = start?.slice(0, 4) || '2024';
+  const amount = { contracts: 1200, invoices: 900, payments: 700 }[type] || 0;
+  const trend = Array.from({ length: fullYear ? 12 : 1 }, (_, index) => {
+    const period = fullYear ? `${year}-${String(index + 1).padStart(2, '0')}` : group === 'year' ? year : start;
+    const count = Number(!fullYear || index === 0);
+    return { period, periodLabel: period, count, amount: count * amount, percentage: count * 100,
+      checkedCount: count, pendingCount: 0, uncheckedCount: 0 };
+  });
+  return {
+    summary: { totalCount: 1, totalAmount: amount, activeCount: 1, completedCount: 0, averageAmount: amount,
+      paidAmount: 700, unpaidAmount: 200, overpaidAmount: 0, allocatedAmount: 700, unallocatedAmount: 0,
+      uninvoicedAmount: 0, checkedCount: 1, pendingCount: 0, uncheckedCount: 0 },
+    trend,
+    statusDistribution: [{ status: 'active', statusLabel: '正常', count: 1, amount, percentage: 100 }],
+    methodDistribution: [{ method: 'bank_transfer', methodLabel: '银行转账', count: 1, amount, percentage: 100 }],
+  };
+};
 function tree() {
   let child;
   for (let n = 40; n >= 1; n--) child = { id: n, name: `${n}`.padStart(2, '0') + '长'.repeat(48), parent_id: n === 1 ? null : n - 1, sort_order: n, status: 'active', children: child ? [child] : [] };
@@ -122,8 +137,16 @@ async function setup(page, login = true) {
     if (route === '/business-categories/move') return ok(null);
     if (route.startsWith('/reports/')) {
       const type = route.split('/').pop();
-      if (type === 'financial-summary') return ok({ contracts: report('contracts'), invoices: report('invoices'), payments: report('payments'), reconciliations: report('reconciliations'), financialHealth: { contractFulfillmentRate: 100, invoicePaymentRate: 10, collectionEfficiency: 10, reconciliationAccuracy: 100 } });
-      const data = report(type);
+      if (type === 'operations') return ok({ today: stamp.slice(0, 10), rows: [] });
+      if (type === 'financial-summary') {
+        const contracts = report('contracts', url), invoices = report('invoices', url), payments = report('payments', url);
+        return ok({ contracts, invoices, payments, reconciliations: report('reconciliations', url),
+          trend: contracts.trend.map(({ period, periodLabel, amount }, i) => ({
+            period, periodLabel, contractAmount: amount, invoiceAmount: invoices.trend[i].amount, paymentAmount: payments.trend[i].amount,
+          })),
+          financialHealth: { activeRate: 100, allocationRate: 100, collectionEfficiency: 700 / 9, checkedRate: 100 } });
+      }
+      const data = report(type, url);
       if (state.emptyReports) data.trend = [];
       return ok(data);
     }
@@ -603,7 +626,7 @@ async function common(page) {
     await page.waitForFunction(() => document.querySelector('.el-message--success')?.textContent.includes('移动成功'), { timeout: 5000 });
     assert(s.requests.some(r => r.route === '/business-categories/move' && r.body.nodeId === 80));
     await go(page, '/reports', '.report-filter');
-    for (const label of ['合同报表', '发票报表', '支付报表', '对账报表', '财务汇总']) {
+    for (const label of ['合同报表', '发票报表', '收款报表', '对账报表', '财务汇总']) {
       const tabs = await page.$$('.el-tabs__item');
       for (const tab of tabs) if (await tab.evaluate((el, text) => el.textContent.trim() === text, label)) await tab.click();
       await page.waitForFunction(() => [...document.querySelectorAll('.report-filter')].some(el => el.getClientRects().length));
@@ -621,7 +644,9 @@ async function common(page) {
     }
     await screenshot(page, `report-dimensions-${width}`);
   }
-  await go(page, '/reports', '.report-table');
+  await go(page, '/reports', '.financial-report .report-stats');
+  await page.click('#tab-contract');
+  await visible(page, '.contract-report .report-table');
   const held = s.hold('GET', '/reports/contracts');
   await button(page, '查询', '.contract-report .report-filter'); await held.started;
   await visible(page, '.contract-report .report-table .el-loading-mask');
@@ -718,4 +743,39 @@ async function attachmentPreview(page) {
   assert.deepEqual(state.unexpected, []);
 }
 
-module.exports = { setup, finance, reconciliations, contracts, renewals, common, attachmentPreview, origin };
+async function annualReports(page) {
+  const s = page.__ledgerFixture;
+  const year = new Date(Date.now() + 8 * 3600000).getUTCFullYear();
+  const request = () => {
+    const last = s.requests.filter(r => r.route.startsWith('/reports/')).at(-1);
+    const params = new URL(last.url).searchParams;
+    return [last.route, params.get('startDate'), params.get('endDate'), params.get('groupBy')];
+  };
+  const overview = '/reports/financial-summary';
+  const current = [overview, `${year}-01-01`, `${year}-12-31`, 'month'];
+  const select = async label => {
+    await button(page, label, '.report-dates');
+    await page.waitForNetworkIdle({ idleTime: 100, timeout: 5000 });
+  };
+  await go(page, '/reports', '.financial-report .report-stats');
+  assert.deepEqual(request(), current);
+  assert.deepEqual(await page.$$eval('.financial-report .report-stats strong', els => els.slice(0, 3).map(el => el.textContent)),
+    ['¥1,200.00', '¥900.00', '¥700.00']);
+  await select('历年');
+  assert.deepEqual(request(), [overview, null, null, 'year']);
+  await select('去年');
+  await page.click('#tab-payment');
+  await visible(page, '.payment-report .report-table');
+  assert.deepEqual(request(), ['/reports/payments', `${year - 1}-01-01`, `${year - 1}-12-31`, 'month']);
+  await button(page, '打印', '.payment-report .report-filter');
+  await textHas(page, `${year - 1}-01-01 至 ${year - 1}-12-31`, '.print-preview-content');
+  await page.keyboard.press('Escape');
+  await gone(page, '.print-preview-content');
+  await button(page, '重置', '.payment-report .report-filter');
+  await visible(page, '.payment-report .report-table');
+  assert.deepEqual(request(), ['/reports/payments', ...current.slice(1)]);
+  assert.deepEqual(s.pageErrors, []);
+  assert.deepEqual(s.unexpected, []);
+}
+
+module.exports = { setup, finance, reconciliations, contracts, renewals, common, attachmentPreview, annualReports, origin };

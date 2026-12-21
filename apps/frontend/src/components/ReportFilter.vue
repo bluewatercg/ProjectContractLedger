@@ -1,12 +1,10 @@
 <template>
   <section :class="`${kind}-report`">
     <form class="report-filter" @submit.prevent="load">
-      <label>{{ dateLabel }}
-        <el-date-picker v-model="dates" type="daterange" range-separator="至" start-placeholder="开始日期" end-placeholder="结束日期" value-format="YYYY-MM-DD" :shortcuts="shortcuts" />
-      </label>
+      <ReportDates :dates="period.dates" :label="dateLabel" @change="period.dates = $event" @pick="pick" />
       <div class="group-by-filter">
         <label :for="`group-${kind}`" class="sr-only">时间维度</label>
-        <el-select :id="`group-${kind}`" v-model="groupBy">
+        <el-select :id="`group-${kind}`" v-model="period.groupBy">
           <el-option v-for="(label, key) in groups" :key="key" :label="label" :value="key" />
         </el-select>
       </div>
@@ -55,6 +53,8 @@ import { reportApi } from '@/api/report'
 import type { ExportReportDto, ReportQueryParams } from '@/api/types'
 import { exportReport } from '@/utils/export'
 import PrintPreview from './PrintPreview.vue'
+import ReportDates from '@/views/reports/ReportDates.vue'
+import { reportPeriod, type ReportPeriod } from '@/views/reports/period'
 import ContractReport from '@/views/reports/ContractReport.vue'
 import InvoiceReport from '@/views/reports/InvoiceReport.vue'
 import PaymentReport from '@/views/reports/PaymentReport.vue'
@@ -62,8 +62,11 @@ import ReconciliationReport from '@/views/reports/ReconciliationReport.vue'
 import FinancialSummary from '@/views/reports/FinancialSummary.vue'
 
 type Format = ExportReportDto['format']
-const props = defineProps<{ kind: ExportReportDto['reportType']; title: string; dateLabel: string; note: string }>()
-const emit = defineEmits<{ open: [key: 'contract' | 'invoice' | 'payment' | 'reconciliation' | 'receipts'] }>()
+const props = defineProps<{ kind: ExportReportDto['reportType']; title: string; dateLabel: string; note: string; initialPeriod: ReportPeriod }>()
+const emit = defineEmits<{
+  open: [key: 'contract' | 'invoice' | 'payment' | 'reconciliation' | 'receipts']
+  applied: [period: ReportPeriod]
+}>()
 function forward(key: 'contract' | 'invoice' | 'payment' | 'reconciliation' | 'receipts') {
   emit('open', key)
 }
@@ -71,15 +74,11 @@ const views: Record<ExportReportDto['reportType'], Component> = { contract: Cont
 const requests = { contract: reportApi.getContractReport, invoice: reportApi.getInvoiceReport, payment: reportApi.getPaymentReport, reconciliation: reportApi.getReconciliationReport, financial: reportApi.getFinancialSummary }
 const formats = { excel: 'Excel (.xlsx)', pdf: 'PDF', csv: 'CSV' }
 const groups = { day: '按日', month: '按月', quarter: '按季度', year: '按年' }
-const shortcuts = ['本月', '本季度', '本年', '去年'].map((text, index) => ({ text, value: () => {
-  const now = new Date(), year = now.getFullYear() - Number(index === 3)
-  const month = index === 0 ? now.getMonth() : index === 1 ? Math.floor(now.getMonth() / 3) * 3 : 0
-  return [new Date(year, month, 1), new Date(year, month + [1, 3, 12, 12][index], 0)]
-} }))
 const kit = useKitStore()
-const dates = ref<string[] | null>(null)
-const groupBy = ref<keyof typeof groups>('month')
-const params = computed(() => ({ startDate: dates.value?.[0], endDate: dates.value?.[1], groupBy: groupBy.value }))
+const period = ref({ ...props.initialPeriod })
+const params = computed(() => ({
+  startDate: period.value.dates?.[0], endDate: period.value.dates?.[1], groupBy: period.value.groupBy
+}))
 const applied = shallowRef<ReportQueryParams>()
 const result = shallowRef<Awaited<ReturnType<(typeof requests)[keyof typeof requests]>>['data']>()
 const loading = ref(false), dirty = ref(false), error = ref(''), print = ref(false)
@@ -88,7 +87,8 @@ const attempt = ref<Format>('excel'), retryFormat = ref<Format>('excel')
 const locked = computed(() => !kit.currentKitId || !result.value || loading.value || exporting.value || dirty.value)
 const range = computed(() => {
   const p = applied.value || params.value
-  return `${props.dateLabel}：${p.startDate ? `${p.startDate} 至 ${p.endDate}（含首尾）` : '全部时间'} · ${groups[p.groupBy || 'month']}`
+  const label = props.kind === 'financial' ? '' : `${props.dateLabel}：`
+  return `${label}${p.startDate ? `${p.startDate} 至 ${p.endDate}（含首尾）` : '全部时间'} · ${groups[p.groupBy || 'month']}`
 })
 let version = 0
 watch(params, () => {
@@ -113,6 +113,7 @@ async function load() {
     if (current !== version || id !== kit.currentKitId) return
     if (!response.success || !response.data) throw new Error(response.message || '报表加载失败')
     applied.value = query
+    emit('applied', { ...period.value })
     result.value = response.data
   } catch (cause) {
     if (current === version) error.value = cause instanceof Error ? cause.message : '报表加载失败'
@@ -122,8 +123,10 @@ async function load() {
 }
 watch(() => kit.currentKitId, load, { immediate: true })
 function reset() {
-  dates.value = null
-  groupBy.value = 'month'
+  pick(reportPeriod())
+}
+function pick(value: ReportPeriod) {
+  period.value = value
   load()
 }
 async function download(format: Format) {
@@ -147,7 +150,6 @@ async function download(format: Format) {
 
 <style scoped>
 .report-filter, label, .actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.report-filter :deep(.el-date-editor) { width: min(270px,100%); box-sizing: border-box; }
 .group-by-filter { width: 150px; }
 .sr-only { position: absolute; clip-path: inset(50%); }
 .failure { color: var(--el-color-danger); font-size: 17px; }

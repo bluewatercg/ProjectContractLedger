@@ -28,6 +28,7 @@ export interface ReminderItem {
   customerName?: string;
   contractNumber?: string;
   contractTitle?: string;
+  receiptContracts?: { customerName: string; contractNumber: string; contractTitle: string }[];
   invoiceNumber?: string;
   dueDate?: string;
   actionUrl?: string;
@@ -316,21 +317,43 @@ export class ReminderService {
     const rows = await this.paymentRepository.createQueryBuilder('payment')
       .leftJoin('payment.allocations', 'a', 'a.kit_id = payment.kit_id')
       .leftJoin('payment.payer_customer', 'customer', 'customer.kit_id = payment.kit_id')
+      .leftJoin(Contract, 'contract', 'contract.id = a.contract_id AND contract.kit_id = payment.kit_id')
+      .leftJoin('contract.customer', 'owner', 'owner.kit_id = payment.kit_id')
       .select('payment.id', 'id').addSelect('payment.amount', 'amount')
       .addSelect('payment.reference_number', 'reference').addSelect('payment.reminder_date', 'reminder')
       .addSelect('payment.check_status', 'status').addSelect('payment.revision', 'revision')
       .addSelect('COALESCE(customer.name, payment.payer_name)', 'payer')
+      .addSelect('contract.contract_number', 'contractNumber').addSelect('contract.title', 'contractTitle')
+      .addSelect('owner.name', 'customerName')
       .addSelect('SUM(a.amount)', 'allocated')
       .where("payment.kit_id = :kitId AND payment.status = 'completed'", { kitId })
       .andWhere(validReceipt)
-      .groupBy('payment.id').addGroupBy('customer.name').getRawMany();
+      .groupBy('payment.id').addGroupBy('customer.name').addGroupBy('contract.id')
+      .addGroupBy('contract.contract_number').addGroupBy('contract.title').addGroupBy('owner.name')
+      .orderBy('payment.id').addOrderBy('contract.id').getRawMany();
     const items: ReminderItem[] = [];
-    for (const row of rows) {
+    for (let i = 0; i < rows.length;) {
+      const row = rows[i];
+      let balance = cents(row.amount);
+      const receiptContracts: ReminderItem['receiptContracts'] = [];
+      do {
+        const part = rows[i++];
+        balance -= cents(part.allocated);
+        if (part.contractNumber) receiptContracts.push({
+          contractNumber: part.contractNumber, contractTitle: part.contractTitle,
+          customerName: part.customerName?.trim() || '合同客户未填写',
+        });
+      } while (rows[i]?.id === row.id);
+      const single = receiptContracts.length === 1 ? receiptContracts[0] : undefined;
+      const payer = row.payer?.trim();
+      const reference = row.reference?.trim();
+      const label = [`PAY-${row.id}`];
+      if (reference && reference !== label[0]) label.push(reference);
+      if (payer && payer !== single?.customerName) label.push(`付款方：${payer}`);
       const base = {
         id: row.id, targetId: row.id, targetType: 'payment' as const,
-        description: row.reference || `PAY-${row.id}`, customerName: row.payer,
+        description: label.join(' · '), receiptContracts, ...single,
       };
-      const balance = cents(row.amount) - cents(row.allocated);
       const date = row.reminder ? day(row.reminder) : undefined;
       if (balance > 0 && (!push || date === today)) {
         items.push({

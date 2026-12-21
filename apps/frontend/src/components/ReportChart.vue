@@ -50,6 +50,7 @@ interface Props {
   yAxisKey?: string
   seriesName?: string
   checks?: boolean
+  amountSeries?: readonly { key: string; name: string; color: string }[]
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -71,6 +72,12 @@ let resizeObserver: ResizeObserver | null = null
 
 // Computed
 const isEmpty = computed(() => !props.data || props.data.length === 0)
+const axisLabels = computed(() => {
+  const first = props.data[0]?.period
+  const annual = props.xAxisKey === 'periodLabel' && props.data.length === 12 &&
+    /^\d{4}-01$/.test(first) && props.data[11].period === `${first.slice(0, 4)}-12`
+  return props.data.map(item => annual ? `${Number(item.period.slice(5))}月` : item[props.xAxisKey])
+})
 
 // Methods
 const initChart = () => {
@@ -97,6 +104,13 @@ const updateChart = () => {
   }
 
   const option = getChartOption()
+  if (props.amountSeries) {
+    option.legend = { show: true }
+    option.series = props.amountSeries.map(({ key, name, color }) => ({
+      name, type: currentChartType.value === 'line' ? 'line' as const : 'bar' as const,
+      data: props.data.map(row => row[key]), itemStyle: { color }
+    }))
+  }
   if (props.checks && Array.isArray(option.series)) {
     option.legend = { show: true }
     const checked = { name: '已核对', data: props.data.map(row => row.checkedCount), itemStyle: { color: '#008b70' } }
@@ -136,10 +150,8 @@ const getBarOption = (): EChartsOption => {
     },
     xAxis: {
       type: 'category',
-      data: props.data.map(item => item[props.xAxisKey]),
-      axisLabel: {
-        rotate: props.data.length > 10 ? 45 : 0
-      }
+      data: axisLabels.value,
+      axisLabel: { rotate: props.data.length > 12 ? 45 : 0 }
     },
     yAxis: {
       type: 'value',
@@ -172,7 +184,7 @@ const getLineOption = (): EChartsOption => {
     },
     xAxis: {
       type: 'category',
-      data: props.data.map(item => item[props.xAxisKey]),
+      data: axisLabels.value,
       boundaryGap: false
     },
     yAxis: {

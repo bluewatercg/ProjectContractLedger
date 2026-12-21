@@ -54,7 +54,9 @@
           <header><h3>待处理事项</h3><button @click="go('tasks')">查看全部 {{ all.length }} 〉</button></header>
           <div v-for="group in groups" :key="group.key" class="row">
             <el-icon class="badge" :class="group.tone"><component :is="group.icon" /></el-icon>
-            <div class="record"><b>{{ group.label }} · {{ group.count }} 项</b><small>{{ group.first.description }}{{ group.count > 1 ? ' 等' : '' }} · {{ money(group.amount) }}</small></div>
+            <div class="record"><b>{{ group.label }} · {{ group.count }} 项</b>
+              <small>{{ group.first.description }}<template v-if="group.first.receiptContracts"> · {{ group.first.customerName || (group.first.receiptContracts.length ? `${group.first.receiptContracts.length} 份合同` : '未关联合同') }} {{ group.first.contractNumber }}</template>{{ group.count > 1 ? ' 等' : '' }} · {{ money(group.amount) }}</small>
+            </div>
             <button @click="group.count === 1 ? router.push(group.first.actionUrl!) : go('tasks', group.key)">{{ group.count === 1 ? action[group.first.type] : '查看明细' }} 〉</button>
           </div>
           <el-empty v-if="!groups.length" description="暂无其他待处理事项" :image-size="60" />
@@ -68,7 +70,20 @@
       </header>
       <el-table :data="visible" row-key="occurrence" empty-text="暂无待处理事项">
         <el-table-column label="事项" min-width="154"><template #default="{ row }"><span class="item"><el-icon class="badge" :class="meta(row).tone"><component :is="meta(row).icon" /></el-icon>{{ row.title }}</span></template></el-table-column>
-        <el-table-column label="业务记录" min-width="212"><template #default="{ row }">{{ row.description }}{{ row.customerName ? ' · ' + row.customerName : '' }}</template></el-table-column>
+        <el-table-column label="业务记录" min-width="212">
+          <template #default="{ row }">
+            <template v-if="row.receiptContracts">
+              <div>{{ row.description }}</div>
+              <small v-if="!row.receiptContracts.length">未关联合同</small>
+              <small v-else-if="row.type === 'payment_unallocated'">已分配部分：</small>
+              <div v-for="contract in row.receiptContracts" :key="contract.contractNumber">
+                {{ contract.customerName }} · {{ contract.contractNumber }}
+                <small>{{ contract.contractTitle }}</small>
+              </div>
+            </template>
+            <template v-else>{{ row.description }}{{ row.customerName ? ' · ' + row.customerName : '' }}</template>
+          </template>
+        </el-table-column>
         <el-table-column label="日期 / 进度" min-width="138"><template #default="{ row }"><span :class="{red: row.type !== 'payment_unallocated' && row.daysUntilDue < 0}">{{ row.dueDate ? `${row.dueDate} · ${countdown(row)}` : row.type === 'payment_unallocated' ? '未设提醒日期' : row.title }}</span></template></el-table-column>
         <el-table-column label="相关金额（元）" align="right" min-width="132"><template #default="{ row }"><b>{{ money(row.amount) }}</b></template></el-table-column>
         <el-table-column label="操作" width="175" align="center" fixed="right"><template #default="{ row }">
@@ -155,7 +170,8 @@ const action: Record<ReminderItem['type'], string> = {
 const category = computed(() => tabs.find(t => t.key === route.query.type)?.key || 'all')
 const meta = (item: ReminderItem) => labels.find(t => t.key === item.type)!
 const matching = computed(() => all.value.filter(item =>
-  [item.title, item.description, item.contractNumber, item.customerName, item.dueDate].join(' ').toLowerCase().includes(keyword.value.toLowerCase())))
+  [item.title, item.description, item.contractNumber, item.customerName, item.dueDate].join(' ').toLowerCase().includes(keyword.value.toLowerCase()) ||
+  item.receiptContracts?.some(c => [c.customerName, c.contractNumber, c.contractTitle].join(' ').toLowerCase().includes(keyword.value.toLowerCase()))))
 const counts = computed(() => {
   const result: Record<string, number> = { all: matching.value.length }
   for (const item of matching.value) result[item.type] = (result[item.type] || 0) + 1

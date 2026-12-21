@@ -655,6 +655,13 @@ export interface FinancialSummaryData {
   invoices: InvoiceReportData
   payments: PaymentReportData
   reconciliations: ReconciliationReportData
+  trend: Array<{
+    period: string
+    periodLabel: string
+    contractAmount: number
+    invoiceAmount: number
+    paymentAmount: number
+  }>
   financialHealth: {
     activeRate: number
     allocationRate: number

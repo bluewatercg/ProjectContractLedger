@@ -45,6 +45,10 @@ function reportRows(data: any, type: string, params: ReportQueryParams): Cell[][
     const h = data.financialHealth;
     rows.push(['履约中合同占比', percent(h.activeRate)], ['已开票回收率', percent(h.collectionEfficiency)], ['合同分配进度', percent(h.allocationRate)], ['已核对占比', percent(h.checkedRate)]);
     for (const kind of Object.keys(basis)) append(kind, data[kind + 's']);
+    rows.push([], ['统计周期', '合同金额（元）', '开票金额（元）', '实际到账（元）']);
+    for (const item of data.trend) {
+      rows.push([item.periodLabel, money(item.contractAmount), money(item.invoiceAmount), money(item.paymentAmount)]);
+    }
   } else append(type, data);
   return rows;
 }

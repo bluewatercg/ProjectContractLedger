@@ -17,6 +17,7 @@ export interface ReminderItem {
   customerName?: string;
   contractNumber?: string;
   contractTitle?: string;
+  receiptContracts?: { customerName: string; contractNumber: string; contractTitle: string }[];
   invoiceNumber?: string;
   dueDate?: string;
   actionUrl?: string;

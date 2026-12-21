@@ -3,6 +3,7 @@ import { Contract } from '../../src/entity/contract.entity';
 import { Invoice } from '../../src/entity/invoice.entity';
 import { Payment } from '../../src/entity/payment.entity';
 import { InvoiceService } from '../../src/service/invoice.service';
+import { ExportService } from '../../src/service/export.service';
 import { ReportService } from '../../src/service/report.service';
 import { StatisticsService } from '../../src/service/statistics.service';
 
@@ -12,7 +13,11 @@ const customers = new EntitySchema({
 });
 const contracts = new EntitySchema<Contract>({
   name: 'Contract',
-  columns: { id: { type: Number, primary: true }, kit_id: { type: Number } },
+  columns: {
+    id: { type: Number, primary: true }, kit_id: { type: Number },
+    status: { type: String }, total_amount: { type: Number },
+    start_date: { type: Date }, end_date: { type: Date },
+  },
   relations: {
     customer: {
       type: 'many-to-one',
@@ -96,6 +101,7 @@ describe('financial report consistency', () => {
   const reports = new ReportService();
   beforeAll(async () => {
     await db.initialize();
+    reports.contractRepository = db.getRepository<Contract>('Contract');
     reports.invoiceRepository = db.getRepository(Invoice);
     reports.paymentRepository = db.getRepository(Payment);
     await db.query(`INSERT INTO invoice (id,kit_id,status,total_amount,issue_date,due_date) VALUES
@@ -104,7 +110,8 @@ describe('financial report consistency', () => {
       (5,2,'sent',500,'2024-01-01','2024-01-10')`);
     await db.query(`INSERT INTO customer (id,kit_id) VALUES (1,1)`);
     await db.query(
-      `INSERT INTO contract (id,kit_id,customer_id) VALUES (1,1,1)`
+      `INSERT INTO contract (id,kit_id,customer_id,status,total_amount,start_date,end_date)
+       VALUES (1,1,1,'completed',500,'2024-03-01','2024-12-31')`
     );
     await db.query(`UPDATE invoice SET contract_id=1 WHERE kit_id=1`);
     await db.query(`UPDATE invoice SET bad_debt_amount=10.01 WHERE id=2`);
@@ -172,6 +179,43 @@ describe('financial report consistency', () => {
     expect(checks.trend).toMatchObject([{ period: '2024-Q4', ...progress }]);
     // The undated draft receipt is cash; the void and foreign invoice links are not.
     expect((await reports.getPaymentReport({ kitId: 1 })).summary.totalAmount).toBe(623.45);
+  });
+
+  it('reports all twelve months by receipt date without mixing adjacent years', async () => {
+    const params = { kitId: 1, startDate: '2024-01-01', endDate: '2024-12-31', groupBy: 'month' as const };
+    const cash = await reports.getPaymentReport(params);
+    expect(cash.trend.map(row => row.period)).toEqual(
+      Array.from({ length: 12 }, (_, i) => `2024-${String(i + 1).padStart(2, '0')}`)
+    );
+    expect(cash.trend[1]).toMatchObject({ count: 0, amount: 0, percentage: 0, dateRange: '2024-02-01 至 2024-02-29' });
+    expect(cash.trend[11]).toMatchObject({ count: 4, amount: 223.45, percentage: 100 });
+    expect(cash.summary).toMatchObject({ totalCount: 4, totalAmount: 223.45 });
+    const checks = await reports.getReconciliationReport(params);
+    expect(checks.trend[0]).toMatchObject({ checkedCount: 0, uncheckedCount: 0, pendingCount: 0, percentage: 0 });
+    expect(checks.trend[11]).toMatchObject({ checkedCount: 2, uncheckedCount: 1, pendingCount: 1 });
+    const next = await reports.getPaymentReport({ ...params, startDate: '2025-01-01', endDate: '2025-12-31' });
+    expect(next.trend[0]).toMatchObject({ period: '2025-01', count: 1, amount: 400 });
+    expect(next.summary.totalAmount).toBe(400);
+    const csv = (await new ExportService().exportToCsv(cash, 'payment', params)).toString();
+    expect(csv).toContain('2024-02,0,0.00,0.00%,2024-02-01 至 2024-02-29');
+    expect(csv).toContain('2024-12,4,223.45,100.00%,2024-12-01 至 2024-12-31');
+  });
+
+  it('aligns contracts, invoicing and cash by period in the overview and export', async () => {
+    const params = { kitId: 1, startDate: '2024-01-01', endDate: '2024-12-31', groupBy: 'month' as const };
+    const data = await reports.getFinancialSummary(params);
+    expect(data.contracts.summary.totalAmount).toBe(500);
+    expect(data.invoices.summary.totalAmount).toBe(200);
+    expect(data.payments.summary.totalAmount).toBe(223.45);
+    const csv = (await new ExportService().exportToCsv(data, 'financial', params)).toString();
+    expect(csv).toContain('2024-01,0.00,100.00,0.00');
+    expect(csv).toContain('2024-03,500.00,0.00,0.00');
+    expect(csv).toContain('2024-12,0.00,0.00,223.45');
+    const all = await reports.getFinancialSummary({ kitId: 1, groupBy: 'year' });
+    expect(all).toMatchObject({ trend: [
+      { period: '2024', contractAmount: 500, invoiceAmount: 200, paymentAmount: 223.45 },
+      { period: '2025', contractAmount: 0, invoiceAmount: 0, paymentAmount: 400 },
+    ] });
   });
 
   it('allocates a cross-period receipt only to the selected invoices without double counting cash', async () => {

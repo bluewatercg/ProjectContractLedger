@@ -57,13 +57,20 @@ interface Daily {
   uninvoiced?: string;
 }
 function aggregate(rows: Daily[], params: ReportQueryParams, labels: Record<string, string>, checks = false) {
-  const periods = new Map<string, { count: number; amount: number; checkedCount: number; pendingCount: number; uncheckedCount: number }>();
+  const emptyPeriod = () => ({ count: 0, amount: 0, checkedCount: 0, pendingCount: 0, uncheckedCount: 0 });
+  const periods = new Map<string, ReturnType<typeof emptyPeriod>>();
+  const { startDate, endDate, groupBy = 'month' } = params;
+  if (groupBy === 'month' && startDate?.endsWith('-01-01') && endDate === `${startDate.slice(0, 4)}-12-31`) {
+    for (let month = 1; month <= 12; month++) {
+      periods.set(`${startDate.slice(0, 4)}-${String(month).padStart(2, '0')}`, emptyPeriod());
+    }
+  }
   const groups = new Map<string, { count: number; amount: number }>();
   let totalCount = 0, total = 0, allocated = 0, uninvoiced = 0;
   for (const row of rows) {
     const date = row.date instanceof Date ? businessDay(row.date) : row.date;
-    const period = periodOf(date, params.groupBy);
-    const item = periods.get(period) || { count: 0, amount: 0, checkedCount: 0, pendingCount: 0, uncheckedCount: 0 };
+    const period = periodOf(date, groupBy);
+    const item = periods.get(period) || emptyPeriod();
     const category = checks ? checkGroup(row.checkStatus) : row.category;
     const group = groups.get(category) || { count: 0, amount: 0 };
     const count = Number(row.count), amount = cents(row.amount);
@@ -81,8 +88,9 @@ function aggregate(rows: Daily[], params: ReportQueryParams, labels: Record<stri
   }
   const trend = Array.from(periods, ([period, item]) => ({
     period, periodLabel: period || '日期未登记', dateRange: periodRange(period, params), count: item.count,
-    ...(checks ? { checkedCount: item.checkedCount, pendingCount: item.pendingCount, uncheckedCount: item.uncheckedCount,
-      percentage: ratio(item.checkedCount, item.count) } : { amount: item.amount / 100, percentage: ratio(item.amount, total) }),
+    amount: checks ? undefined : item.amount / 100,
+    percentage: checks ? ratio(item.checkedCount, item.count) : ratio(item.amount, total),
+    ...(checks && { checkedCount: item.checkedCount, pendingCount: item.pendingCount, uncheckedCount: item.uncheckedCount }),
   }));
   const statusDistribution = Array.from(groups, ([status, item]) => ({
     status, statusLabel: labels[status] || status, count: item.count, amount: item.amount / 100, percentage: ratio(item.count, totalCount),
@@ -189,7 +197,23 @@ export class ReportService {
     validateReport(params);
     const [contracts, invoices, rows] = await Promise.all([this.getContractReport(params), this.getInvoiceReport(params), this.receipts(params)]);
     const payments = this.payments(rows, params), reconciliations = this.progress(rows, params);
-    return { contracts, invoices, payments, reconciliations, financialHealth: {
+    const periods = new Map<string, {
+      period: string; periodLabel: string; contractAmount: number; invoiceAmount: number; paymentAmount: number;
+    }>();
+    for (const [key, series] of [
+      ['contractAmount', contracts.trend], ['invoiceAmount', invoices.trend], ['paymentAmount', payments.trend],
+    ] as const) {
+      for (const { period, periodLabel, amount } of series) {
+        let row = periods.get(period);
+        if (!row) {
+          row = { period, periodLabel, contractAmount: 0, invoiceAmount: 0, paymentAmount: 0 };
+          periods.set(period, row);
+        }
+        row[key] = amount;
+      }
+    }
+    const trend = Array.from(periods.values()).sort((a, b) => a.period.localeCompare(b.period));
+    return { contracts, invoices, payments, reconciliations, trend, financialHealth: {
       activeRate: ratio(contracts.summary.activeCount, contracts.summary.totalCount),
       collectionEfficiency: ratio(cents(invoices.summary.paidAmount) - cents(invoices.summary.overpaidAmount), cents(invoices.summary.totalAmount)),
       allocationRate: ratio(payments.summary.allocatedAmount, payments.summary.totalAmount),

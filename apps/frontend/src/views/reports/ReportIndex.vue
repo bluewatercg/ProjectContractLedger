@@ -10,12 +10,14 @@
     </header>
     <el-tabs v-if="group === 'summary'" v-model="summary">
       <el-tab-pane v-for="item in summaries" :key="item.kind" :label="item.title" :name="item.kind">
-        <ReportFilter v-if="selected && summary === item.kind" :key="item.kind" :kind="item.kind" :title="item.title" :date-label="item.date" :note="item.note" @open="open" />
+        <ReportFilter v-if="selected && summary === item.kind" :key="item.kind" :kind="item.kind" :title="item.title"
+          :date-label="item.date" :note="item.note" :initial-period="period" @applied="period = $event" @open="open" />
       </el-tab-pane>
     </el-tabs>
     <el-tabs v-else v-model="kind">
       <el-tab-pane v-for="(item, key) in reports" :key="key" :name="key" :label="item.label">
-        <OperationsReport v-if="selected && kind === key" :key="key" :kind="key" @open="open" />
+        <OperationsReport v-if="selected && kind === key" :key="key" :kind="key"
+          :initial-period="period" @applied="period = $event" @open="open" />
       </el-tab-pane>
     </el-tabs>
     <section v-if="!selected" class="choose-kit">
@@ -37,19 +39,21 @@ import type { ExportReportDto } from '@/api/types'
 import ReportFilter from '@/components/ReportFilter.vue'
 import OperationsReport from './OperationsReport.vue'
 import { reports } from './operations'
+import { reportPeriod } from './period'
 
 const kit = useKitStore()
 const selected = computed(() => Number.isSafeInteger(kit.currentKitId) && Number(kit.currentKitId) > 0)
 const choice = ref<number>()
 const group = ref('summary')
-const summary = ref<ExportReportDto['reportType']>('contract')
+const period = ref(reportPeriod())
+const summary = ref<ExportReportDto['reportType']>('financial')
 const kind = ref<ReportKind>('ledger')
 const summaries = [
+  { kind: 'financial', title: '财务汇总', date: '日期范围', note: '合同按开始日，发票按开票日，收款与对账按到账日。期间到账含无票及未分配款，发票累计已收仅计分配至所选发票的金额。' },
   { kind: 'contract', title: '合同报表', date: '合同开始日', note: '按合同开始日统计有效合同，不含草稿和已取消合同。' },
   { kind: 'invoice', title: '发票报表', date: '开票日', note: '按开票日筛选有效发票。累计已收只含分配到这些发票的已完成收款，含跨期到账。超收不抵扣其他发票欠款。' },
   { kind: 'payment', title: '收款报表', date: '到账日', note: '按到账日统计已完成的收款，含无票、未分配款。同一笔分配给多份合同也只计一次。' },
   { kind: 'reconciliation', title: '对账报表', date: '到账日', note: '按到账日统计已完成收款的当前核对状态。免审计入已核对，驳回计入待核对，待审批不计入已核对。' },
-  { kind: 'financial', title: '财务汇总', date: '日期范围', note: '合同按开始日，发票按开票日，收款与对账按到账日。期间到账含无票及未分配款，发票累计已收仅计分配至所选发票的金额。' }
 ] as const
 function open(target: ReportKind | ExportReportDto['reportType']) {
   if (target in reports) {
