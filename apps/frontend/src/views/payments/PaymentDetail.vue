@@ -62,7 +62,7 @@
         <section class="sheet">
           <h3>收款信息</h3>
           <el-descriptions :column="2">
-            <el-descriptions-item label="实际付款方">{{ payerName(payment) }}</el-descriptions-item>
+            <el-descriptions-item label="实际付款方">{{ actualPayer(payment) || '未登记' }}</el-descriptions-item>
             <el-descriptions-item label="所属套账">{{ kit.currentKit?.name }}</el-descriptions-item>
             <el-descriptions-item label="到账日期">{{ payment.payment_date?.slice(0, 10) }}</el-descriptions-item>
             <el-descriptions-item label="收款方式">{{ methods[payment.payment_method] }}</el-descriptions-item>
@@ -106,7 +106,7 @@ import { useKitStore } from '@/stores/kit'
 import CheckHistory from '@/views/reconciliations/CheckHistory.vue'
 import ReceiptSummary from './ReceiptSummary.vue'
 import CheckStatus from '@/views/reconciliations/CheckStatus.vue'
-import { allocationTotals, methods, money, payerName, statusText } from './receipt'
+import { actualPayer, allocationTotals, methods, money, payerName, statusText } from './receipt'
 
 const router = useRouter()
 const kit = useKitStore()

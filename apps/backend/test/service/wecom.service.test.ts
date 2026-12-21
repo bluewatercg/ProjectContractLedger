@@ -169,3 +169,30 @@ it('reports actual receipts and open invoices separately from the renewal amount
     await db.destroy();
   }
 });
+
+it('distinguishes uninvoiced amounts from invoice debt and omits blank subscription subjects', async () => {
+  const wecom = new WecomService();
+  const items: ReminderItem[] = [
+    { id: 1, type: 'contract_fulfillment', category: 'fulfillment', targetId: 1, targetType: 'contract', priority: 'low',
+      title: '合同即将到期', description: '维护', contractNumber: 'CT-1', contractTitle: '维护', customerName: '甲公司',
+      amount: 1200, dueDate: '2027-01-01', progress: { receivedCount: 1, receivedCents: 108000, invoicedCents: 108000,
+        outstandingInvoiceCount: 0, outstandingCents: 0, uninvoicedPlanCount: 0, uninvoicedPlanCents: 0 } },
+    { id: 2, type: 'subscription', category: 'subscription', targetId: 2, targetType: 'subscription', priority: 'low',
+      title: '订阅续费', description: '年度认证' },
+  ];
+  const source = {
+    getAllReminders: async () => ({ items }),
+    getDueSubscriptionsForPush: async () => [{ id: 2, name: '年度认证', type: { name: '认证' }, subject: '  ',
+      current_expiry_date: '2027-01-01', daysUntilExpiry: 2, owner_name: '甲' }],
+    markSubscriptionsPushed: jest.fn(),
+  };
+  const messages: string[] = [];
+  Object.assign(wecom, {
+    app: { getApplicationContext: () => ({ getAsync: async () => source }) },
+    wecomConfig: { enabled: true, webhookUrl: 'http://127.0.0.1', sections: [{ key: 'tasks', enabled: true }, { key: 'subscriptions', enabled: true }] },
+    pushToWeCom: async (text: string) => { messages.push(text); },
+  });
+  await wecom.triggerPush(1);
+  expect(messages[0]).toContain('CT-1 · 维护 | 甲公司 | 合同总额 ¥1,200.00 | 实际到账1笔（¥1,080.00），发票待收0张（¥0.00），待开票 ¥120.00');
+  expect(messages[0]).toContain('年度认证** | 认证 | 到期日：2027-01-01');
+});

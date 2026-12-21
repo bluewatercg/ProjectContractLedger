@@ -69,7 +69,7 @@
             <template #default="{ row }"><router-link :to="`/payments/${row.id}`">PAY-{{ row.id }}</router-link><small>{{ dateText(row.payment_date) }}</small></template>
           </el-table-column>
           <el-table-column label="付款方 / 流水号" min-width="170">
-            <template #default="{ row }">{{ row.payer_name || '—' }}<small>{{ row.reference_number || '—' }}</small></template>
+            <template #default="{ row }">{{ checkParty(row) }}<small>{{ row.reference_number || methods[row.payment_method] }}</small></template>
           </el-table-column>
           <el-table-column label="到账金额（元）" min-width="134" align="right"><template #default="{ row }"><b>{{ money(row.amount) }}</b></template></el-table-column>
           <el-table-column :label="selecting ? '关联发票 / 合同' : '关联业务'" min-width="130">
@@ -130,7 +130,7 @@ import { reconciliationApi, type CheckLink, type CheckPage, type CheckRow, type 
 import type { Reconciliation } from '@/api/types'
 import { useKitStore } from '@/stores/kit'
 import { cents, methods, money } from '../payments/receipt'
-import { approvalText, canCorrect, canSubmit, dateText, legacyApproval, legacyStatus, outstanding, selectedTotal } from './checks'
+import { approvalText, canCorrect, canSubmit, checkParty, dateText, legacyApproval, legacyStatus, outstanding, selectedTotal } from './checks'
 import CheckDialog from './CheckDialog.vue'
 import CheckStatus from './CheckStatus.vue'
 

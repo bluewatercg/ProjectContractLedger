@@ -5,7 +5,8 @@
       <div class="line"><b>核对单 #{{ first.check_id }}</b><el-tag>{{ self ? '本人审批' : '指定审批人' }}</el-tag></div>
       <section class="summary">
         <div class="line">收款编号 <b>PAY-{{ first.id }}</b></div>
-        <div class="line">实际付款方 <b>{{ first.payer_name || '—' }}</b></div>
+        <div class="line">实际付款方 <b>{{ first.payer_name || '未登记' }}</b></div>
+        <div v-if="first.links.length" class="line">合同客户 <b>{{ contractCustomers(first) || '未登记' }}</b></div>
         <div class="line">本笔金额 <strong>{{ money(first.amount) }}</strong></div>
         <div class="line">到账日 / 流水号 <b>{{ dateText(first.payment_date) }} / {{ first.reference_number || '—' }}</b></div>
         <div class="line">提交人 <b>{{ first.submitter || '—' }}</b></div>
@@ -20,7 +21,7 @@
     </template>
     <template v-else>
       <div class="line"><b>{{ invoice ? invoice.invoice_number : `已选 ${rows.length} 笔收款` }}</b>
-        <span>{{ rows.length === 1 ? first.payer_name : '逐笔记录核对结果' }}</span>
+        <span>{{ rows.length === 1 ? checkParty(first) : '逐笔记录核对结果' }}</span>
       </div>
       <section class="summary amounts">
         <template v-if="invoice">
@@ -34,7 +35,9 @@
           <template #default="{ row }"><el-icon v-if="!row.selected" aria-label="本次不核对"><Lock /></el-icon>
             <el-checkbox v-else :model-value="true" disabled aria-label="已选" /></template>
         </el-table-column>
-        <el-table-column label="收款编号" min-width="98"><template #default="{ row }">PAY-{{ row.id }}</template></el-table-column>
+        <el-table-column label="收款编号" min-width="98">
+          <template #default="{ row }">PAY-{{ row.id }}<div v-if="rows.length > 1 && row.selected">{{ checkParty(row) }}</div></template>
+        </el-table-column>
         <el-table-column label="到账日" width="105"><template #default="{ row }">{{ dateText(row.payment_date) }}</template></el-table-column>
         <el-table-column label="流水号" min-width="120"><template #default="{ row }">{{ row.reference_number || '—' }}</template></el-table-column>
         <el-table-column label="金额（元）" align="right" min-width="120"><template #default="{ row }">{{ money(row.amount) }}</template></el-table-column>
@@ -63,7 +66,7 @@ import { reconciliationApi, type CheckPage, type CheckRow } from '@/api/reconcil
 import { useAuthStore } from '@/stores/auth'
 import { useKitStore } from '@/stores/kit'
 import { cents, money } from '../payments/receipt'
-import { dateText, selectedTotal } from './checks'
+import { checkParty, contractCustomers, dateText, selectedTotal } from './checks'
 import CheckStatus from './CheckStatus.vue'
 
 const props = defineProps<{ rows: CheckRow[]; settings: CheckPage }>()

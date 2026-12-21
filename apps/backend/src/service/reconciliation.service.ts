@@ -227,7 +227,7 @@ export class ReconciliationService {
     const rows = await this.dataSource.query(
       `SELECT payment.id, payment.payment_date, payment.amount, payment.payment_method,
         payment.check_status, payment.revision, payment.reference_number, payment.notes,
-        COALESCE(NULLIF(payment.payer_name,''),payer.name) AS payer_name,
+        COALESCE(NULLIF(TRIM(payment.payer_name),''),NULLIF(TRIM(payer.name),'')) AS payer_name,
         h.id AS check_id, h.submitted_by, h.reviewed_by, h.notes AS check_notes, h.review_notes,
         (SELECT COALESCE(NULLIF(s.full_name,''), s.username) FROM users s WHERE s.id=h.submitted_by) AS submitter,
         (SELECT COALESCE(NULLIF(r.full_name,''), r.username) FROM users r WHERE r.id=h.reviewed_by) AS reviewer
@@ -241,13 +241,16 @@ export class ReconciliationService {
   private async withAllocations(kitId: number, rows: Payment[]) {
     if (!rows.length) return [];
     const links = await this.dataSource.query(
-      `SELECT a.payment_id, c.id AS contract_id, c.contract_number, c.title, i.id AS invoice_id,
+      `SELECT a.payment_id, c.id AS contract_id, c.contract_number, c.title,
+          NULLIF(TRIM(customer.name),'') AS customer_name, i.id AS invoice_id,
           i.invoice_number, i.total_amount, i.bad_debt_amount, SUM(a.amount) AS amount
        FROM payment_allocations a
        JOIN contracts c ON c.id=a.contract_id AND c.kit_id=a.kit_id
+       LEFT JOIN customers customer ON customer.id=c.customer_id AND customer.kit_id=c.kit_id
        LEFT JOIN invoices i ON i.id=a.invoice_id AND i.kit_id=a.kit_id AND i.contract_id=c.id AND i.status<>'cancelled'
        WHERE a.kit_id=? AND a.payment_id IN (${rows.map(() => '?').join(',')})
-       GROUP BY a.payment_id, c.id, c.contract_number, c.title, i.id, i.invoice_number, i.total_amount, i.bad_debt_amount`,
+       GROUP BY a.payment_id, c.id, c.contract_number, c.title, customer.name, i.id, i.invoice_number, i.total_amount, i.bad_debt_amount
+       ORDER BY a.payment_id, c.id, i.id`,
       [kitId, ...rows.map(row => row.id)]
     );
     const invoiceIds = new Set<number>();

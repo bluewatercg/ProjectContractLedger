@@ -1,7 +1,7 @@
 import { it } from 'node:test'
 import { deepStrictEqual, strictEqual, throws } from 'node:assert'
 import type { Payment } from '@/api/types'
-import { allocationOptions, allocationTotals, preparePayment, linkTarget, receiptFields, validatePlan } from './receipt.ts'
+import { allocationOptions, allocationTotals, preparePayment, linkTarget, receiptFields, validatePlan, actualPayer, payerName } from './receipt.ts'
 
 const original: Payment = {
   id: 12, amount: 10, payment_date: '2026-10-01 12:23:00', payment_method: 'cash',
@@ -10,6 +10,18 @@ const original: Payment = {
 }
 const fields = receiptFields(original)
 const row = { contract_id: 4, amount: 0.1 }
+
+it('labels legacy contract customers without inferring a payer from the first allocation', () => {
+  const allocations = ['甲公司', '甲公司', '乙公司'].map((name, i) => ({
+    contract_id: i + 1, amount: 1, contract: { customer_id: i + 1, customer: { name } }
+  })) as Payment['allocations']
+  const legacy = { ...original, payer_customer_id: null, allocations }
+  strictEqual(actualPayer(legacy), undefined)
+  strictEqual(payerName(legacy), '合同客户：甲公司、乙公司')
+  strictEqual(payerName({ ...legacy, payer_customer_id: 3 }), '乙公司')
+  strictEqual(payerName({ ...legacy, payer_name: ' 代付单位 ' }), '代付单位')
+  strictEqual(payerName({ ...legacy, allocations: [] }), '付款方未登记')
+})
 
 it('registers a manual payer without creating a contract, invoice or customer', () => {
   const dto = preparePayment({ ...fields, payer_customer_id: null, payer_name: ' 甲 ' }, [], '2026-11-11')

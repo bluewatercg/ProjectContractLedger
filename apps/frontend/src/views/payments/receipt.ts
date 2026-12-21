@@ -13,12 +13,26 @@ export const cents = (amount: number) => Math.round(amount * 100)
 const validAmount = (amount: number) => Number.isFinite(amount) && amount > 0 && amount < 1e13 && cents(amount) / 100 === amount
 export const protectedReceipt = (payment: Payment) => ['approved', 'exempt', 'pending'].includes(payment.check_status)
 
+export function actualPayer(payment: Payment) {
+  const name = payment.payer_name?.trim() || payment.payer_customer?.name?.trim() || payment.payerCustomer?.name?.trim()
+  if (name) return name
+  const id = payment.payer_customer_id
+  if (!id) return undefined
+  const contract = payment.allocations?.find(row => row.contract?.customer_id === id)?.contract || payment.invoice?.contract
+  if (contract?.customer_id === id && contract.customer?.name) return contract.customer.name
+  return `客户 #${id}`
+}
+
 export function payerName(payment: Payment) {
-  const payer = payment.payer_customer || payment.payerCustomer
-  if (payment.payer_name || payer?.name) return payment.payer_name || payer?.name
-  const contract = payment.allocations?.[0]?.contract || payment.invoice?.contract
-  if (payment.payer_customer_id && payment.payer_customer_id !== contract?.customer_id) return `客户 #${payment.payer_customer_id}`
-  return contract?.customer?.name || '未填写'
+  const payer = actualPayer(payment)
+  if (payer) return payer
+  const customers = new Set<string>()
+  for (const row of payment.allocations || []) {
+    const name = row.contract?.customer?.name?.trim()
+    if (name) customers.add(name)
+  }
+  const names = customers.size ? [...customers].join('、') : payment.invoice?.contract?.customer?.name?.trim()
+  return names ? `合同客户：${names}` : '付款方未登记'
 }
 
 export function allocationTotals(amount: number, rows: PaymentAllocation[]) {

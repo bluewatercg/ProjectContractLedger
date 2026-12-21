@@ -118,12 +118,14 @@ async function setup(page, login = true) {
     if (route === '/reconciliations/stats/summary') return ok({ total: 4, checked: 1, pending: 1, unchecked: 2, thisYear: 4 });
     if (route === '/reconciliations/checks/list') {
       const rows = ['unchecked', 'rejected', 'pending', 'approved'].map((check_status, index) => ({
-        ...receipt(119 - index, 201), check_status, revision: 1 + index, payer_name: customer.name,
+        ...receipt(119 - index, 201), check_status, revision: 1 + index, payer_name: index ? customer.name : null,
         check_id: index || null, submitted_by: 1, submitter: '隔离验证用户', review_notes: index === 1 ? '补充回单' : null,
-        amount: index ? 100 : 26000, links: index ? [] : [{ contract_id: 101, contract_number: 'CT-101',
+        amount: index ? 100 : 26000, links: index ? [] : [{ contract_id: 101, contract_number: 'CT-101', title: '运维协议', customer_name: customer.name,
           invoice_id: 201, invoice_number: 'INV-201', total_amount: 86000, amount: 26000, checked: 60000, received: 86000,
           receipts: [{ ...receipt(102, 201), amount: 60000, check_status: 'approved' }, { ...receipt(119, 201), amount: 26000, check_status }] }],
       }));
+      rows[2].payer_name = '代付单位乙';
+      rows[2].links = [{ contract_id: 101, contract_number: 'CT-101', title: '运维协议', customer_name: customer.name, invoice_id: null, amount: 100 }];
       const id = Number(url.searchParams.get('paymentId'));
       const selected = id ? rows.filter(r => r.id === id) : url.searchParams.get('status') === 'unchecked' ? rows.slice(0, 2) : rows;
       return ok({ ...pageOf(selected, url), requiresApproval: true, canApprove: true, approvers: ['隔离验证用户', '复核人'] });
@@ -321,7 +323,7 @@ async function finance(page) {
       assert.equal(new URL(page.url()).searchParams.get('invoiceId'), '201');
     }
   }
-  for (const [id, payer] of [[301, '实际付款方乙'], [302, '合同客户甲'], [303, '合同客户甲'], [304, '客户 #22']]) {
+  for (const [id, payer] of [[301, '实际付款方乙'], [302, '合同客户甲'], [303, '未登记'], [304, '客户 #22']]) {
     await go(page, `/payments/${id}`, '.el-descriptions');
     await textHas(page, '合同客户甲', '.sheet .el-table__body');
     assert.equal(await description(page, '实际付款方'), payer);
@@ -344,16 +346,26 @@ async function reconciliations(page) {
   const dialog = '[role="dialog"][aria-label="核对收款"] .el-dialog';
   const review = '[role="dialog"][aria-label="审批对账"] .el-dialog';
   await go(page, '/reconciliations', '.el-table__body tr');
+  await textHas(page, '合同客户：合同客户甲', '.checks .el-table__body tr:first-child');
+  await button(page, '查看', '.checks .el-table__body tr:first-child');
+  await textHas(page, '实际付款方未登记', '.detail dl');
+  await textHas(page, '合同客户合同客户甲', '.detail dl');
+  await textHas(page, '运维协议', '.detail .el-table__body');
+  assert.equal(new URL(page.url()).pathname, '/reconciliations/119');
+  await button(page, '返回', '.detail .page-header');
+  await textHas(page, '代付单位乙', '.checks .el-table__body');
   const stale = s.hold('GET', list, { body: ok({ items: [], total: 0, approvers: [] }) });
   await button(page, '查询'); await stale.started;
   await button(page, '待核对收款', '.page-header');
   await textHas(page, '已收齐 · 尾款');
   stale.release(); await stale.finished;
+  await gone(page, '.checks .el-loading-mask');
   assert.equal(await page.$eval('.page-header button.el-button--primary', el => el.disabled), true);
   await page.click('.el-table__body tr:first-child .el-checkbox');
   await textHas(page, '60,000.00', '.progress');
   await button(page, '核对所选');
   await textHas(page, 'PAY-102', dialog);
+  await textHas(page, '合同客户：合同客户甲', dialog);
   await textHas(page, '26,000.00', dialog);
   await button(page, '取消', dialog); await gone(page, dialog);
   await button(page, '重提', '.el-table__body tr:nth-child(2)');
@@ -370,8 +382,10 @@ async function reconciliations(page) {
   await textHas(page, '核对历史意见');
   await button(page, '审批', '.page-header');
   await textHas(page, '本人审批', review);
+  await textHas(page, '代付单位乙', review);
+  await textHas(page, '合同客户甲', review);
   await page.click(`${review} .el-radio:last-child`);
-  await fill(page, `${review} .el-input input`, '补充凭据');
+  await fill(page, `${review} textarea`, '补充凭据');
   await button(page, '确认审批', review); await gone(page, review);
   assert.deepEqual(s.requests.find(r => r.route === '/reconciliations/checks/117/review').body,
     { revision: 3, approved: false, notes: '补充凭据' });

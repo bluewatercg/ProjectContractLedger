@@ -6,6 +6,21 @@ import { cents } from '../payments/receipt'
 export const dateText = (date?: string | null, time = false) =>
   date ? dayjs(date).format(time ? 'YYYY-MM-DD HH:mm:ss' : 'YYYY-MM-DD') : '—'
 
+export function contractCustomers(row: CheckRow) {
+  const names = new Set<string>()
+  for (const link of row.links) {
+    if (link.customer_name) names.add(link.customer_name)
+  }
+  return [...names].join('、')
+}
+
+export function checkParty(row: CheckRow) {
+  const customers = contractCustomers(row)
+  if (!row.payer_name) return customers ? `合同客户：${customers}` : '付款方未登记'
+  return customers && customers !== row.payer_name
+    ? `付款方：${row.payer_name} · 合同客户：${customers}` : row.payer_name
+}
+
 export const legacyStatus: Record<Reconciliation['status'], string> = {
   matched: '已匹配', unmatched: '未匹配', underpaid: '少付', overpaid: '多付', partial: '部分匹配',
 }
