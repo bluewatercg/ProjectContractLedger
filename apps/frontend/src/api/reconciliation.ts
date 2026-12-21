@@ -21,6 +21,7 @@ export interface CheckLink {
   contract_id: number
   contract_number: string
   title: string
+  business_category_name: string | null
   customer_name: string | null
   invoice_id: number | null
   invoice_number: string | null

@@ -72,7 +72,7 @@
             <template #default="{ row }">{{ checkParty(row) }}<small>{{ row.reference_number || methods[row.payment_method] }}</small></template>
           </el-table-column>
           <el-table-column label="到账金额（元）" min-width="134" align="right"><template #default="{ row }"><b>{{ money(row.amount) }}</b></template></el-table-column>
-          <el-table-column :label="selecting ? '关联发票 / 合同' : '关联业务'" min-width="130">
+          <el-table-column :label="selecting ? '关联发票 / 合同' : '关联业务'" min-width="192">
             <template #default="{ row }">
               {{ selecting ? invoices(row) : contracts(row) }}<small>{{ selecting ? contracts(row) : invoices(row) }}</small>
             </template>
@@ -165,8 +165,11 @@ const selectedInvoices = computed(() => {
   return [...grouped.values()]
 })
 function contracts(row: CheckRow) {
-  const ids = new Set(row.links.map(link => link.contract_id))
-  return ids.size > 1 ? `${ids.size} 份合同` : row.links[0]?.contract_number || '未关联'
+  const labels = new Map<number, string>()
+  for (const link of row.links) {
+    labels.set(link.contract_id, `${link.title} · ${link.business_category_name || '未分类'}`)
+  }
+  return [...labels.values()].join('；') || '未关联'
 }
 function invoices(row: CheckRow) {
   const links = row.links.filter(link => link.invoice_id)

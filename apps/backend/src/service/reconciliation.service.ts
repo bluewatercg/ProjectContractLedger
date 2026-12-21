@@ -242,14 +242,16 @@ export class ReconciliationService {
     if (!rows.length) return [];
     const links = await this.dataSource.query(
       `SELECT a.payment_id, c.id AS contract_id, c.contract_number, c.title,
+          NULLIF(TRIM(b.name),'') AS business_category_name,
           NULLIF(TRIM(customer.name),'') AS customer_name, i.id AS invoice_id,
           i.invoice_number, i.total_amount, i.bad_debt_amount, SUM(a.amount) AS amount
        FROM payment_allocations a
        JOIN contracts c ON c.id=a.contract_id AND c.kit_id=a.kit_id
        LEFT JOIN customers customer ON customer.id=c.customer_id AND customer.kit_id=c.kit_id
+       LEFT JOIN business_categories b ON b.id=c.business_category_id AND b.kit_id=c.kit_id
        LEFT JOIN invoices i ON i.id=a.invoice_id AND i.kit_id=a.kit_id AND i.contract_id=c.id AND i.status<>'cancelled'
        WHERE a.kit_id=? AND a.payment_id IN (${rows.map(() => '?').join(',')})
-       GROUP BY a.payment_id, c.id, c.contract_number, c.title, customer.name, i.id, i.invoice_number, i.total_amount, i.bad_debt_amount
+       GROUP BY a.payment_id, c.id, c.contract_number, c.title, b.name, customer.name, i.id, i.invoice_number, i.total_amount, i.bad_debt_amount
        ORDER BY a.payment_id, c.id, i.id`,
       [kitId, ...rows.map(row => row.id)]
     );

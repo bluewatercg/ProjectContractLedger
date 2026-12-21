@@ -120,12 +120,12 @@ async function setup(page, login = true) {
       const rows = ['unchecked', 'rejected', 'pending', 'approved'].map((check_status, index) => ({
         ...receipt(119 - index, 201), check_status, revision: 1 + index, payer_name: index ? customer.name : null,
         check_id: index || null, submitted_by: 1, submitter: '隔离验证用户', review_notes: index === 1 ? '补充回单' : null,
-        amount: index ? 100 : 26000, links: index ? [] : [{ contract_id: 101, contract_number: 'CT-101', title: '运维协议', customer_name: customer.name,
+        amount: index ? 100 : 26000, links: index ? [] : [{ contract_id: 101, contract_number: 'CT-101', title: '运维协议', business_category_name: '技术服务', customer_name: customer.name,
           invoice_id: 201, invoice_number: 'INV-201', total_amount: 86000, amount: 26000, checked: 60000, received: 86000,
           receipts: [{ ...receipt(102, 201), amount: 60000, check_status: 'approved' }, { ...receipt(119, 201), amount: 26000, check_status }] }],
       }));
       rows[2].payer_name = '代付单位乙';
-      rows[2].links = [{ contract_id: 101, contract_number: 'CT-101', title: '运维协议', customer_name: customer.name, invoice_id: null, amount: 100 }];
+      rows[2].links = [{ contract_id: 101, contract_number: 'CT-101', title: '运维协议', business_category_name: null, customer_name: customer.name, invoice_id: null, amount: 100 }];
       const id = Number(url.searchParams.get('paymentId'));
       const selected = id ? rows.filter(r => r.id === id) : url.searchParams.get('status') === 'unchecked' ? rows.slice(0, 2) : rows;
       return ok({ ...pageOf(selected, url), requiresApproval: true, canApprove: true, approvers: ['隔离验证用户', '复核人'] });
@@ -347,6 +347,10 @@ async function reconciliations(page) {
   const review = '[role="dialog"][aria-label="审批对账"] .el-dialog';
   await go(page, '/reconciliations', '.el-table__body tr');
   await textHas(page, '合同客户：合同客户甲', '.checks .el-table__body tr:first-child');
+  const firstReceipt = await page.$eval('.checks .el-table__body tr:first-child', el => el.innerText);
+  assert(firstReceipt.includes('运维协议 · 技术服务') && firstReceipt.includes('INV-201'));
+  assert(!firstReceipt.includes('CT-101'));
+  await textHas(page, '运维协议 · 未分类', '.checks .el-table__body tr:nth-child(3)');
   await button(page, '查看', '.checks .el-table__body tr:first-child');
   await textHas(page, '实际付款方未登记', '.detail dl');
   await textHas(page, '合同客户合同客户甲', '.detail dl');

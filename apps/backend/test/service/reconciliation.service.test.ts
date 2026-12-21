@@ -21,12 +21,14 @@ beforeAll(async () => {
   await db.query(`CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, full_name TEXT, status TEXT)`);
   await db.query(`CREATE TABLE invoices (id INTEGER PRIMARY KEY, kit_id INTEGER, status TEXT, contract_id INTEGER DEFAULT 10,
     invoice_number TEXT DEFAULT 'INV-11', total_amount NUMERIC DEFAULT 86000, bad_debt_amount NUMERIC DEFAULT 0)`);
-  await db.query(`CREATE TABLE contracts (id INTEGER PRIMARY KEY, kit_id INTEGER, title TEXT, contract_number TEXT, customer_id INTEGER)`);
+  await db.query(`CREATE TABLE business_categories (id INTEGER PRIMARY KEY, kit_id INTEGER, name TEXT)`);
+  await db.query(`CREATE TABLE contracts (id INTEGER PRIMARY KEY, kit_id INTEGER, title TEXT, contract_number TEXT, customer_id INTEGER, business_category_id INTEGER)`);
   await db.query(`CREATE TABLE customers (id INTEGER PRIMARY KEY, kit_id INTEGER, name TEXT)`);
   await db.query(`CREATE TABLE payment_allocations (payment_id INTEGER, kit_id INTEGER, contract_id INTEGER, invoice_id INTEGER, amount NUMERIC)`);
   await db.query(`CREATE TABLE invoice_receipts (id INTEGER, kit_id INTEGER, invoice_id INTEGER, amount NUMERIC,
     check_status TEXT, payment_date TEXT, reference_number TEXT, status TEXT)`);
-  await db.query(`INSERT INTO contracts VALUES (10,1,'维护','CT-10',100)`);
+  await db.query(`INSERT INTO business_categories VALUES (20,1,'技术服务'),(21,2,'其他套账分类')`);
+  await db.query(`INSERT INTO contracts VALUES (10,1,'维护','CT-10',100,20)`);
   await db.query(`INSERT INTO customers VALUES (100,1,'甲公司')`);
   await db.query(`INSERT INTO payment_allocations VALUES (1,1,10,11,26000)`);
   await db.query(`INSERT INTO invoice_receipts VALUES
@@ -68,7 +70,8 @@ it('shows an outstanding final check on a paid invoice without counting earlier 
   expect(list.items).toMatchObject([
     { id: 2, amount: 130.25, links: [] },
     { id: 1, amount: 26000, payer_name: null, links: [
-      { customer_name: '甲公司', contract_number: 'CT-10', title: '维护', invoice_number: 'INV-11', received: 86000, checked: 60000 },
+      { customer_name: '甲公司', contract_number: 'CT-10', title: '维护', business_category_name: '技术服务',
+        invoice_number: 'INV-11', received: 86000, checked: 60000 },
     ] },
   ]);
   await service.submitChecks(1, 1, { items: [item(1)] });
@@ -82,15 +85,15 @@ it('keeps the payer separate from each allocated customer and excludes other kit
   await db.query('SAVEPOINT parties');
   try {
     await db.query(`INSERT INTO customers VALUES (101,1,'乙公司'),(102,2,'外套账客户')`);
-    await db.query(`INSERT INTO contracts VALUES (11,1,'服务','CT-11',101),(12,1,'历史合同','CT-12',102)`);
+    await db.query(`INSERT INTO contracts VALUES (11,1,'服务','CT-11',101,NULL),(12,1,'历史合同','CT-12',102,21)`);
     await db.query(`INSERT INTO payment_allocations VALUES (2,1,10,NULL,10),(2,1,11,NULL,20),
       (2,1,11,NULL,30),(2,1,12,NULL,70.25),(2,2,10,NULL,99)`);
     await db.query(`UPDATE payments SET payer_name='  ', payer_customer_id=100 WHERE id=2`);
     const detail = await service.listChecks(1, 3, { paymentId: 2, keyword: '乙公司' });
     expect(detail).toMatchObject({ total: 1, items: [{ id: 2, amount: 130.25, payer_name: '甲公司', links: [
-      { contract_number: 'CT-10', customer_name: '甲公司', amount: 10 },
-      { contract_number: 'CT-11', customer_name: '乙公司', amount: 50 },
-      { contract_number: 'CT-12', customer_name: null, amount: 70.25 },
+      { contract_number: 'CT-10', customer_name: '甲公司', business_category_name: '技术服务', amount: 10 },
+      { contract_number: 'CT-11', customer_name: '乙公司', business_category_name: null, amount: 50 },
+      { contract_number: 'CT-12', customer_name: null, business_category_name: null, amount: 70.25 },
     ] }] });
     await db.query(`UPDATE payments SET payer_name='代付单位', payer_customer_id=NULL WHERE id=2`);
     expect((await service.listChecks(1, 3, { paymentId: 2 })).items[0].payer_name).toBe('代付单位');
