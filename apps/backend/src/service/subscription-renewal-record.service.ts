@@ -1,6 +1,6 @@
 import { Provide } from '@midwayjs/core';
 import { InjectEntityModel } from '@midwayjs/typeorm';
-import { Repository } from 'typeorm';
+import { IsNull, Repository } from 'typeorm';
 import { SubscriptionRenewalRecord } from '../entity/subscription-renewal-record.entity';
 import { SubscriptionRecord } from '../entity/subscription-record.entity';
 import { businessDay, dateOnly, extendExpiry, period, reminder, RenewalInput } from './subscription-schedule';
@@ -79,8 +79,28 @@ export class SubscriptionRenewalRecordService {
     if (dto.fee !== undefined) fields.fee = dto.fee;
     if (dto.renewal_method !== undefined) fields.renewal_method = dto.renewal_method;
     if (dto.remarks !== undefined) fields.remarks = dto.remarks;
+    const hasPrevious = dto.previous_expiry_date !== undefined;
+    const hasNew = dto.new_expiry_date !== undefined;
+    if (hasPrevious || hasNew) {
+      if (!dto.previous_expiry_date || !dto.new_expiry_date) throw new Error('原到期日和新到期日必须同时填写');
+      const previous = dateOnly(dto.previous_expiry_date);
+      const next = dateOnly(dto.new_expiry_date);
+      if (next <= previous) throw new Error('新到期日必须晚于原到期日');
+      if (record.previous_expiry_date && dateOnly(record.previous_expiry_date) !== previous ||
+          record.new_expiry_date && dateOnly(record.new_expiry_date) !== next) {
+        throw new Error('已记录的到期日不能覆盖');
+      }
+      fields.previous_expiry_date = previous;
+      fields.new_expiry_date = next;
+    }
     if (Object.keys(fields).length) {
-      await this.renewalRecordRepository.update({ id: recordId, kit_id: kitId }, fields);
+      const result = await this.renewalRecordRepository.update({
+        id: recordId,
+        kit_id: kitId,
+        previous_expiry_date: record.previous_expiry_date == null ? IsNull() : dateOnly(record.previous_expiry_date),
+        new_expiry_date: record.new_expiry_date == null ? IsNull() : dateOnly(record.new_expiry_date),
+      }, fields);
+      if (result.affected !== 1) throw new Error('续费记录已变更，请刷新后重试');
     }
     return this.getRenewalRecord(recordId, kitId);
   }

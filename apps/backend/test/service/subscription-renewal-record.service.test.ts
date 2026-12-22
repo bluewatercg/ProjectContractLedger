@@ -20,6 +20,63 @@ const setup = (expiry = '2024-01-31') => {
   return { service, manager, records, subscription };
 };
 
+it('backfills missing expiry snapshots without changing the subscription', async () => {
+  const service = new SubscriptionRenewalRecordService();
+  const record = {
+    id: 11, subscription_id: 3, kit_id: 1, renewal_date: '2026-08-23', next_reminder_date: null,
+    previous_expiry_date: null, new_expiry_date: null, renewal_period_value: null, renewal_period_unit: null,
+    remind_days_after: 0, remind_days_before: 0, reminder_mode: 'daily', fee: null, renewal_method: null,
+    status: 'completed', remarks: null, operated_by: null, created_at: new Date(), updated_at: new Date(), operator: null,
+  } as any;
+  const updated = { ...record, previous_expiry_date: '2026-08-23', new_expiry_date: '2026-09-23' };
+  const repository = {
+    findOne: jest.fn().mockResolvedValueOnce(record).mockResolvedValue(updated),
+    update: jest.fn().mockResolvedValue({ affected: 1 }),
+  };
+  service.renewalRecordRepository = repository as any;
+  const result = await service.updateRenewalRecord(11, {
+    previous_expiry_date: '2026-08-23', new_expiry_date: '2026-09-23',
+  }, 1);
+  const condition = repository.update.mock.calls[0][0];
+  expect(condition).toMatchObject({ id: 11, kit_id: 1 });
+  expect(condition.previous_expiry_date).toBeDefined();
+  expect(condition.new_expiry_date).toBeDefined();
+  expect(result).toMatchObject({ previous_expiry_date: '2026-08-23', new_expiry_date: '2026-09-23' });
+  await expect(service.updateRenewalRecord(11, { previous_expiry_date: '2026-08-23' }, 1))
+    .rejects.toThrow('原到期日和新到期日必须同时填写');
+});
+it('does not overwrite a renewal date changed concurrently or replace a recorded snapshot', async () => {
+  const row = {
+    id: 11, subscription_id: 3, kit_id: 1, renewal_date: '2026-08-23', next_reminder_date: null,
+    previous_expiry_date: null, new_expiry_date: null, renewal_period_value: null, renewal_period_unit: null,
+    remind_days_after: 0, remind_days_before: 0, reminder_mode: 'daily', fee: null, renewal_method: null,
+    status: 'completed', remarks: null, operated_by: null, created_at: new Date(), updated_at: new Date(), operator: null,
+  } as any;
+  const concurrent = new SubscriptionRenewalRecordService();
+  const concurrentRepo = {
+    findOne: jest.fn().mockResolvedValue(row),
+    update: jest.fn().mockResolvedValue({ affected: 0 }),
+  };
+  concurrent.renewalRecordRepository = concurrentRepo as any;
+  await expect(concurrent.updateRenewalRecord(11, {
+    previous_expiry_date: '2026-08-23', new_expiry_date: '2026-09-23',
+  }, 1)).rejects.toThrow('续费记录已变更，请刷新后重试');
+  expect(concurrentRepo.update.mock.calls[0][0]).toMatchObject({ id: 11, kit_id: 1 });
+  expect(concurrentRepo.update.mock.calls[0][0].previous_expiry_date).toBeDefined();
+  expect(concurrentRepo.update.mock.calls[0][0].new_expiry_date).toBeDefined();
+
+  const recorded = new SubscriptionRenewalRecordService();
+  const recordedRepo = {
+    findOne: jest.fn().mockResolvedValue({ ...row, previous_expiry_date: '2026-08-23' }),
+    update: jest.fn(),
+  };
+  recorded.renewalRecordRepository = recordedRepo as any;
+  await expect(recorded.updateRenewalRecord(11, {
+    previous_expiry_date: '2026-07-23', new_expiry_date: '2026-08-23',
+  }, 1)).rejects.toThrow('已记录的到期日不能覆盖');
+  expect(recordedRepo.update).not.toHaveBeenCalled();
+});
+
 describe('SubscriptionRenewalRecordService.createRenewalRecord', () => {
   it('locks within the kit, closes old active rows without removing attachments and rolls from expiry', async () => {
     const { service, manager, records } = setup();
