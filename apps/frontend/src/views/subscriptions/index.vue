@@ -128,7 +128,7 @@
         <el-form-item label="服务商">
           <el-input v-model="form.provider" placeholder="请输入服务商" />
         </el-form-item>
-        <ScheduleFields :form="form" />
+        <ScheduleFields :form="form" :start="isEditing ? undefined : form.start_date" />
         <el-form-item label="续费入口">
           <el-input v-model="form.renewal_url" placeholder="续费网址或办理方式" />
         </el-form-item>

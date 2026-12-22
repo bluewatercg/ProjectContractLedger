@@ -3,7 +3,7 @@ import { InjectEntityModel } from '@midwayjs/typeorm';
 import { IsNull, Repository } from 'typeorm';
 import { SubscriptionRenewalRecord } from '../entity/subscription-renewal-record.entity';
 import { SubscriptionRecord } from '../entity/subscription-record.entity';
-import { businessDay, dateOnly, extendExpiry, period, reminder, RenewalInput } from './subscription-schedule';
+import { businessDay, dateOnly, period, reminder, subscriptionExpiry, RenewalInput } from './subscription-schedule';
 import type { SubscriptionRenewalRecordResponse } from '../interface';
 
 type RenewalResponse = Omit<SubscriptionRenewalRecordResponse, 'reminder_mode'> & Pick<SubscriptionRenewalRecord,
@@ -47,7 +47,7 @@ export class SubscriptionRenewalRecordService {
       }
       const cycle = period({ renewal_period_value: dto.renewal_period_value, renewal_period_unit: dto.renewal_period_unit }, sub);
       const expiry = dto.new_expiry_date !== undefined ? dateOnly(dto.new_expiry_date)
-        : extendExpiry(previous, cycle.renewal_period_value, cycle.renewal_period_unit);
+        : subscriptionExpiry(sub.start_date, cycle.renewal_period_value, cycle.renewal_period_unit, previous);
       if (expiry <= previous) throw new Error('新到期日必须晚于原到期日');
       const schedule = reminder(expiry, {
         reminder_mode: dto.reminder_mode, remind_days_before: dto.remind_days_before,

@@ -44,16 +44,29 @@ export function period(input: SubscriptionUpdate, current?: SubscriptionRecord) 
   return { renewal_period_value: value, renewal_period_unit: unit };
 }
 
-export function extendExpiry(previous: string, value: number, unit: Unit) {
+export function extendExpiry(previous: string, value: number, unit: Unit, anchorDay = 0) {
   const date = new Date(dateOnly(previous));
   const day = date.getUTCDate();
   if (unit === 'day') {
     date.setUTCDate(day + value);
   } else {
-    date.setUTCMonth(date.getUTCMonth() + value * (unit === 'year' ? 12 : 1) + 1, 0);
-    date.setUTCDate(Math.min(day, date.getUTCDate()));
+    const month = date.getUTCMonth();
+    const clipped = anchorDay > day && day === new Date(Date.UTC(date.getUTCFullYear(), month + 1, 0)).getUTCDate();
+    date.setUTCMonth(month + value * (unit === 'year' ? 12 : 1) + 1, 0);
+    date.setUTCDate(Math.min(clipped ? anchorDay : day, date.getUTCDate()));
   }
   return dayText(date);
+}
+
+export function subscriptionExpiry(start: string | null | undefined, value: number, unit: Unit, previous?: string) {
+  if (!start) {
+    if (!previous) throw new Error('请填写订阅起始日期或当前到期日');
+    return extendExpiry(previous, value, unit);
+  }
+  const anchor = dateOnly(start);
+  const from = previous ? extendExpiry(previous, 1, 'day') : anchor;
+  const nextStart = extendExpiry(from, value, unit, Number(anchor.slice(-2)));
+  return extendExpiry(nextStart, -1, 'day');
 }
 
 export function reminder(expiry: string, input: SubscriptionUpdate, current?: SubscriptionRecord) {

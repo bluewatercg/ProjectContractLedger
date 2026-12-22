@@ -1,8 +1,8 @@
 <template>
   <el-form-item label="续费周期" prop="renewal_period_value" :rules="[{ required: true, message: '请输入续费周期' }]">
     <div class="period">
-      <el-input-number v-model="fields.renewal_period_value" aria-label="续费周期数值" :controls="false" :min="1" :precision="0" @change="extend" />
-      <el-select v-model="fields.renewal_period_unit" aria-label="续费周期单位" @change="extend">
+      <el-input-number v-model="fields.renewal_period_value" aria-label="续费周期数值" :controls="false" :min="1" :precision="0" />
+      <el-select v-model="fields.renewal_period_unit" aria-label="续费周期单位">
         <el-option label="天" value="day" />
         <el-option label="月" value="month" />
         <el-option label="年" value="year" />
@@ -36,13 +36,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import type { Subscription } from '@/api/subscription'
-import { addSubscriptionPeriod, reminderStart } from '@/utils/subscription-duration'
+import { addSubscriptionPeriod, reminderStart, subscriptionExpiry } from '@/utils/subscription-duration'
 
 type Fields = Pick<Subscription, 'current_expiry_date' | 'renewal_period_unit' | 'renewal_period_value' |
   'next_reminder_start_date' | 'reminder_mode' | 'remind_days_before' | 'remind_days_after'>
-const props = defineProps<{ form: Fields; previous?: string }>()
+const props = defineProps<{ form: Fields; previous?: string; start?: string | null }>()
 const fields = computed(() => props.form)
 const expiryRules = computed(() => [{ required: true, message: '请选择到期日' }, {
   validator: () => !props.previous || fields.value.current_expiry_date > props.previous,
@@ -59,12 +59,14 @@ const recalculate = () => {
 const modeChanged = () => {
   if (fields.value.reminder_mode === 'none' || !fields.value.next_reminder_start_date) recalculate()
 }
-const extend = () => {
-  if (!props.previous) return
+const suggestedExpiry = computed(() => subscriptionExpiry(props.start, fields.value.renewal_period_value,
+  fields.value.renewal_period_unit, props.previous))
+watch(suggestedExpiry, (expiry, previousSuggestion) => {
   const form = fields.value
-  form.current_expiry_date = addSubscriptionPeriod(props.previous, form.renewal_period_value, form.renewal_period_unit)
+  if (!props.previous && form.current_expiry_date && form.current_expiry_date !== previousSuggestion) return
+  form.current_expiry_date = expiry
   recalculate()
-}
+})
 const adjustLead = () => {
   const { current_expiry_date: end, next_reminder_start_date: start } = fields.value
   if (!start) return recalculate()

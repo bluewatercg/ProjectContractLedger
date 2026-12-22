@@ -1307,12 +1307,12 @@ export class CreateSubscriptionDto {
   })
   start_date?: string | null;
 
-  @ApiProperty({
-    description: '当前到期日',
+  @ApiPropertyOptional({
+    description: '当前到期日，未填时按订阅起始日期和续费周期计算首期最后一天',
     example: '2026-12-31',
     format: 'date',
   })
-  current_expiry_date: string;
+  current_expiry_date?: string;
 
   @ApiPropertyOptional({
     description: '下次提醒开始日，不填时按当前到期日和提前提醒天数自动计算',

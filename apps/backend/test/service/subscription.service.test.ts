@@ -70,6 +70,22 @@ describe('SubscriptionService.getSubscriptionTypes', () => {
 });
 
 describe('SubscriptionService.createSubscription', () => {
+  it('derives the first inclusive term and reminder unless an expiry was supplied', async () => {
+    const service = createService();
+    (service.typeRepository.findOne as jest.Mock).mockResolvedValue({ id: 1, kit_id: 2, status: 'active' });
+    service.getSubscriptionById = jest.fn().mockResolvedValue({ id: 1 });
+    const input = { type_id: 1, name: '年费', subject: '主体', owner_name: '负责人', start_date: '2026-12-11',
+      renewal_period_value: 1, renewal_period_unit: 'year', remind_days_before: 2 } as const;
+    await service.createSubscription(input, 2, 9);
+    expect(service.subscriptionRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+      current_expiry_date: '2027-12-10', next_reminder_start_date: '2027-12-08',
+    }));
+    await service.createSubscription({ ...input, current_expiry_date: '2027-01-01' }, 2, 9);
+    expect(service.subscriptionRepository.save).toHaveBeenLastCalledWith(expect.objectContaining({
+      current_expiry_date: '2027-01-01', next_reminder_start_date: '2026-12-30',
+    }));
+  });
+
   it('creates subscription with correct data', async () => {
     const service = createService();
     (service.typeRepository.findOne as jest.Mock).mockResolvedValue({ id: 1, kit_id: 2, status: 'active' });

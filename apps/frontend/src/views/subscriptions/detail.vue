@@ -77,6 +77,10 @@
 
     <section class="subscription-panel renewal-panel">
       <div class="subscription-panel-header"><h3 class="subscription-section-title">续费记录 <span class="subscription-muted">{{ renewalLogs.length }} 条</span></h3><span class="subscription-muted">展开记录查看合同与发票</span></div>
+      <div v-if="estimatedExpiry" class="period-warning">
+        <span>按周期推算，最近一期至 {{ estimatedExpiry }}，与当前到期日 {{ formatDate(subscription?.current_expiry_date) }} 不一致。请在续费前核对。</span>
+        <el-button link type="primary" @click="reviewExpiry">用推算日期编辑订阅</el-button>
+      </div>
       <el-table class="subscription-table" :data="renewalLogs" row-key="id" :expand-row-keys="expandedRowId === null ? [] : [expandedRowId]" @expand-change="handleExpandChange" :row-class-name="tableRowClassName" empty-text="暂无续费记录，点击「登记续费」添加" style="width: 100%">
         <el-table-column type="expand" width="44">
           <template #default>
@@ -92,11 +96,12 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="续费日期" width="115"><template #default="{ row }">{{ formatDate(row.renewal_date) }}</template></el-table-column>
-        <el-table-column label="原到期日 → 新到期日" min-width="206">
+        <el-table-column label="实际续费日" width="115"><template #default="{ row }">{{ formatDate(row.renewal_date) }}</template></el-table-column>
+        <el-table-column label="服务期（含首尾两天）" min-width="226">
           <template #default="{ row }">
-            <span class="subscription-number">{{ formatExpiryDate(row.previous_expiry_date) }} → {{ formatExpiryDate(row.new_expiry_date) }}</span>
-            <div v-if="row.renewal_period_value" class="record-secondary">续费 {{ row.renewal_period_value }} {{ periodLabels[row.renewal_period_unit as PeriodUnit] }}</div>
+            <span class="subscription-number">{{ formatExpiryDate(row.serviceStart) }} 至 {{ formatExpiryDate(row.serviceEnd) }}</span>
+            <div v-if="row.estimated" class="record-secondary">按周期推算</div>
+            <div v-else-if="row.renewal_period_value" class="record-secondary">续费 {{ row.renewal_period_value }} {{ periodLabels[row.renewal_period_unit as PeriodUnit] }}</div>
           </template>
         </el-table-column>
         <el-table-column label="状态" width="95"><template #default="{ row }"><el-tag size="small" :type="getStatusTagType(row.status)">{{ getStatusText(row.status) }}</el-tag></template></el-table-column>
@@ -181,24 +186,32 @@
         <div class="subscription-form-grid">
           <div class="renewal-context subscription-form-wide">
             <strong>{{ subscription?.name }}</strong>
-            <span v-if="!editingRenewalRecord">当前到期日 {{ renewalForm.previous_expiry_date }}</span>
+            <span v-if="editingRenewalRecord">
+              {{ editingRenewalRecord.estimated ? '按周期推算' : '服务期' }}：{{ formatExpiryDate(editingRenewalRecord.serviceStart) }} 至 {{ formatExpiryDate(editingRenewalRecord.serviceEnd) }}
+            </span>
+            <span v-else aria-live="polite">本次服务期：{{ addSubscriptionPeriod(renewalForm.previous_expiry_date, 1, 'day') }} 至 {{ formatExpiryDate(renewalForm.current_expiry_date) }}</span>
           </div>
+          <p v-if="!editingRenewalRecord && estimatedExpiry" class="period-warning subscription-form-wide" role="alert">
+            本次按已保存的到期日 {{ renewalForm.previous_expiry_date }} 顺延。历史记录推算至 {{ estimatedExpiry }}，如需调整，请先取消并核对订阅。
+          </p>
           <el-form-item label="实际续费日期" prop="renewal_date">
             <el-date-picker v-model="renewalForm.renewal_date" value-format="YYYY-MM-DD" type="date" style="width: 100%" />
           </el-form-item>
           <template v-if="editingRenewalRecord">
-            <el-form-item label="原到期日（可补录）" prop="previous_expiry_date">
-              <el-date-picker v-model="renewalForm.previous_expiry_date" value-format="YYYY-MM-DD" type="date" style="width: 100%" :disabled="renewalDateSnapshot?.previous_expiry_date != null" />
-            </el-form-item>
-            <el-form-item label="新到期日（可补录）" prop="current_expiry_date">
-              <el-date-picker v-model="renewalForm.current_expiry_date" value-format="YYYY-MM-DD" type="date" style="width: 100%" :disabled="renewalDateSnapshot?.new_expiry_date != null" />
-            </el-form-item>
-            <p class="subscription-muted subscription-form-wide">历史记录缺失时可补录；已记录的日期锁定，且不会改变当前订阅的到期日和提醒。</p>
+            <div v-if="!editingRenewalRecord.previous_expiry_date || !editingRenewalRecord.new_expiry_date" class="period-override">
+              <el-button link type="primary" @click="manualDates = !manualDates">{{ manualDates ? '取消补录' : '手动补录到期日' }}</el-button>
+            </div>
+            <template v-if="manualDates">
+              <el-form-item label="原到期日（本期开始前一天）">
+                <el-date-picker v-model="renewalForm.previous_expiry_date" value-format="YYYY-MM-DD" type="date" :disabled="!!editingRenewalRecord.previous_expiry_date" />
+              </el-form-item>
+              <el-form-item label="新到期日（本期最后一天）">
+                <el-date-picker v-model="renewalForm.current_expiry_date" value-format="YYYY-MM-DD" type="date" :disabled="!!editingRenewalRecord.new_expiry_date" />
+              </el-form-item>
+              <p class="subscription-muted subscription-form-wide">补录后日期锁定，不改变当前订阅的到期日和提醒。</p>
+            </template>
           </template>
-          <template v-else>
-            <ScheduleFields :form="renewalForm" :previous="renewalForm.previous_expiry_date" />
-            <p class="subscription-muted">登记续费会生成原到期日和新到期日快照，当前订阅的到期日随后更新。</p>
-          </template>
+          <ScheduleFields v-else :form="renewalForm" :previous="renewalForm.previous_expiry_date" :start="subscription?.start_date" />
         </div>
         <div class="subscription-form-grid">
           <el-form-item label="费用">
@@ -275,7 +288,7 @@ import * as echarts from 'echarts'
 import { useSubscriptionStore } from '@/stores/subscription'
 import { subscriptionApi, type Subscription, type SubscriptionRenewalRecord } from '@/api/subscription'
 import type { SubscriptionRenewalAttachment } from '@/api/types'
-import { formatSubscriptionDuration, addSubscriptionPeriod, reminderStart, reminderSummary } from '@/utils/subscription-duration'
+import { formatSubscriptionDuration, addSubscriptionPeriod, reminderStart, reminderSummary, renewalHistory, subscriptionExpiry } from '@/utils/subscription-duration'
 import ScheduleFields from './ScheduleFields.vue'
 
 type PeriodUnit = Subscription['renewal_period_unit']
@@ -290,14 +303,18 @@ const store = useSubscriptionStore()
 const subscriptionId = computed(() => Number(route.params.id))
 
 const subscription = computed(() => store.currentSubscription)
-const renewalLogs = computed(() => store.renewalLogs)
+const renewalLogs = computed(() => renewalHistory(store.renewalLogs, subscription.value))
+const estimatedExpiry = computed(() => {
+  const latest = renewalLogs.value.find(row => row.status !== 'voided')
+  return latest?.estimated && !latest.new_expiry_date && latest.serviceEnd !== subscription.value?.current_expiry_date
+    ? latest.serviceEnd : ''
+})
 const durationLabel = computed(() => formatSubscriptionDuration(subscription.value?.start_date, subscription.value?.current_expiry_date))
 
 const renewalDialogVisible = ref(false)
 const renewalSubmitting = ref(false)
-const editingRenewalRecord = ref(false)
-const editingRenewalRecordId = ref<number | null>(null)
-const renewalDateSnapshot = ref<{ previous_expiry_date: string | null; new_expiry_date: string | null } | null>(null)
+const editingRenewalRecord = ref<(typeof renewalLogs.value)[number] | null>(null)
+const manualDates = ref(false)
 const renewalFormRef = ref()
 const expandedRowId = ref<number | null>(null)
 const attachmentsLoading = ref(false)
@@ -349,7 +366,7 @@ const statsViewMode = ref<'year' | 'month'>('year')
 
 // 排除已作废(status=voided)的记录
 const validRenewals = computed(() =>
-  (renewalLogs.value || []).filter(r => r.status === 'active' || r.status === 'completed')
+  store.renewalLogs.filter(r => r.status === 'active' || r.status === 'completed')
 )
 
 const statsIncompleteFeeCount = computed(
@@ -475,6 +492,13 @@ const editSubscription = () => {
   subscriptionDialogVisible.value = true
 }
 
+const reviewExpiry = () => {
+  editSubscription()
+  subscriptionForm.current_expiry_date = estimatedExpiry.value
+  subscriptionForm.next_reminder_start_date = subscriptionForm.reminder_mode === 'none' ? null
+    : reminderStart(estimatedExpiry.value, subscriptionForm.remind_days_before)
+}
+
 const submitSubscriptionForm = async () => {
   if (!subscriptionFormRef.value) return
   if (!await subscriptionFormRef.value.validate().catch(() => false) || subscriptionSubmitting.value) return
@@ -519,13 +543,12 @@ const showRenewalDialog = () => {
     ElMessage.warning('请先编辑订阅，设置当前到期日')
     return
   }
-  editingRenewalRecord.value = false
-  editingRenewalRecordId.value = null
-  renewalDateSnapshot.value = null
+  editingRenewalRecord.value = null
+  manualDates.value = false
   const previous = sub.current_expiry_date.slice(0, 10)
   const value = sub.renewal_period_value ?? 1
   const unit = sub.renewal_period_unit ?? 'month'
-  const expiry = addSubscriptionPeriod(previous, value, unit)
+  const expiry = subscriptionExpiry(sub.start_date, value, unit, previous)
   Object.assign(renewalForm, {
     renewal_date: new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date()),
     previous_expiry_date: previous,
@@ -545,10 +568,9 @@ const showRenewalDialog = () => {
   renewalDialogVisible.value = true
 }
 
-const editRenewalRecord = (row: SubscriptionRenewalRecord) => {
-  editingRenewalRecord.value = true
-  editingRenewalRecordId.value = row.id
-  renewalDateSnapshot.value = { previous_expiry_date: row.previous_expiry_date, new_expiry_date: row.new_expiry_date }
+const editRenewalRecord = (row: (typeof renewalLogs.value)[number]) => {
+  editingRenewalRecord.value = row
+  manualDates.value = false
   Object.assign(renewalForm, {
     renewal_date: row.renewal_date,
     previous_expiry_date: row.previous_expiry_date || '',
@@ -567,11 +589,11 @@ const submitRenewalForm = async () => {
   const { renewal_date, fee, renewal_method, remarks, previous_expiry_date, current_expiry_date,
     next_reminder_start_date, renewal_period_value, renewal_period_unit, reminder_mode,
     remind_days_before, remind_days_after } = renewalForm
-  if (editingRenewalRecord.value && Boolean(previous_expiry_date) !== Boolean(current_expiry_date)) {
+  if (manualDates.value && (!previous_expiry_date || !current_expiry_date)) {
     ElMessage.error('原到期日和新到期日必须同时填写')
     return
   }
-  if (editingRenewalRecord.value && previous_expiry_date && current_expiry_date && current_expiry_date <= previous_expiry_date) {
+  if (manualDates.value && current_expiry_date <= previous_expiry_date) {
     ElMessage.error('新到期日必须晚于原到期日')
     return
   }
@@ -579,10 +601,9 @@ const submitRenewalForm = async () => {
   const id = subscriptionId.value
   try {
     const details = { renewal_date, fee, renewal_method, remarks }
-    const dateSnapshot = previous_expiry_date && current_expiry_date
-      ? { previous_expiry_date, new_expiry_date: current_expiry_date } : {}
-    const response = editingRenewalRecordId.value
-      ? await subscriptionApi.updateRenewalRecord(editingRenewalRecordId.value, { ...details, ...dateSnapshot })
+    const dateSnapshot = { previous_expiry_date, new_expiry_date: current_expiry_date }
+    const response = editingRenewalRecord.value
+      ? await subscriptionApi.updateRenewalRecord(editingRenewalRecord.value.id, manualDates.value ? { ...details, ...dateSnapshot } : details)
       : await subscriptionApi.createRenewalRecord(id, {
           ...details, ...dateSnapshot, renewal_period_value, renewal_period_unit,
           next_reminder_date: next_reminder_start_date, reminder_mode,
@@ -776,6 +797,8 @@ onMounted(async () => {
 
 <style scoped>
 .renewal-context { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; background: var(--color-bg-hover); padding: 12px 16px; border-radius: 8px; margin-bottom: 16px; overflow-wrap: anywhere; }
+.period-warning { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 20px; background: var(--el-color-warning-light-9); font-size: 14px; }
+.period-override { display: flex; align-items: center; margin-bottom: 18px; }
 .back-button { margin-bottom: 8px; }
 .detail-title-row { display: flex; align-items: center; gap: 12px; }
 .detail-title-row .subscription-title { overflow-wrap: anywhere; }

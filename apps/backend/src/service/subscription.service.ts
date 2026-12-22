@@ -7,7 +7,7 @@ import { SubscriptionRenewalLog } from '../entity/subscription-renewal-log.entit
 import { SubscriptionRenewalAttachmentService } from './subscription-renewal-attachment.service';
 import { SubscriptionPushLog } from '../entity/subscription-push-log.entity';
 import { SubscriptionRenewalRecordService } from './subscription-renewal-record.service';
-import { businessDay, dateOnly, period, reminder, RenewalInput, SubscriptionInput, SubscriptionUpdate } from './subscription-schedule';
+import { businessDay, dateOnly, period, reminder, subscriptionExpiry, RenewalInput, SubscriptionInput, SubscriptionUpdate } from './subscription-schedule';
 import {
   SubscriptionQuery,
   PaginationResult,
@@ -127,7 +127,10 @@ export class SubscriptionService {
   }
 
   async createSubscription(dto: SubscriptionInput, kitId: number, userId: number): Promise<SubscriptionRecord> {
-    const expiry = dateOnly(dto.current_expiry_date);
+    const cycle = period(dto);
+    const expiry = dto.current_expiry_date
+      ? dateOnly(dto.current_expiry_date)
+      : subscriptionExpiry(dto.start_date, cycle.renewal_period_value, cycle.renewal_period_unit);
     this.validateSubscriptionDateRange(dto.start_date, expiry);
     await this.requireType(dto.type_id, kitId);
     const subscription = new SubscriptionRecord();
@@ -139,7 +142,7 @@ export class SubscriptionService {
     subscription.renewal_url = dto.renewal_url || null;
     subscription.start_date = dto.start_date ? dateOnly(dto.start_date) : null;
     subscription.current_expiry_date = expiry;
-    Object.assign(subscription, period(dto), reminder(expiry, dto));
+    Object.assign(subscription, cycle, reminder(expiry, dto));
     subscription.owner_name = dto.owner_name || null;
     subscription.owner_user_id = dto.owner_user_id || null;
     subscription.cc_user_ids = dto.cc_user_ids ? (Array.isArray(dto.cc_user_ids) ? dto.cc_user_ids.join(',') : dto.cc_user_ids) : null;

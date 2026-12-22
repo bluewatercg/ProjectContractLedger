@@ -78,6 +78,29 @@ it('does not overwrite a renewal date changed concurrently or replace a recorded
 });
 
 describe('SubscriptionRenewalRecordService.createRenewalRecord', () => {
+  it('extends from the paid-through date, not the early or late payment date', async () => {
+    const { service, subscription } = setup('2026-07-22');
+    Object.assign(subscription, { start_date: '2026-06-23' });
+    const first = await service.createRenewalRecord(5, { renewal_date: '2026-07-12' }, 2, 9);
+    expect(first).toMatchObject({ renewal_date: '2026-07-12', previous_expiry_date: '2026-07-22',
+      new_expiry_date: '2026-08-22', next_reminder_date: '2026-08-19' });
+    const second = await service.createRenewalRecord(5, { renewal_date: '2026-09-02' }, 2, 9);
+    expect(second.new_expiry_date).toBe('2026-09-22');
+  });
+
+  it('keeps calendar boundaries through February without permanently shifting the next start', async () => {
+    for (const [start, previous, next] of [
+      ['2026-01-01', '2026-02-28', '2026-03-31'],
+      ['2024-01-31', '2024-02-28', '2024-03-30'],
+      ['2026-01-08', '2026-02-11', '2026-03-11'],
+    ]) {
+      const { service, subscription } = setup(previous);
+      Object.assign(subscription, { start_date: start });
+      const renewal = await service.createRenewalRecord(5, {}, 2, 9);
+      expect(renewal.new_expiry_date).toBe(next);
+    }
+  });
+
   it('locks within the kit, closes old active rows without removing attachments and rolls from expiry', async () => {
     const { service, manager, records } = setup();
     const record = await service.createRenewalRecord(5, { renewal_date: '2024-02-03', fee: 0 }, 2, 9);
