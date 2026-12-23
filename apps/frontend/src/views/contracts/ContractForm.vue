@@ -575,7 +575,6 @@
           <FileUpload
             :upload-url="`/contracts/${contractId}/attachments`"
             @success="handleAttachmentUpload"
-            @error="handleUploadError"
           />
         </div>
 
@@ -990,12 +989,6 @@ const fetchAttachments = async () => {
 
 const handleAttachmentUpload = (attachment: Attachment) => {
   attachments.value.unshift(attachment);
-  ElMessage.success("附件上传成功");
-};
-
-const handleUploadError = (error: any) => {
-  console.error("Upload error:", error);
-  ElMessage.error("附件上传失败");
 };
 
 const handleDeleteAttachment = async (attachmentId: number) => {

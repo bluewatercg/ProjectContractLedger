@@ -726,6 +726,32 @@ async function common(page) {
   return { desktopWidths: [1280, 1440], transferDialog: 'pass', categoryKeyboardOverflow: 'pass', reportDimensions: 40, loadingEmptySuccessAndPrint: 'pass', dashboardAndPdf: 'pass', uncaughtErrors: 0 };
 }
 
+async function attachmentUpload(page) {
+  const state = page.__ledgerFixture;
+  for (const [path, kit] of [['/contracts/102', kits[1]], ['/invoices/201', kits[0]]]) {
+    state.reply('GET', `/kits/user/${user.id}`, { body: ok([kit]) });
+    await go(page, path, '.el-tabs__item:last-child');
+    await page.click('.el-tabs__item:last-child');
+    await visible(page, '.file-upload');
+    const input = await page.$('.file-upload input[type="file"]');
+    const route = `${path}/attachments`;
+    const message = '套账未启用或没有访问权限';
+    state.reply('POST', route, { status: 403, body: { success: false, message } });
+    await input.uploadFile('/tmp/ledger-ui-check/upload.png');
+    await textHas(page, message, '.el-message--error');
+    assert.equal((await page.$$('.el-message--error')).length, 1);
+    assert.equal(await page.$('.attachment-item'), null);
+
+    await input.uploadFile('/tmp/ledger-ui-check/upload.png');
+    await textHas(page, 'upload.png', '.attachment-list');
+    const { headers } = state.requests.filter(r => r.method === 'POST' && r.route === route).at(-1);
+    assert.equal(headers['x-kit-id'], String(kit.id));
+    assert.ok(headers.authorization?.startsWith('Bearer '));
+    assert.match(headers['content-type'], /^multipart\/form-data; boundary=/);
+    assert.equal((await page.$$('.el-message--success')).length, 1);
+  }
+}
+
 async function attachmentPreview(page) {
   const state = page.__ledgerFixture;
   const grants = `/kits/user/${user.id}`;
@@ -814,4 +840,4 @@ async function annualReports(page) {
   assert.deepEqual(s.unexpected, []);
 }
 
-module.exports = { setup, finance, reconciliations, contracts, renewals, common, attachmentPreview, annualReports, origin };
+module.exports = { setup, finance, reconciliations, contracts, renewals, common, attachmentUpload, attachmentPreview, annualReports, origin };

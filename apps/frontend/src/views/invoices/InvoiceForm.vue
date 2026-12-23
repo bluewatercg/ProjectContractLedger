@@ -199,7 +199,6 @@
           <FileUpload
             :upload-url="`/invoices/${invoiceId}/attachments`"
             @success="handleAttachmentUpload"
-            @error="handleUploadError"
           />
         </div>
 
@@ -616,13 +615,6 @@ const fetchAttachments = async () => {
 // 处理附件上传成功
 const handleAttachmentUpload = (attachment: Attachment) => {
   attachments.value.unshift(attachment);
-  ElMessage.success("附件上传成功");
-};
-
-// 处理上传错误
-const handleUploadError = (error: any) => {
-  console.error("Upload error:", error);
-  ElMessage.error("附件上传失败");
 };
 
 // 删除附件

@@ -38,6 +38,8 @@ import { ElMessage } from 'element-plus'
 import { UploadFilled } from '@element-plus/icons-vue'
 import type { UploadProps, UploadInstance } from 'element-plus'
 import { API_CONFIG } from '@/api/config'
+import { useAuthStore } from '@/stores/auth'
+import { useKitStore } from '@/stores/kit'
 
 // Props
 interface Props {
@@ -62,11 +64,12 @@ const uploadRef = ref<UploadInstance>()
 const uploading = ref(false)
 const uploadProgress = ref(0)
 
-// Computed
-const uploadHeaders = computed(() => {
-  const token = localStorage.getItem('token')
-  return token ? { Authorization: `Bearer ${token}` } : {}
-})
+const authStore = useAuthStore()
+const kitStore = useKitStore()
+const uploadHeaders = computed(() => ({
+  Authorization: authStore.token ? `Bearer ${authStore.token}` : undefined,
+  'X-Kit-Id': kitStore.currentKitId
+}))
 
 const fullUploadUrl = computed(() => {
   // 如果uploadUrl已经是完整URL，直接使用
@@ -101,6 +104,11 @@ const progressText = computed(() => {
 
 // Methods
 const beforeUpload: UploadProps['beforeUpload'] = (file) => {
+  if (!authStore.token || !kitStore.currentKitId) {
+    ElMessage.error(authStore.token ? kitStore.unavailableMessage : '登录已过期，请重新登录')
+    return false
+  }
+
   // 检查文件类型
   const allowedTypes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png']
   if (!allowedTypes.includes(file.type)) {
@@ -142,12 +150,23 @@ const handleSuccess: UploadProps['onSuccess'] = (response) => {
   }, 2000)
 }
 
+const uploadErrorMessage = (error: Error & { status?: number }) => {
+  if (error.status === 401) return '登录已过期，请重新登录'
+  if (error.status === 413) return '文件超过服务器大小限制，请压缩后重试'
+  if (error.status === 0) return '文件上传失败，请检查网络连接'
+  const fallback = error.status ? `文件上传失败（HTTP ${error.status}）` : '文件上传失败'
+  try {
+    const message = JSON.parse(error.message)?.message
+    return typeof message === 'string' && message.trim() ? message : fallback
+  } catch {
+    return fallback
+  }
+}
+
 const handleError: UploadProps['onError'] = (error) => {
   uploading.value = false
   uploadProgress.value = 0
-  
-  console.error('Upload error:', error)
-  ElMessage.error('文件上传失败')
+  ElMessage.error(uploadErrorMessage(error))
   emit('error', error)
 }
 
