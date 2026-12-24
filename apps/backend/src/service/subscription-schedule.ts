@@ -69,9 +69,25 @@ export function subscriptionExpiry(start: string | null | undefined, value: numb
   return extendExpiry(nextStart, -1, 'day');
 }
 
+const DEFAULT_REMIND_DAYS_BEFORE = 45;
+
+function reminderStart(expiry: string, before: number, requested?: string | null) {
+  const earliest = extendExpiry(expiry, -before, 'day');
+  const start = requested ? dateOnly(requested) : earliest;
+  return start < earliest ? earliest : start;
+}
+
+export function withReminderWindow(sub: SubscriptionRecord): SubscriptionRecord {
+  const before = sub.remind_days_before ?? DEFAULT_REMIND_DAYS_BEFORE;
+  const start = sub.current_expiry_date && sub.reminder_mode !== 'none'
+    ? reminderStart(sub.current_expiry_date, before, sub.next_reminder_start_date) : null;
+  if (start === sub.next_reminder_start_date && before === sub.remind_days_before) return sub;
+  return { ...sub, remind_days_before: before, next_reminder_start_date: start };
+}
+
 export function reminder(expiry: string, input: SubscriptionUpdate, current?: SubscriptionRecord) {
   const mode = input.reminder_mode ?? current?.reminder_mode ?? 'daily';
-  const before = input.remind_days_before ?? current?.remind_days_before ?? 30;
+  const before = input.remind_days_before ?? current?.remind_days_before ?? DEFAULT_REMIND_DAYS_BEFORE;
   const after = input.remind_days_after ?? current?.remind_days_after ?? 0;
   if (!['none', 'once', 'daily'].includes(mode)) throw new Error('提醒方式无效');
   if (![before, after].every(n => Number.isSafeInteger(n) && n >= 0 && n <= 2147483647)) {
@@ -79,7 +95,7 @@ export function reminder(expiry: string, input: SubscriptionUpdate, current?: Su
   }
   let start: string | null = null;
   if (mode !== 'none' && expiry) {
-    start = input.next_reminder_start_date ? dateOnly(input.next_reminder_start_date) : extendExpiry(expiry, -before, 'day');
+    start = reminderStart(expiry, before, input.next_reminder_start_date);
     if (start > expiry) throw new Error('提醒开始日不能晚于到期日');
   }
   return { reminder_mode: mode, remind_days_before: before, remind_days_after: after, next_reminder_start_date: start };

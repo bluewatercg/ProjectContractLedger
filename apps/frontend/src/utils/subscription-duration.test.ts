@@ -62,6 +62,8 @@ describe('subscription renewal dates', () => {
   })
 
   it('recomputes the reminder from the edited expiry, including same-day reminders', () => {
+    strictEqual(reminderStart('2027-12-12'), '2027-10-28')
+    strictEqual(reminderStart('2027-12-12', 30), '2027-11-12')
     strictEqual(reminderStart('2024-03-01', 1), '2024-02-29')
     strictEqual(reminderStart('2024-03-01', 0), '2024-03-01')
     strictEqual(reminderStart('', 1), null)

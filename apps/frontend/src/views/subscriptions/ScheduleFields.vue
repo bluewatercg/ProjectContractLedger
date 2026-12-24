@@ -38,7 +38,7 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue'
 import type { Subscription } from '@/api/subscription'
-import { addSubscriptionPeriod, reminderStart, subscriptionExpiry } from '@/utils/subscription-duration'
+import { DEFAULT_REMIND_DAYS_BEFORE, addSubscriptionPeriod, reminderStart, subscriptionExpiry } from '@/utils/subscription-duration'
 
 type Fields = Pick<Subscription, 'current_expiry_date' | 'renewal_period_unit' | 'renewal_period_value' |
   'next_reminder_start_date' | 'reminder_mode' | 'remind_days_before' | 'remind_days_after'>
@@ -54,6 +54,7 @@ const startRules = [{
 }]
 const recalculate = () => {
   const form = fields.value
+  form.remind_days_before ??= DEFAULT_REMIND_DAYS_BEFORE
   form.next_reminder_start_date = form.reminder_mode === 'none' ? null : reminderStart(form.current_expiry_date, form.remind_days_before)
 }
 const modeChanged = () => {

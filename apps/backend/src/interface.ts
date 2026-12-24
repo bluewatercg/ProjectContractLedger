@@ -1331,8 +1331,8 @@ export class CreateSubscriptionDto {
   })
   renewal_period_unit: 'day' | 'month' | 'year';
 
-  @ApiProperty({ description: '提前提醒天数', example: 30, type: 'integer' })
-  remind_days_before: number;
+  @ApiPropertyOptional({ description: '提前提醒天数，默认 45 天，0 表示到期当天', example: 45, type: 'integer' })
+  remind_days_before?: number;
 
   @ApiPropertyOptional({
     description: '提醒方式',
@@ -1463,7 +1463,7 @@ export class UpdateSubscriptionDto {
 
   @ApiPropertyOptional({
     description: '提前提醒天数',
-    example: 30,
+    example: 45,
     type: 'integer',
   })
   remind_days_before?: number;

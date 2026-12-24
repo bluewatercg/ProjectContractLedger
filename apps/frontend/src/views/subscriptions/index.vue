@@ -181,6 +181,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useSubscriptionStore } from '@/stores/subscription'
 import type { CreateSubscriptionDto, Subscription } from '@/api/subscription'
+import { DEFAULT_REMIND_DAYS_BEFORE } from '@/utils/subscription-duration'
 import ScheduleFields from './ScheduleFields.vue'
 
 const router = useRouter()
@@ -206,7 +207,7 @@ const defaultForm = (): SubscriptionForm => ({
   next_reminder_start_date: null,
   renewal_period_value: 1,
   renewal_period_unit: 'month',
-  remind_days_before: 30,
+  remind_days_before: DEFAULT_REMIND_DAYS_BEFORE,
   remind_days_after: 0,
   reminder_mode: 'daily',
   owner_name: null,

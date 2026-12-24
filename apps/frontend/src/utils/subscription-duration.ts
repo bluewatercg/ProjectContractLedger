@@ -1,6 +1,7 @@
 import type { Subscription, SubscriptionRenewalRecord } from '@/api/subscription'
 
 type PeriodUnit = Subscription['renewal_period_unit']
+export const DEFAULT_REMIND_DAYS_BEFORE = 45
 
 const toDateParts = (value: string): [number, number, number] => {
   const [year, month, day] = value.slice(0, 10).split('-').map(Number)
@@ -28,7 +29,7 @@ export const addSubscriptionPeriod = (expiry: string, value: number, unit: Perio
   return asDay(date)
 }
 
-export const reminderStart = (expiry: string, before: number): string | null => {
+export const reminderStart = (expiry: string, before = DEFAULT_REMIND_DAYS_BEFORE): string | null => {
   const date = new Date(expiry)
   if (!expiry || asDay(date) !== expiry || !Number.isSafeInteger(before) || before < 0) return null
   date.setUTCDate(date.getUTCDate() - before)
@@ -68,7 +69,7 @@ export function renewalHistory<T extends HistoryRecord>(records: readonly T[], s
   return history
 }
 
-export const reminderSummary = (mode?: string, before = 0, after = 0) => {
+export const reminderSummary = (mode?: string, before = DEFAULT_REMIND_DAYS_BEFORE, after = 0) => {
   if (mode === 'none') return '不提醒'
   const timing = before ? `提前 ${before} 天` : '到期当天'
   const extra = after ? ` · 到期次日起再提醒 ${after} 天` : ''

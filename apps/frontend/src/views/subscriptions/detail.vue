@@ -288,7 +288,7 @@ import * as echarts from 'echarts'
 import { useSubscriptionStore } from '@/stores/subscription'
 import { subscriptionApi, type Subscription, type SubscriptionRenewalRecord } from '@/api/subscription'
 import type { SubscriptionRenewalAttachment } from '@/api/types'
-import { formatSubscriptionDuration, addSubscriptionPeriod, reminderStart, reminderSummary, renewalHistory, subscriptionExpiry } from '@/utils/subscription-duration'
+import { DEFAULT_REMIND_DAYS_BEFORE, formatSubscriptionDuration, addSubscriptionPeriod, reminderStart, reminderSummary, renewalHistory, subscriptionExpiry } from '@/utils/subscription-duration'
 import ScheduleFields from './ScheduleFields.vue'
 
 type PeriodUnit = Subscription['renewal_period_unit']
@@ -334,7 +334,7 @@ const subscriptionForm = reactive({
   next_reminder_start_date: null as string | null,
   renewal_period_value: 1,
   renewal_period_unit: 'month' as PeriodUnit,
-  remind_days_before: 30,
+  remind_days_before: DEFAULT_REMIND_DAYS_BEFORE,
   reminder_mode: 'daily' as Subscription['reminder_mode'],
   remind_days_after: 0,
   owner_name: null,
@@ -351,7 +351,7 @@ const renewalForm = reactive({
   renewal_period_value: 1,
   renewal_period_unit: 'month' as PeriodUnit,
   next_reminder_start_date: null as string | null,
-  remind_days_before: 0,
+  remind_days_before: DEFAULT_REMIND_DAYS_BEFORE,
   remind_days_after: 0,
   reminder_mode: 'daily' as Subscription['reminder_mode'],
   fee: null as number | null,
@@ -480,7 +480,7 @@ const editSubscription = () => {
     next_reminder_start_date: subscription.value.next_reminder_start_date ? String(subscription.value.next_reminder_start_date).split('T')[0] : null,
     renewal_period_value: subscription.value.renewal_period_value ?? 1,
     renewal_period_unit: subscription.value.renewal_period_unit ?? 'month',
-    remind_days_before: subscription.value.remind_days_before,
+    remind_days_before: subscription.value.remind_days_before ?? DEFAULT_REMIND_DAYS_BEFORE,
     remind_days_after: subscription.value.remind_days_after ?? 0,
     reminder_mode: subscription.value.reminder_mode || 'daily',
     owner_name: subscription.value.owner_name,
@@ -549,14 +549,15 @@ const showRenewalDialog = () => {
   const value = sub.renewal_period_value ?? 1
   const unit = sub.renewal_period_unit ?? 'month'
   const expiry = subscriptionExpiry(sub.start_date, value, unit, previous)
+  const before = sub.remind_days_before ?? DEFAULT_REMIND_DAYS_BEFORE
   Object.assign(renewalForm, {
     renewal_date: new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date()),
     previous_expiry_date: previous,
     current_expiry_date: expiry,
     renewal_period_value: value,
     renewal_period_unit: unit,
-    next_reminder_start_date: sub.reminder_mode === 'none' ? null : reminderStart(expiry, sub.remind_days_before),
-    remind_days_before: sub.remind_days_before,
+    next_reminder_start_date: sub.reminder_mode === 'none' ? null : reminderStart(expiry, before),
+    remind_days_before: before,
     remind_days_after: sub.remind_days_after ?? 0,
     reminder_mode: sub.reminder_mode,
     fee: sub.fee == null ? null : Number(sub.fee),

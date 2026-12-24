@@ -7,7 +7,7 @@ import { SubscriptionRenewalLog } from '../entity/subscription-renewal-log.entit
 import { SubscriptionRenewalAttachmentService } from './subscription-renewal-attachment.service';
 import { SubscriptionPushLog } from '../entity/subscription-push-log.entity';
 import { SubscriptionRenewalRecordService } from './subscription-renewal-record.service';
-import { businessDay, dateOnly, period, reminder, subscriptionExpiry, RenewalInput, SubscriptionInput, SubscriptionUpdate } from './subscription-schedule';
+import { businessDay, dateOnly, period, reminder, subscriptionExpiry, withReminderWindow, RenewalInput, SubscriptionInput, SubscriptionUpdate } from './subscription-schedule';
 import {
   SubscriptionQuery,
   PaginationResult,
@@ -99,7 +99,7 @@ export class SubscriptionService {
       .getManyAndCount();
 
     return {
-      items,
+      items: items.map(withReminderWindow),
       total,
       page,
       limit,
@@ -123,7 +123,7 @@ export class SubscriptionService {
       throw new Error('订阅不存在');
     }
 
-    return subscription;
+    return withReminderWindow(subscription);
   }
 
   async createSubscription(dto: SubscriptionInput, kitId: number, userId: number): Promise<SubscriptionRecord> {
@@ -285,8 +285,7 @@ export class SubscriptionService {
       if (days < 0) {
         if (-days > (sub.remind_days_after ?? 0)) continue;
       } else {
-        const start = sub.next_reminder_start_date ? dateOnly(sub.next_reminder_start_date)
-          : reminder(expiry, {}, sub).next_reminder_start_date;
+        const start = withReminderWindow(sub).next_reminder_start_date;
         if (sub.reminder_mode === 'once' ? start !== pushDate : start > pushDate) continue;
       }
       sent.add(sub.id);

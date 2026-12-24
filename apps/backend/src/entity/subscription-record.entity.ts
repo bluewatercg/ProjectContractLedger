@@ -60,7 +60,7 @@ export class SubscriptionRecord {
   })
   renewal_period_unit: 'day' | 'month' | 'year' | null;
 
-  @Column({ name: 'remind_days_before', type: 'int', default: 30, comment: '提前提醒天数' })
+  @Column({ name: 'remind_days_before', type: 'int', default: 45, comment: '提前提醒天数' })
   remind_days_before: number;
 
   @Column({

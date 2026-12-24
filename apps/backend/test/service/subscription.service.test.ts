@@ -119,7 +119,8 @@ describe('SubscriptionService.createSubscription', () => {
     } as any, 2, 9);
 
     expect(service.subscriptionRepository.save).toHaveBeenCalledWith(expect.objectContaining({
-      next_reminder_start_date: '2026-03-02',
+      remind_days_before: 45,
+      next_reminder_start_date: '2026-02-15',
       kit_id: 2,
       type_id: 1,
       name: '企微认证',
@@ -389,6 +390,41 @@ describe('SubscriptionService.getDueSubscriptionsForPush', () => {
     current_expiry_date: '2026-06-10', remind_days_before: 2, reminder_mode: 'daily',
     remind_days_after: 2, renewal_url: 'https://example.org/renew',
   };
+
+  it('does not start a renewed annual reminder 353 days early, including on the dashboard', async () => {
+    const service = createService();
+    const annual = { ...row, current_expiry_date: '2027-12-12', next_reminder_start_date: '2026-12-13', remind_days_before: 30 };
+    const qb = service.subscriptionRepository.createQueryBuilder();
+    (qb.getMany as jest.Mock).mockResolvedValue([annual, { ...annual, id: 9, reminder_mode: 'once' }]);
+    const due = (date: string, excludePushed = true) => service.getDueSubscriptionsForPush(2, new Date(date), excludePushed);
+    expect(await due('2026-12-24')).toEqual([]);
+    expect(await due('2026-12-24', false)).toEqual([]);
+    expect(await due('2027-11-11')).toEqual([]);
+    expect(await due('2027-11-12')).toMatchObject([{ id: 8, daysUntilExpiry: 30 }, { id: 9, daysUntilExpiry: 30 }]);
+    expect(await due('2027-11-13')).toMatchObject([{ id: 8 }]);
+
+    (qb.getOne as jest.Mock).mockResolvedValue(annual);
+    (qb.getManyAndCount as jest.Mock).mockResolvedValue([[annual], 1]);
+    expect((await service.getSubscriptionById(8, 2)).next_reminder_start_date).toBe('2027-11-12');
+    expect((await service.getSubscriptions({}, 2)).items[0].next_reminder_start_date).toBe('2027-11-12');
+    expect(service.subscriptionRepository.save).not.toHaveBeenCalled();
+  });
+
+  it('defaults missing leads to 45 days without overriding explicit same-day or longer leads', async () => {
+    const service = createService();
+    const qb = service.subscriptionRepository.createQueryBuilder();
+    const annual = { ...row, current_expiry_date: '2027-12-12' };
+    (qb.getMany as jest.Mock).mockResolvedValue([
+      { ...annual, remind_days_before: undefined },
+      { ...annual, id: 9, remind_days_before: null, next_reminder_start_date: '2026-12-13' },
+      { ...annual, id: 10, remind_days_before: 0, next_reminder_start_date: '2026-12-13' },
+      { ...annual, id: 11, remind_days_before: 60 },
+    ]);
+    const ids = async (day: string) => (await service.getDueSubscriptionsForPush(2, new Date(day))).map(s => s.id);
+    expect(await ids('2027-10-27')).toEqual([11]);
+    expect(await ids('2027-10-28')).toEqual([8, 9, 11]);
+    expect(await ids('2027-12-12')).toEqual([8, 9, 10, 11]);
+  });
 
   it('uses the main expiry and Shanghai calendar even without a renewal', async () => {
     const service = createService();
